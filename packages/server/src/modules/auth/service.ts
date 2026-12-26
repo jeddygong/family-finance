@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import {
-  DEFAULT_FAMILY_NAME,
   DEFAULT_TIMEZONE,
   MESSAGES,
   PRESET_CATEGORIES,
@@ -114,18 +113,7 @@ export async function setupFamily(
   input: unknown,
   now: Date,
 ) {
-  const candidate =
-    input && typeof input === 'object' && !Array.isArray(input)
-      ? {
-          ...(input as Record<string, unknown>),
-          familyName:
-            (input as Record<string, unknown>).familyName === undefined
-              ? DEFAULT_FAMILY_NAME
-              : (input as Record<string, unknown>).familyName,
-        }
-      : input;
-
-  const parsed = parseOrThrow(familyInitInputSchema, candidate);
+  const parsed = parseOrThrow(familyInitInputSchema, input);
   const passwordHash = await hashPassword(parsed.password);
   const nowIso = now.toISOString();
 

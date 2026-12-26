@@ -46,9 +46,10 @@ const canRenderAppShell = computed(
   min-height: 100dvh;
   overflow: hidden;
   background:
-    radial-gradient(ellipse 80% 58% at 14% 12%, rgba(0, 81, 213, 0.16) 0%, transparent 60%),
-    radial-gradient(ellipse 70% 55% at 88% 86%, rgba(11, 28, 48, 0.14) 0%, transparent 58%),
-    linear-gradient(145deg, #e6eefc 0%, #eff4ff 48%, #dce7fe 100%);
+    radial-gradient(ellipse 75% 58% at 12% 10%, rgba(49, 107, 243, 0.16) 0%, transparent 62%),
+    radial-gradient(ellipse 68% 54% at 88% 90%, rgba(0, 81, 213, 0.14) 0%, transparent 60%),
+    radial-gradient(ellipse 52% 45% at 85% 12%, rgba(167, 214, 255, 0.35) 0%, transparent 58%),
+    linear-gradient(145deg, #eef4ff 0%, #e1ecff 50%, #d4e4fe 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -60,9 +61,11 @@ const canRenderAppShell = computed(
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-image: radial-gradient(rgba(11, 28, 48, 0.065) 1px, transparent 1px);
-  background-size: 24px 24px;
-  mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.7) 20%, transparent 80%);
+  background-image:
+    linear-gradient(rgba(0, 81, 213, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 81, 213, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.65) 18%, transparent 76%);
 }
 
 .auth-content {
@@ -77,11 +80,11 @@ const canRenderAppShell = computed(
 
 .auth-layout :deep(.el-card) {
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(12px);
-  border-color: rgba(180, 197, 255, 0.65) !important;
+  backdrop-filter: blur(14px);
+  border-color: rgba(180, 197, 255, 0.55) !important;
   box-shadow:
-    0 20px 50px -12px rgba(11, 28, 48, 0.14),
-    0 4px 16px -4px rgba(0, 81, 213, 0.08) !important;
+    0 20px 48px -14px rgba(11, 28, 48, 0.12),
+    0 4px 16px -4px rgba(0, 81, 213, 0.07) !important;
 }
 
 .boot-screen {

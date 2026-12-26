@@ -2,7 +2,7 @@
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { BookOpenCheck } from 'lucide-vue-next';
-import { DEFAULT_FAMILY_NAME, DEFAULT_TIMEZONE, familyInitInputSchema } from '@family-finance/shared';
+import { DEFAULT_TIMEZONE, familyInitInputSchema } from '@family-finance/shared';
 import { ApiError, mapFieldErrors } from '../../api/client';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { useAuthStore } from '../../stores/auth';
@@ -24,7 +24,7 @@ const commonTimezones = [
 ];
 
 const form = reactive({
-  familyName: DEFAULT_FAMILY_NAME,
+  familyName: '',
   timezone: DEFAULT_TIMEZONE,
   nickname: '',
   email: '',
@@ -96,7 +96,7 @@ async function handleSubmit() {
             <BookOpenCheck :size="20" :stroke-width="1.75" />
           </span>
           <div>
-            <p class="eyebrow">SOVEREIGN LEDGER · INITIALIZE</p>
+            <p class="eyebrow">FAMILY FINANCE · INITIALIZE</p>
             <h1 class="auth-title">初始化家庭账本</h1>
           </div>
         </div>
@@ -110,7 +110,7 @@ async function handleSubmit() {
       <el-form label-position="top" @submit.prevent="handleSubmit">
         <div class="form-grid form-grid-2">
           <el-form-item label="家庭名称" required :error="fieldErrors.familyName">
-            <el-input v-model="form.familyName" placeholder="例如：我们的家" maxlength="20" />
+            <el-input v-model="form.familyName" placeholder="请输入家庭名称" maxlength="20" />
           </el-form-item>
 
           <el-form-item label="家庭时区" required :error="fieldErrors.timezone">
@@ -198,12 +198,13 @@ async function handleSubmit() {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: var(--color-ink);
+  background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-ink) 100%);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 6px 14px -4px rgba(0, 81, 213, 0.4);
 }
 
 .auth-title {

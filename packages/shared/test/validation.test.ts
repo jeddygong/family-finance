@@ -135,5 +135,19 @@ describe('validation rules', () => {
     if (parsedInit.success) {
       expect(parsedInit.data.email).toBe('admin@example.com');
     }
+
+    const missingFamilyName = familyInitInputSchema.safeParse({
+      timezone: 'Asia/Shanghai',
+      nickname: '爸爸',
+      email: 'Admin@Example.com',
+      password: 'password123',
+    });
+    expect(missingFamilyName.success).toBe(false);
+    if (!missingFamilyName.success) {
+      expect(missingFamilyName.error.issues[0]).toMatchObject({
+        path: ['familyName'],
+        message: '家庭名称需为 1–20 个字',
+      });
+    }
   });
 });

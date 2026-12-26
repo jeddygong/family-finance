@@ -212,7 +212,10 @@ export function validateHoldingDraft(
 
 export const familyInitInputSchema = zod.object({
   familyName: zod
-    .string()
+    .string({
+      required_error: '家庭名称需为 1–20 个字',
+      invalid_type_error: '家庭名称需为 1–20 个字',
+    })
     .trim()
     .refine(
       (value) =>

@@ -182,12 +182,13 @@ async function handleAccept() {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: var(--color-ink);
+  background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-ink) 100%);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 6px 14px -4px rgba(0, 81, 213, 0.4);
 }
 
 .invite-title {

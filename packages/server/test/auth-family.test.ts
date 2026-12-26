@@ -35,6 +35,18 @@ describe('auth & family modules', () => {
       today: '2026-05-10',
     });
 
+    const missingNameSetup = await guest.post('/api/setup', {
+      timezone: 'Asia/Shanghai',
+      nickname: '家长',
+      email: 'Admin@Example.com',
+      password: 'Password123!',
+    });
+    expect(missingNameSetup.statusCode).toBe(400);
+    expect(missingNameSetup.json().fieldErrors).toContainEqual({
+      field: 'familyName',
+      message: '家庭名称需为 1–20 个字',
+    });
+
     const setupRes = await guest.post('/api/setup', {
       familyName: '温暖小家',
       timezone: 'Asia/Shanghai',
