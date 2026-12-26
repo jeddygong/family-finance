@@ -1,0 +1,251 @@
+import type {
+  HoldingComputedSummary,
+  HoldingEventType,
+  HoldingType,
+  InstitutionRecord,
+  MemberStatus,
+} from '@family-finance/shared';
+import { apiRequest } from './client';
+
+export interface InstitutionItem extends InstitutionRecord {
+  inUse: boolean;
+}
+
+export interface EnrichedHolding {
+  id: string;
+  name: string;
+  institutionId: string;
+  institutionName: string;
+  type: HoldingType;
+  ownerUserId: string;
+  ownerNickname: string;
+  ownerStatus: MemberStatus;
+  firstBoughtOn: string;
+  maturityOn: string | null;
+  note: string;
+  createdBy: string;
+  updatedBy: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  canEdit: boolean;
+  summary: HoldingComputedSummary;
+}
+
+export interface EnrichedHoldingEvent {
+  id: string;
+  holdingId: string;
+  type: HoldingEventType;
+  amountCents: number;
+  occurredOn: string;
+  seq: number;
+  createdBy: string;
+  createdByNickname: string;
+  createdByStatus: MemberStatus;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  canEdit: boolean;
+}
+
+export interface HoldingInstitutionGroup {
+  institutionId: string;
+  institutionName: string;
+  subtotalMarketCents: number;
+  subtotalGainCents: number;
+  items: EnrichedHolding[];
+}
+
+export interface HoldingsOverviewResponse {
+  today: string;
+  totals: {
+    totalMarketCents: number;
+    totalGainCents: number;
+  };
+  attention: {
+    maturingOrOverdue: EnrichedHolding[];
+    staleValuation: EnrichedHolding[];
+  };
+  groups: HoldingInstitutionGroup[];
+  settled: EnrichedHolding[];
+}
+
+export interface HoldingDetailResponse {
+  today: string;
+  holding: EnrichedHolding;
+  summary: HoldingComputedSummary;
+  events: EnrichedHoldingEvent[];
+}
+
+export function fetchInstitutions(): Promise<{ items: InstitutionItem[] }> {
+  return apiRequest('/api/institutions');
+}
+
+export function createInstitution(payload: {
+  name: string;
+}): Promise<{ institution: InstitutionItem }> {
+  return apiRequest('/api/institutions', {
+    method: 'POST',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
+export function updateInstitution(
+  id: string,
+  payload: { name: string },
+): Promise<{ institution: InstitutionItem }> {
+  return apiRequest(`/api/institutions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
+export function deleteInstitution(id: string): Promise<{ ok: boolean }> {
+  return apiRequest(`/api/institutions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function fetchHoldingsOverview(): Promise<HoldingsOverviewResponse> {
+  return apiRequest('/api/holdings');
+}
+
+export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
+  return apiRequest(`/api/holdings/${encodeURIComponent(id)}`);
+}
+
+export function createHolding(payload: {
+  name: string;
+  institutionId: string;
+  type: HoldingType;
+  ownerUserId: string;
+  initialAmount: string;
+  firstBoughtOn: string;
+  maturityOn?: string;
+  initialValuation?: string;
+  note?: string;
+}): Promise<{
+  holding: EnrichedHolding;
+  summary: HoldingComputedSummary;
+  events: EnrichedHoldingEvent[];
+}> {
+  return apiRequest('/api/holdings', {
+    method: 'POST',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
+export function updateHolding(
+  id: string,
+  payload: {
+    version: number;
+    name?: string;
+    institutionId?: string;
+    type?: HoldingType;
+    ownerUserId?: string;
+    maturityOn?: string | null;
+    note?: string;
+  },
+): Promise<{ holding: EnrichedHolding; summary: HoldingComputedSummary }> {
+  return apiRequest(`/api/holdings/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
+export function deleteHolding(
+  id: string,
+): Promise<{ ok: boolean; id: string; deletedAt: string }> {
+  return apiRequest(`/api/holdings/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function restoreHolding(id: string): Promise<{
+  holding: EnrichedHolding;
+  summary: HoldingComputedSummary;
+  events: EnrichedHoldingEvent[];
+}> {
+  return apiRequest(`/api/holdings/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+  });
+}
+
+export function createHoldingEvent(
+  holdingId: string,
+  payload: {
+    id?: string;
+    type: Exclude<HoldingEventType, 'buy_initial'>;
+    occurredOn: string;
+    amount: string;
+  },
+): Promise<{
+  event: EnrichedHoldingEvent;
+  summary: HoldingComputedSummary;
+  hint: string;
+}> {
+  return apiRequest(`/api/holdings/${encodeURIComponent(holdingId)}/events`, {
+    method: 'POST',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
+export function updateHoldingEvent(
+  holdingId: string,
+  eventId: string,
+  payload: {
+    version: number;
+    occurredOn?: string;
+    amount?: string;
+  },
+): Promise<{
+  event: EnrichedHoldingEvent;
+  summary: HoldingComputedSummary;
+  hint: string;
+}> {
+  return apiRequest(
+    `/api/holdings/${encodeURIComponent(holdingId)}/events/${encodeURIComponent(eventId)}`,
+    {
+      method: 'PATCH',
+      body: payload,
+      suppressUnauthorizedHandler: true,
+    },
+  );
+}
+
+export function deleteHoldingEvent(
+  holdingId: string,
+  eventId: string,
+): Promise<{
+  ok: boolean;
+  id: string;
+  deletedAt: string;
+  summary: HoldingComputedSummary;
+}> {
+  return apiRequest(
+    `/api/holdings/${encodeURIComponent(holdingId)}/events/${encodeURIComponent(eventId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function restoreHoldingEvent(
+  holdingId: string,
+  eventId: string,
+): Promise<{
+  event: EnrichedHoldingEvent;
+  summary: HoldingComputedSummary;
+}> {
+  return apiRequest(
+    `/api/holdings/${encodeURIComponent(holdingId)}/events/${encodeURIComponent(eventId)}/restore`,
+    {
+      method: 'POST',
+    },
+  );
+}

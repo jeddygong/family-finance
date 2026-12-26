@@ -1,0 +1,573 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { z as zod } from 'zod';
+import { eq } from 'drizzle-orm';
+import { parseEnv } from '../src/config/env';
+import { createDatabase } from '../src/db/client';
+import {
+  categories,
+  families,
+  holdingEvents,
+  holdings,
+  institutions,
+  sessions,
+  transactions,
+  userPreferences,
+  users,
+} from '../src/db/schema';
+import { ConflictError } from '../src/http/errors';
+import { parseOrThrow } from '../src/http/parse';
+import { requireAdminPreHandler, requireAuthPreHandler } from '../src/security/auth-hook';
+import { hashPassword, verifyPassword } from '../src/security/password';
+import { createTokenPair, hashToken } from '../src/security/token';
+import { createTestApp, TEST_ORIGIN } from './helpers/create-test-app';
+
+const EXPECTED_TABLES = [
+  'action_tokens',
+  'categories',
+  'families',
+  'holding_events',
+  'holdings',
+  'institutions',
+  'login_attempts',
+  'sessions',
+  'transactions',
+  'user_preferences',
+  'users',
+];
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('env config', () => {
+  it('applies secure defaults and parses booleans without coercion bugs', () => {
+    const devEnv = parseEnv({
+      NODE_ENV: 'development',
+      COOKIE_SECURE: 'false',
+      TRUST_PROXY: '0',
+      APP_ORIGIN: 'http://localhost:5173/some/path',
+    });
+    expect(devEnv.COOKIE_SECURE).toBe(false);
+    expect(devEnv.TRUST_PROXY).toBe(false);
+    expect(devEnv.APP_ORIGIN).toBe('http://localhost:5173');
+    expect(devEnv.LOG_LEVEL).toBe('info');
+
+    const prodEnv = parseEnv({
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://home.example.com/',
+      TRUST_PROXY: 'true',
+    });
+    expect(prodEnv.COOKIE_SECURE).toBe(true);
+    expect(prodEnv.TRUST_PROXY).toBe(true);
+    expect(prodEnv.APP_ORIGIN).toBe('https://home.example.com');
+  });
+
+  it('rejects invalid APP_ORIGIN and boolean values', () => {
+    expect(() => parseEnv({ APP_ORIGIN: 'not-a-url' })).toThrow();
+    expect(() => parseEnv({ COOKIE_SECURE: 'maybe' })).toThrow();
+  });
+});
+
+describe('database layer & schema constraints', () => {
+  it('migrates all 11 tables on :memory: and enforces WAL/PRAGMAs on file database', () => {
+    const memoryClient = createDatabase({ databasePath: ':memory:' });
+    try {
+      const rows = memoryClient.sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations' ORDER BY name",
+        )
+        .all() as Array<{ name: string }>;
+      expect(rows.map((row) => row.name)).toEqual(EXPECTED_TABLES);
+      expect(memoryClient.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(memoryClient.sqlite.pragma('busy_timeout', { simple: true })).toBe(5000);
+    } finally {
+      memoryClient.close();
+    }
+
+    const dir = makeTempDir('family-finance-db-');
+    const dbFile = path.join(dir, 'nested', 'family-finance.db');
+    const fileClient = createDatabase({ databasePath: dbFile });
+    try {
+      expect(fs.existsSync(dbFile)).toBe(true);
+      expect(String(fileClient.sqlite.pragma('journal_mode', { simple: true })).toLowerCase()).toBe(
+        'wal',
+      );
+      expect(fileClient.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(fileClient.sqlite.pragma('synchronous', { simple: true })).toBe(1);
+    } finally {
+      fileClient.close();
+    }
+
+    const reopened = createDatabase({ databasePath: dbFile });
+    try {
+      const rows = reopened.sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations' ORDER BY name",
+        )
+        .all() as Array<{ name: string }>;
+      expect(rows.map((row) => row.name)).toEqual(EXPECTED_TABLES);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it('enforces single-family lock, checks, cascades, set-null FKs, and atomic rollback', () => {
+    const client = createDatabase({ databasePath: ':memory:' });
+    const now = '2026-12-24T10:00:00.000Z';
+
+    try {
+      client.db
+        .insert(families)
+        .values({
+          id: 'fam-1',
+          name: '我们的家',
+          timezone: 'Asia/Shanghai',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      expect(() =>
+        client.db
+          .insert(families)
+          .values({
+            id: 'fam-2',
+            singletonKey: 1,
+            name: '第二个家',
+            timezone: 'Asia/Shanghai',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run(),
+      ).toThrow();
+
+      expect(() =>
+        client.db
+          .insert(families)
+          .values({
+            id: 'fam-3',
+            singletonKey: 2,
+            name: '越权家',
+            timezone: 'Asia/Shanghai',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run(),
+      ).toThrow();
+
+      client.db
+        .insert(users)
+        .values({
+          id: 'user-1',
+          familyId: 'fam-1',
+          email: 'admin@example.com',
+          passwordHash: 'hash',
+          nickname: '爸爸',
+          role: 'admin',
+          status: 'active',
+          createdAt: now,
+        })
+        .run();
+
+      client.db
+        .insert(categories)
+        .values({
+          id: 'cat-1',
+          familyId: 'fam-1',
+          type: 'expense',
+          name: '餐饮',
+          isPreset: true,
+          disabled: false,
+          sort: 1,
+        })
+        .run();
+
+      client.db
+        .insert(institutions)
+        .values({
+          id: 'inst-1',
+          familyId: 'fam-1',
+          name: '支付宝',
+          isPreset: true,
+          sort: 1,
+        })
+        .run();
+
+      client.db
+        .insert(userPreferences)
+        .values({
+          userId: 'user-1',
+          lastExpenseCategoryId: 'cat-1',
+          lastInstitutionId: 'inst-1',
+        })
+        .run();
+
+      expect(() =>
+        client.db
+          .insert(transactions)
+          .values({
+            id: 'tx-bad',
+            familyId: 'fam-1',
+            type: 'expense',
+            amountCents: 0,
+            categoryId: 'cat-1',
+            occurredOn: '2026-12-24',
+            occurredAt: '2026-12-24T12:00:00',
+            note: '',
+            createdBy: 'user-1',
+            updatedBy: 'user-1',
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run(),
+      ).toThrow();
+
+      client.db
+        .insert(holdings)
+        .values({
+          id: 'hold-1',
+          familyId: 'fam-1',
+          name: '余额宝',
+          institutionId: 'inst-1',
+          type: 'demand',
+          ownerUserId: 'user-1',
+          firstBoughtOn: '2026-12-01',
+          maturityOn: null,
+          note: '',
+          createdBy: 'user-1',
+          updatedBy: 'user-1',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      client.db
+        .insert(holdingEvents)
+        .values({
+          id: 'evt-1',
+          holdingId: 'hold-1',
+          type: 'valuation',
+          amountCents: 0,
+          occurredOn: '2026-12-24',
+          seq: 1,
+          createdBy: 'user-1',
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      client.db.delete(holdings).where(eq(holdings.id, 'hold-1')).run();
+      const remainingEvents = client.db.select().from(holdingEvents).all();
+      expect(remainingEvents).toHaveLength(0);
+
+      client.db.delete(categories).where(eq(categories.id, 'cat-1')).run();
+      const pref = client.db
+        .select()
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, 'user-1'))
+        .get();
+      expect(pref?.lastExpenseCategoryId).toBeNull();
+      expect(pref?.lastInstitutionId).toBe('inst-1');
+
+      expect(() =>
+        client.transactionImmediate((tx) => {
+          tx.insert(categories)
+            .values({
+              id: 'cat-rollback',
+              familyId: 'fam-1',
+              type: 'income',
+              name: '临时',
+              isPreset: false,
+              disabled: false,
+              sort: 99,
+            })
+            .run();
+          throw new Error('force rollback');
+        }),
+      ).toThrow('force rollback');
+
+      const rolledBack = client.db
+        .select()
+        .from(categories)
+        .where(eq(categories.id, 'cat-rollback'))
+        .get();
+      expect(rolledBack).toBeUndefined();
+    } finally {
+      client.close();
+    }
+  });
+});
+
+describe('security & HTTP foundation', () => {
+  it('hashes passwords with Argon2id and creates SHA-256 token pairs', async () => {
+    const hash = await hashPassword('MySecurePass123');
+    expect(hash.startsWith('$argon2id$')).toBe(true);
+    expect(await verifyPassword(hash, 'MySecurePass123')).toBe(true);
+    expect(await verifyPassword(hash, 'WrongPass123')).toBe(false);
+    expect(await verifyPassword('corrupted-hash', 'MySecurePass123')).toBe(false);
+
+    const pairA = createTokenPair();
+    const pairB = createTokenPair();
+    expect(pairA.rawToken).not.toBe(pairB.rawToken);
+    expect(pairA.tokenHash).toBe(hashToken(pairA.rawToken));
+    expect(pairA.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('enforces CSRF guard, session auth hooks, error protocol, and health endpoint', async () => {
+    const fixedNow = new Date('2026-12-24T12:00:00.000Z');
+    const app = await createTestApp({ now: () => fixedNow });
+
+    const sampleSchema = zod.object({
+      amount: zod.string().min(1, '请输入金额'),
+    });
+
+    app.post('/api/_probe/validate', async (request) => {
+      return parseOrThrow(sampleSchema, request.body);
+    });
+    app.get('/api/_probe/auth', { preHandler: requireAuthPreHandler }, async (request) => {
+      return { userId: request.authContext?.user.id };
+    });
+    app.get('/api/_probe/admin', { preHandler: requireAdminPreHandler }, async (request) => {
+      return { role: request.authContext?.user.role };
+    });
+    app.get('/api/_probe/conflict', async () => {
+      throw new ConflictError();
+    });
+
+    try {
+      const healthDefault = await app.inject({ method: 'GET', url: '/api/health' });
+      expect(healthDefault.statusCode).toBe(200);
+      expect(healthDefault.json()).toEqual({
+        ok: true,
+        timezone: 'Asia/Shanghai',
+        today: '2026-12-24',
+      });
+      expect(healthDefault.headers['x-content-type-options']).toBe('nosniff');
+      expect(healthDefault.headers['content-security-policy']).toContain("default-src 'self'");
+
+      const csrfMissing = await app.inject({
+        method: 'POST',
+        url: '/api/_probe/validate',
+        payload: { amount: '10' },
+      });
+      expect(csrfMissing.statusCode).toBe(403);
+      expect(csrfMissing.json().code).toBe('FORBIDDEN');
+
+      const csrfEvilOrigin = await app.inject({
+        method: 'POST',
+        url: '/api/_probe/validate',
+        headers: {
+          origin: 'https://evil.example',
+          referer: `${TEST_ORIGIN}/index.html`,
+        },
+        payload: { amount: '10' },
+      });
+      expect(csrfEvilOrigin.statusCode).toBe(403);
+
+      const csrfSameOriginFetch = await app.inject({
+        method: 'POST',
+        url: '/api/_probe/validate',
+        headers: { 'sec-fetch-site': 'same-origin' },
+        payload: { amount: '10' },
+      });
+      expect(csrfSameOriginFetch.statusCode).toBe(200);
+
+      const csrfRefererOk = await app.inject({
+        method: 'POST',
+        url: '/api/_probe/validate',
+        headers: { referer: `${TEST_ORIGIN}/ledger` },
+        payload: { amount: '' },
+      });
+      expect(csrfRefererOk.statusCode).toBe(400);
+      expect(csrfRefererOk.json()).toEqual({
+        code: 'VALIDATION_ERROR',
+        message: '请输入金额',
+        fieldErrors: [{ field: 'amount', message: '请输入金额' }],
+      });
+
+      const conflictRes = await app.inject({ method: 'GET', url: '/api/_probe/conflict' });
+      expect(conflictRes.statusCode).toBe(409);
+      expect(conflictRes.json()).toEqual({
+        code: 'VERSION_CONFLICT',
+        message: '这笔刚被修改过，请刷新后再改',
+      });
+
+      const nowIso = fixedNow.toISOString();
+      app.dbClient.db
+        .insert(families)
+        .values({
+          id: 'fam-1',
+          name: '测试家',
+          timezone: 'America/Los_Angeles',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .run();
+
+      const healthCustomTz = await app.inject({ method: 'GET', url: '/api/health' });
+      expect(healthCustomTz.json()).toEqual({
+        ok: true,
+        timezone: 'America/Los_Angeles',
+        today: '2026-12-24',
+      });
+
+      app.dbClient.db
+        .insert(users)
+        .values([
+          {
+            id: 'u-admin',
+            familyId: 'fam-1',
+            email: 'admin@example.com',
+            passwordHash: 'hash',
+            nickname: '管理员',
+            role: 'admin',
+            status: 'active',
+            createdAt: nowIso,
+          },
+          {
+            id: 'u-member',
+            familyId: 'fam-1',
+            email: 'member@example.com',
+            passwordHash: 'hash',
+            nickname: '成员',
+            role: 'member',
+            status: 'active',
+            createdAt: nowIso,
+          },
+          {
+            id: 'u-removed',
+            familyId: 'fam-1',
+            email: 'removed@example.com',
+            passwordHash: 'hash',
+            nickname: '已移出',
+            role: 'member',
+            status: 'removed',
+            createdAt: nowIso,
+            removedAt: nowIso,
+          },
+        ])
+        .run();
+
+      const adminToken = createTokenPair();
+      const memberToken = createTokenPair();
+      const expiredToken = createTokenPair();
+      const removedToken = createTokenPair();
+
+      app.dbClient.db
+        .insert(sessions)
+        .values([
+          {
+            id: 'sess-admin',
+            userId: 'u-admin',
+            tokenHash: adminToken.tokenHash,
+            expiresAt: '2027-01-23T12:00:00.000Z',
+            createdAt: nowIso,
+          },
+          {
+            id: 'sess-member',
+            userId: 'u-member',
+            tokenHash: memberToken.tokenHash,
+            expiresAt: '2027-01-23T12:00:00.000Z',
+            createdAt: nowIso,
+          },
+          {
+            id: 'sess-expired',
+            userId: 'u-admin',
+            tokenHash: expiredToken.tokenHash,
+            expiresAt: '2026-12-24T11:59:59.000Z',
+            createdAt: nowIso,
+          },
+          {
+            id: 'sess-removed',
+            userId: 'u-removed',
+            tokenHash: removedToken.tokenHash,
+            expiresAt: '2027-01-23T12:00:00.000Z',
+            createdAt: nowIso,
+          },
+        ])
+        .run();
+
+      const unauth = await app.inject({ method: 'GET', url: '/api/_probe/auth' });
+      expect(unauth.statusCode).toBe(401);
+      expect(unauth.json().code).toBe('UNAUTHORIZED');
+
+      const adminRes = await app.inject({
+        method: 'GET',
+        url: '/api/_probe/admin',
+        cookies: { family_finance_session: adminToken.rawToken },
+      });
+      expect(adminRes.statusCode).toBe(200);
+      expect(adminRes.json()).toEqual({ role: 'admin' });
+
+      const memberAuth = await app.inject({
+        method: 'GET',
+        url: '/api/_probe/auth',
+        cookies: { family_finance_session: memberToken.rawToken },
+      });
+      expect(memberAuth.statusCode).toBe(200);
+      expect(memberAuth.json()).toEqual({ userId: 'u-member' });
+
+      const memberAdmin = await app.inject({
+        method: 'GET',
+        url: '/api/_probe/admin',
+        cookies: { family_finance_session: memberToken.rawToken },
+      });
+      expect(memberAdmin.statusCode).toBe(403);
+      expect(memberAdmin.json().code).toBe('FORBIDDEN');
+
+      const expiredRes = await app.inject({
+        method: 'GET',
+        url: '/api/_probe/auth',
+        cookies: { family_finance_session: expiredToken.rawToken },
+      });
+      expect(expiredRes.statusCode).toBe(401);
+
+      const removedRes = await app.inject({
+        method: 'GET',
+        url: '/api/_probe/auth',
+        cookies: { family_finance_session: removedToken.rawToken },
+      });
+      expect(removedRes.statusCode).toBe(401);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('serves SPA fallback for non-API routes while returning JSON 404 for unknown /api/*', async () => {
+    const staticDir = makeTempDir('family-finance-spa-');
+    fs.writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html><h1>SPA</h1>', 'utf8');
+
+    const app = await createTestApp({ staticDir });
+    try {
+      const spaRes = await app.inject({ method: 'GET', url: '/holdings/123' });
+      expect(spaRes.statusCode).toBe(200);
+      expect(spaRes.headers['content-type']).toContain('text/html');
+      expect(spaRes.body).toContain('<h1>SPA</h1>');
+
+      const api404 = await app.inject({ method: 'GET', url: '/api/non-existent' });
+      expect(api404.statusCode).toBe(404);
+      expect(api404.json()).toEqual({
+        code: 'NOT_FOUND',
+        message: '接口不存在',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+});

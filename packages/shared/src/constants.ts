@@ -1,0 +1,83 @@
+import type { HoldingType, PresetCategoryDefinition, PresetInstitutionDefinition, TransactionType } from './types';
+
+export const MAX_CENTS = 9_999_999_999;
+export const UNDO_MS = 5_000;
+export const MAX_RECORD_YEARS_BACK = 5;
+export const MAX_NOTE_LENGTH = 50;
+export const MIN_CATEGORY_NAME_LENGTH = 1;
+export const MAX_CATEGORY_NAME_LENGTH = 8;
+export const MIN_HOLDING_NAME_LENGTH = 1;
+export const MAX_HOLDING_NAME_LENGTH = 20;
+export const MIN_INSTITUTION_NAME_LENGTH = 1;
+export const MAX_INSTITUTION_NAME_LENGTH = 12;
+export const MIN_FAMILY_NAME_LENGTH = 1;
+export const MAX_FAMILY_NAME_LENGTH = 20;
+export const MIN_NICKNAME_LENGTH = 1;
+export const MAX_NICKNAME_LENGTH = 12;
+export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 64;
+export const HOLDING_REMINDER_DAYS = 30;
+export const MAX_CSV_IMPORT_ROWS = 10_000;
+
+export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
+export const DEFAULT_FAMILY_NAME = '我们的家';
+
+export const TRANSACTION_TYPES: readonly TransactionType[] = ['expense', 'income'];
+export const HOLDING_TYPES: readonly HoldingType[] = ['demand', 'fixed', 'fund'];
+
+export const PRESET_CATEGORIES: readonly PresetCategoryDefinition[] = [
+  { slug: 'expense-food', type: 'expense', name: '餐饮', sort: 1 },
+  { slug: 'expense-transport', type: 'expense', name: '交通', sort: 2 },
+  { slug: 'expense-shopping', type: 'expense', name: '购物', sort: 3 },
+  { slug: 'expense-housing', type: 'expense', name: '居住', sort: 4 },
+  { slug: 'expense-fun', type: 'expense', name: '娱乐', sort: 5 },
+  { slug: 'expense-medical', type: 'expense', name: '医疗', sort: 6 },
+  { slug: 'expense-edu', type: 'expense', name: '教育', sort: 7 },
+  { slug: 'expense-other', type: 'expense', name: '其他支出', sort: 8 },
+  { slug: 'income-salary', type: 'income', name: '工资', sort: 1 },
+  { slug: 'income-bonus', type: 'income', name: '奖金', sort: 2 },
+  { slug: 'income-invest', type: 'income', name: '理财', sort: 3 },
+  { slug: 'income-redpacket', type: 'income', name: '红包', sort: 4 },
+  { slug: 'income-refund', type: 'income', name: '退款', sort: 5 },
+  { slug: 'income-other', type: 'income', name: '其他收入', sort: 6 },
+];
+
+export const PRESET_INSTITUTIONS: readonly PresetInstitutionDefinition[] = [
+  { slug: 'inst-alipay', name: '支付宝', sort: 1 },
+  { slug: 'inst-cmb', name: '招商银行', sort: 2 },
+  { slug: 'inst-icbc', name: '工商银行', sort: 3 },
+];
+
+export const MESSAGES = {
+  amountRequired: '请输入金额',
+  amountPositive: '金额需大于 0',
+  amountScale: '金额最多保留两位小数',
+  amountMax: '单笔金额不能超过 99,999,999.99',
+  categoryRequired: '请选择分类',
+  categoryNameRequired: '请输入分类名称',
+  categoryNameLength: '分类名称需为 1–8 个字',
+  categoryDuplicated: '这个分类已经存在',
+  dateRange: '只能记录今天或过去 5 年内的日期',
+  noteMax: '备注最多 50 字',
+  savedToast: '已记下',
+  restoredToast: '已恢复',
+  networkSaveFailed: '网络或服务异常，账目未保存，请稍后重试',
+  versionConflict: '这笔刚被修改过，请刷新后再改',
+  invalidCredentials: '邮箱或密码不正确',
+  loginRateLimited: '尝试过于频繁，请 15 分钟后再试',
+  sessionExpiredOnSave: '登录已过期，请重新登录后再保存',
+  inviteInvalid: '邀请链接已失效，请联系管理员重新生成',
+  holdingNameRequired: '请输入产品名称',
+  holdingNameMax: '产品名称最多 20 字',
+  holdingBuyDateFuture: '买入日期不能晚于今天',
+  holdingMaturityRequired: '定期类需要填写到期日',
+  holdingMaturityOrder: '到期日需晚于首次买入日期',
+  holdingValuationRange: '市值需为 0 到 99,999,999.99 之间的金额，最多两位小数',
+  holdingEventDateFuture: '日期不能晚于今天',
+  holdingEventDateBeforeInitial: '日期不能早于首次买入日期',
+  holdingRedeemExceedsMarket: '赎回金额超过当前市值，请先更新市值',
+  holdingMutationNegativeMarket: '这样改会让当前市值小于 0，请先更新市值',
+  holdingRedeemAllNotLatest: '全部赎回的日期不能早于其他变动',
+  holdingBackdatedBeforeValuationHint: '这一天之后更新过市值，这笔不会改变当前市值',
+  holdingValuationStaleBadge: '市值超过 30 天未更新',
+} as const;

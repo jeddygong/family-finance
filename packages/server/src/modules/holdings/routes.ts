@@ -1,0 +1,169 @@
+import type { FastifyInstance } from 'fastify';
+import {
+  requireAdmin,
+  requireAdminPreHandler,
+  requireAuth,
+  requireAuthPreHandler,
+} from '../../security/auth-hook';
+import * as holdingsService from './service';
+
+export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/institutions', { preHandler: requireAuthPreHandler }, async (request) => {
+    const auth = requireAuth(request);
+    return holdingsService.listInstitutions(app.dbClient, auth, app.now());
+  });
+
+  app.post(
+    '/api/institutions',
+    { preHandler: requireAdminPreHandler },
+    async (request, reply) => {
+      const auth = requireAdmin(request);
+      const created = holdingsService.createInstitution(app.dbClient, auth, request.body);
+      return reply.status(201).send(created);
+    },
+  );
+
+  app.patch<{ Params: { id: string } }>(
+    '/api/institutions/:id',
+    { preHandler: requireAdminPreHandler },
+    async (request) => {
+      const auth = requireAdmin(request);
+      return holdingsService.updateInstitution(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.body,
+        app.now(),
+      );
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/institutions/:id',
+    { preHandler: requireAdminPreHandler },
+    async (request) => {
+      const auth = requireAdmin(request);
+      return holdingsService.deleteInstitution(
+        app.dbClient,
+        auth,
+        request.params.id,
+        app.now(),
+      );
+    },
+  );
+
+  app.get('/api/holdings', { preHandler: requireAuthPreHandler }, async (request) => {
+    const auth = requireAuth(request);
+    return holdingsService.listHoldingsOverview(app.dbClient, auth, app.now());
+  });
+
+  app.get<{ Params: { id: string } }>(
+    '/api/holdings/:id',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.getHoldingDetail(app.dbClient, auth, request.params.id, app.now());
+    },
+  );
+
+  app.post('/api/holdings', { preHandler: requireAuthPreHandler }, async (request, reply) => {
+    const auth = requireAuth(request);
+    const created = holdingsService.createHolding(app.dbClient, auth, request.body, app.now());
+    return reply.status(201).send(created);
+  });
+
+  app.patch<{ Params: { id: string } }>(
+    '/api/holdings/:id',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.updateHolding(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.body,
+        app.now(),
+      );
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/api/holdings/:id',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.deleteHolding(app.dbClient, auth, request.params.id, app.now());
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/holdings/:id/restore',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.restoreHolding(app.dbClient, auth, request.params.id, app.now());
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/api/holdings/:id/events',
+    { preHandler: requireAuthPreHandler },
+    async (request, reply) => {
+      const auth = requireAuth(request);
+      const result = holdingsService.createHoldingEvent(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.body,
+        app.now(),
+      );
+      return reply.status(result.statusCode).send(result.body);
+    },
+  );
+
+  app.patch<{ Params: { id: string; eventId: string } }>(
+    '/api/holdings/:id/events/:eventId',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.updateHoldingEvent(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.params.eventId,
+        request.body,
+        app.now(),
+      );
+    },
+  );
+
+  app.delete<{ Params: { id: string; eventId: string } }>(
+    '/api/holdings/:id/events/:eventId',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.deleteHoldingEvent(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.params.eventId,
+        app.now(),
+      );
+    },
+  );
+
+  app.post<{ Params: { id: string; eventId: string } }>(
+    '/api/holdings/:id/events/:eventId/restore',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return holdingsService.restoreHoldingEvent(
+        app.dbClient,
+        auth,
+        request.params.id,
+        request.params.eventId,
+        app.now(),
+      );
+    },
+  );
+}

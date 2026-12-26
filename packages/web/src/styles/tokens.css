@@ -1,0 +1,98 @@
+:root {
+  /* Sovereign Ledger Typography Stacks */
+  --font-sans: 'Hanken Grotesk Variable', 'Hanken Grotesk', 'PingFang SC', 'Hiragino Sans GB',
+    'HarmonyOS Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular',
+    Menlo, Monaco, Consolas, monospace;
+
+  /* Stitch Sovereign Ledger Ice-Blue Surface System */
+  --color-canvas: #f8f9ff;
+  --color-surface: #ffffff;
+  --color-surface-low: #eff4ff;
+  --color-surface-subtle: #eff4ff;
+  --color-surface-container: #e5eeff;
+  --color-surface-high: #dce9ff;
+  --color-surface-highest: #d3e4fe;
+  --color-surface-hover: #f4f7ff;
+
+  /* Borders & Hairlines */
+  --color-border: #e5eeff;
+  --color-border-strong: #cbdbf5;
+  --color-divider: #eff4ff;
+
+  /* Primary Ink & Dark Hero Navy */
+  --color-ink: #0b1c30;
+  --color-ink-secondary: #131b2e;
+  --color-ink-variant: #45464d;
+  --color-muted: #64748b;
+  --color-outline: #76777d;
+  --color-placeholder: #94a3b8;
+
+  /* Brand Royal Blue Accent (Stitch Secondary) */
+  --color-accent: #0051d5;
+  --color-accent-bright: #316bf3;
+  --color-accent-hover: #003ea8;
+  --color-accent-soft: #eff4ff;
+  --color-accent-fixed: #dbe1ff;
+  --color-accent-ring: rgba(0, 81, 213, 0.16);
+
+  /* Semantic Colors */
+  --color-emerald: #069669;
+  --color-emerald-bright: #10b981;
+  --color-emerald-bg: #ecfdf5;
+  --color-emerald-border: #a7f3d0;
+
+  --color-rose: #e11d48;
+  --color-rose-deep: #ba1a1a;
+  --color-rose-bright: #f43f5e;
+  --color-rose-bg: #fff1f2;
+  --color-rose-border: #fecdd3;
+
+  --color-amber: #b45309;
+  --color-amber-bg: #fffbeb;
+  --color-amber-border: #fde68a;
+
+  /* Ledger Semantics (Income = Emerald, Expense = Rose) */
+  --color-ledger-income: var(--color-emerald);
+  --color-ledger-income-bg: var(--color-emerald-bg);
+  --color-ledger-income-border: var(--color-emerald-border);
+  --color-ledger-expense: var(--color-rose);
+  --color-ledger-expense-bg: var(--color-rose-bg);
+  --color-ledger-expense-border: var(--color-rose-border);
+
+  /* Holdings Gain Semantics (PRD 5.5.8: Red Up / Green Down in China) */
+  --color-holding-gain-up: var(--color-rose);
+  --color-holding-gain-up-bg: var(--color-rose-bg);
+  --color-holding-gain-up-border: var(--color-rose-border);
+  --color-holding-gain-down: var(--color-emerald);
+  --color-holding-gain-down-bg: var(--color-emerald-bg);
+  --color-holding-gain-down-border: var(--color-emerald-border);
+
+  /* Shapes */
+  --radius-xs: 0.25rem;
+  --radius-control: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-card: 1rem;
+  --radius-card-lg: 1.25rem;
+  --radius-pill: 9999px;
+
+  /* Spacing */
+  --space-xs: 0.25rem;
+  --space-sm: 0.5rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2rem;
+
+  /* Ambient Ice-Tinted Shadows */
+  --shadow-level-1: 0 2px 10px -2px rgba(11, 28, 48, 0.04), 0 1px 3px rgba(11, 28, 48, 0.03);
+  --shadow-level-2: 0 8px 24px -4px rgba(11, 28, 48, 0.08), 0 2px 6px -1px rgba(11, 28, 48, 0.04);
+  --shadow-level-3: 0 20px 32px -6px rgba(11, 28, 48, 0.16), 0 8px 12px -6px rgba(11, 28, 48, 0.08);
+  --shadow-hero: 0 14px 30px -10px rgba(11, 28, 48, 0.32);
+
+  /* Shell Dimensions */
+  --sidebar-width: 232px;
+  --topbar-height: 60px;
+  --mobile-header-height: 56px;
+  --tabbar-height: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

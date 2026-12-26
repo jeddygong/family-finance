@@ -1,0 +1,2402 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f7f3ec" />
+  <meta name="description" content="日账：把每一笔收入或支出记在发生的那一天，并查看当天与当月结余。账目只保存在这台设备的浏览器中。" />
+  <title>财务管家 · 日账</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #e7e0d4;
+      --paper: #f7f3ec;
+      --card: #fffdf9;
+      --ink: #211c16;
+      --muted: #5e564c;
+      --line: #e4dcd0;
+      --expense: #9d3418;
+      --expense-soft: #f8e8e1;
+      --income: #0f5e52;
+      --income-soft: #e3f1ec;
+      --shadow: 0 10px 30px rgba(60, 40, 20, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+
+    [hidden] { display: none !important; }
+
+    html, body { margin: 0; padding: 0; }
+
+    body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+
+    button, input, select { font: inherit; color: inherit; }
+
+    button { cursor: pointer; }
+
+    button:disabled { cursor: not-allowed; opacity: 0.42; }
+
+    :focus-visible {
+      outline: 2px solid #8a5a12;
+      outline-offset: 2px;
+    }
+
+    h1, h2, p { margin: 0; }
+
+    ul { list-style: none; margin: 0; padding: 0; }
+
+    #shell {
+      width: min(440px, 100%);
+      min-height: 100dvh;
+      margin: 0 auto;
+      background: var(--paper);
+    }
+
+    .page {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding: calc(18px + env(safe-area-inset-top)) 16px 0;
+    }
+
+    .page-main { flex: 1; }
+
+    .brand {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      color: var(--expense);
+    }
+
+    h1 {
+      margin-top: 4px;
+      font-size: 28px;
+      line-height: 1.2;
+      font-weight: 720;
+    }
+
+    h2 {
+      margin: 22px 0 10px;
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--muted);
+    }
+
+    .intro {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .banner {
+      margin: 12px 0;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--expense-soft);
+      color: var(--expense);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .date-bar, .month-bar {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 8px;
+      align-items: center;
+      margin-top: 18px;
+    }
+
+    .step-btn {
+      min-width: 72px;
+      height: 40px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--card);
+    }
+
+    .date-face {
+      position: relative;
+      display: block;
+      min-height: 48px;
+      text-align: center;
+    }
+
+    .date-text, .month-text {
+      display: block;
+      padding-top: 12px;
+      font-weight: 720;
+      pointer-events: none;
+    }
+
+    .date-face input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .totals {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-top: 14px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+
+    .total { padding: 12px 6px 14px; text-align: center; }
+
+    .total + .total { box-shadow: inset 1px 0 0 var(--line); }
+
+    .total span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .total strong {
+      display: block;
+      margin-top: 4px;
+      font-size: clamp(13px, 3.7vw, 18px);
+      font-weight: 720;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.03em;
+      overflow-wrap: anywhere;
+    }
+
+    .num-income { color: var(--income); }
+
+    .num-expense { color: var(--expense); }
+
+    .num-neg { color: var(--expense); }
+
+    .empty {
+      padding: 28px 16px;
+      border: 1px dashed #d9d0c3;
+      border-radius: 14px;
+      background: var(--card);
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .tx-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .tx-open, .tx-del, .cat-row, .break-row,
+    .field input:not([type="radio"]):not(.amount-input),
+    .field select, .choice-item {
+      border: 1px solid var(--line);
+      background: var(--card);
+    }
+
+    .tx-open {
+      flex: 1;
+      padding: 12px;
+      border-radius: 14px;
+      text-align: left;
+    }
+
+    .tx-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tag {
+      flex: none;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .tag-expense { color: var(--expense); background: var(--expense-soft); }
+
+    .tag-income { color: var(--income); background: var(--income-soft); }
+
+    .tx-cat { font-weight: 700; }
+
+    .tx-time { color: var(--muted); font-size: 12px; }
+
+    .tx-amt {
+      margin-left: auto;
+      font-weight: 720;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tx-note {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+
+    .tx-del, .text-btn, .quiet-links button, .ghost {
+      border: none;
+      background: transparent;
+    }
+
+    .tx-del {
+      min-width: 52px;
+      padding: 0 8px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      color: var(--expense);
+      background: var(--card);
+    }
+
+    .field { margin-top: 14px; }
+
+    .field > label:not(.choice-item),
+    .choice > legend {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .field input[type="text"]:not(.amount-input),
+    .field input[type="date"],
+    .field select {
+      width: 100%;
+      height: 48px;
+      padding: 0 12px;
+      border-radius: 12px;
+    }
+
+    .amount-wrap {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 52px;
+      padding: 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+    }
+
+    .amount-wrap:focus-within { border-color: var(--ink); }
+
+    .amount-wrap span { color: var(--muted); font-size: 18px; }
+
+    .amount-input {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 22px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .choice {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      border: none;
+    }
+
+    .choice-item {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 48px;
+      border-radius: 12px;
+    }
+
+    .choice-item:has(input[value="expense"]:checked) {
+      border-color: var(--expense);
+      background: var(--expense-soft);
+      color: var(--expense);
+      font-weight: 720;
+    }
+
+    .choice-item:has(input[value="income"]:checked) {
+      border-color: var(--income);
+      background: var(--income-soft);
+      color: var(--income);
+      font-weight: 720;
+    }
+
+    .error {
+      min-height: 0;
+      margin-top: 4px;
+      color: var(--expense);
+      font-size: 13px;
+    }
+
+    .hint {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .dock {
+      position: sticky;
+      bottom: 0;
+      margin: 18px -16px 0;
+      padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: rgba(247, 243, 236, 0.96);
+    }
+
+    .primary, .secondary, .ghost {
+      width: 100%;
+      border-radius: 14px;
+    }
+
+    .primary {
+      height: 50px;
+      border: none;
+      background: var(--ink);
+      color: #f6f1e8;
+      font-size: 17px;
+      font-weight: 720;
+    }
+
+    .secondary {
+      height: 44px;
+      border: 1px solid var(--ink);
+      background: transparent;
+      font-weight: 680;
+    }
+
+    .ghost {
+      height: 44px;
+      color: var(--muted);
+    }
+
+    .dock-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .quiet-links {
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      margin-bottom: 8px;
+    }
+
+    .quiet-links button, .text-btn {
+      padding: 6px;
+      color: var(--muted);
+      font-size: 14px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .legal {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+      text-align: center;
+    }
+
+    .break-row, .cat-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      padding: 12px;
+      border-radius: 14px;
+    }
+
+    .break-name, .cat-name { font-weight: 700; }
+
+    .break-amt, .break-pct {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .break-pct { min-width: 48px; color: var(--muted); text-align: right; }
+
+    .break-amt { margin-left: 8px; font-weight: 720; }
+
+    .cal {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 4px;
+    }
+
+    .cal-head span, .cal-day {
+      display: grid;
+      place-items: center;
+      aspect-ratio: 1;
+      font-size: 14px;
+    }
+
+    .cal-head span { color: var(--muted); font-size: 12px; }
+
+    .cal-day {
+      position: relative;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+    }
+
+    .cal-day.is-today { box-shadow: inset 0 0 0 1.5px var(--ink); }
+
+    .cal-day.has-record { font-weight: 800; }
+
+    .cal-day.has-record::after {
+      content: "";
+      position: absolute;
+      bottom: 5px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--expense);
+    }
+
+    .cal-empty { aspect-ratio: 1; }
+
+    .badge {
+      margin-left: auto;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f0ebe3;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .cat-row button {
+      min-height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--paper);
+    }
+
+    .toast, .undo {
+      position: fixed;
+      left: 50%;
+      z-index: 40;
+      width: max-content;
+      max-width: min(408px, calc(100% - 24px));
+      transform: translateX(-50%);
+    }
+
+    .toast {
+      top: 12px;
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #f6f1e8;
+      text-align: center;
+      box-shadow: 0 8px 24px rgba(33, 28, 22, 0.18);
+    }
+
+    .undo {
+      top: 62px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--card);
+      box-shadow: 0 8px 24px rgba(33, 28, 22, 0.12);
+    }
+
+    .undo button {
+      flex: none;
+      padding: 8px 14px;
+      border: none;
+      border-radius: 999px;
+      background: var(--ink);
+      color: #f6f1e8;
+    }
+
+    .dialog {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(33, 28, 22, 0.46);
+    }
+
+    .dialog-card {
+      width: min(420px, 100%);
+      margin-bottom: 8px;
+      padding: 20px;
+      border-radius: 18px;
+      background: var(--card);
+    }
+
+    .dialog-card h2 { margin: 0; color: var(--ink); font-size: 18px; }
+
+    .dialog-card p { margin-top: 8px; color: var(--muted); }
+
+    .dialog-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .dialog-actions button {
+      flex: 1;
+      height: 44px;
+      border-radius: 12px;
+    }
+
+    #dialog-cancel {
+      border: 1px solid var(--line);
+      background: transparent;
+    }
+
+    #dialog-ok {
+      border: none;
+      background: var(--ink);
+      color: #f6f1e8;
+    }
+
+    #dialog-ok.danger { background: var(--expense); }
+
+    body.dialog-open { overflow: hidden; }
+
+    .section-card {
+      margin-top: 8px;
+      padding: 4px 0 8px;
+    }
+
+    @media (min-width: 560px) {
+      body { padding: 20px 0; }
+
+      #shell {
+        min-height: calc(100dvh - 40px);
+        border-radius: 28px;
+        box-shadow: 0 18px 50px rgba(60, 40, 20, 0.1);
+      }
+
+      .page { min-height: calc(100dvh - 40px); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="undo" class="undo" role="status" aria-live="polite" hidden>
+    <span id="undo-text"></span>
+    <button type="button" data-action="undo">撤销</button>
+  </div>
+  <div id="dialog" class="dialog" hidden>
+    <div class="dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-body">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-body"></p>
+      <div class="dialog-actions">
+        <button type="button" id="dialog-cancel">取消</button>
+        <button type="button" id="dialog-ok">确定</button>
+      </div>
+    </div>
+  </div>
+  <div id="shell">
+    <div id="view"></div>
+  </div>
+  <noscript>
+    <p class="banner">请启用 JavaScript 后再使用日账。账目只会写在这台浏览器里。</p>
+  </noscript>
+  <script>
+    /**
+     * 日账单页应用。
+     * 依据《个人日常记账产品 PRD》实现 P0 与 P1：记账、改删撤销、按日与按月合计、
+     * 预置和自定义分类、月历、CSV 导出。合计按「分」计算。数据只进 localStorage。
+     */
+    (() => {
+      'use strict';
+
+      /** 本机账本在 localStorage 中的键。换键等于新账本，不会猜着迁移旧数据。 */
+      const STORAGE_KEY = 'rizhang.ledger.v1';
+
+      /** 单笔金额上限：99,999,999.99 元，对应的分数。 */
+      const MAX_CENTS = 9999999999;
+
+      /** 删除后允许撤销的时间，单位毫秒。超时后本版没有回收站。 */
+      const UNDO_MS = 5000;
+
+      /**
+       * 预置分类。不可删除、不可停用、不可改名。
+       * 「退款」是收入：退回的钱记成收入，结余才对得上。
+       */
+      const PRESETS = [
+        { id: 'expense-food', type: 'expense', name: '餐饮', sort: 1 },
+        { id: 'expense-transport', type: 'expense', name: '交通', sort: 2 },
+        { id: 'expense-shopping', type: 'expense', name: '购物', sort: 3 },
+        { id: 'expense-housing', type: 'expense', name: '居住', sort: 4 },
+        { id: 'expense-fun', type: 'expense', name: '娱乐', sort: 5 },
+        { id: 'expense-medical', type: 'expense', name: '医疗', sort: 6 },
+        { id: 'expense-edu', type: 'expense', name: '教育', sort: 7 },
+        { id: 'expense-other', type: 'expense', name: '其他支出', sort: 8 },
+        { id: 'income-salary', type: 'income', name: '工资', sort: 1 },
+        { id: 'income-bonus', type: 'income', name: '奖金', sort: 2 },
+        { id: 'income-invest', type: 'income', name: '理财', sort: 3 },
+        { id: 'income-redpacket', type: 'income', name: '红包', sort: 4 },
+        { id: 'income-refund', type: 'income', name: '退款', sort: 5 },
+        { id: 'income-other', type: 'income', name: '其他收入', sort: 6 },
+      ];
+
+      /**
+       * 页面内存状态。日期和当前页不写入磁盘：重新打开一律回到今天。
+       * corrupt 为真时停止一切写入，避免覆盖读不懂的旧数据。
+       */
+      const state = {
+        view: 'today',
+        selectedDate: '',
+        selectedMonth: '',
+        editingId: null,
+        formBaseline: null,
+        pendingUndo: null,
+        undoTimer: 0,
+        toastTimer: 0,
+        dialogResolver: null,
+        lastFocus: null,
+        corrupt: false,
+        storageWritable: true,
+        store: null,
+        saving: false,
+      };
+
+      /**
+       * 把数字补成两位字符串。
+       * @param {number} value 0–99 的数字
+       * @returns {string} 两位字符串
+       */
+      function pad2(value) {
+        return String(value).padStart(2, '0');
+      }
+
+      /**
+       * 把本地日期格式化成 YYYY-MM-DD。不用 toISOString，避免时区把日期提前一天。
+       * @param {Date} date 本地日期对象
+       * @returns {string} 日历日
+       */
+      function formatISODate(date) {
+        return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+      }
+
+      /**
+       * 取得这台设备当地的今天。
+       * @returns {string} YYYY-MM-DD
+       */
+      function todayISO() {
+        return formatISODate(new Date());
+      }
+
+      /**
+       * 判断字符串是不是真实存在的日历日。2026-02-31 会失败。
+       * @param {string} value 待检查的日期
+       * @returns {boolean} 是否为合法日历日
+       */
+      function isIsoDate(value) {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const [year, month, day] = value.split('-').map(Number);
+        const date = new Date(year, month - 1, day);
+        return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+      }
+
+      /**
+       * 判断是不是本地时间戳 YYYY-MM-DDTHH:mm:ss，并且日期真实存在。
+       * @param {string} value 待检查的时间戳
+       * @returns {boolean} 是否合法
+       */
+      function isStamp(value) {
+        if (typeof value !== 'string' || !/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(value)) {
+          return false;
+        }
+        return isIsoDate(value.slice(0, 10));
+      }
+
+      /**
+       * 在日历日上加减天数。
+       * @param {string} iso 起始日 YYYY-MM-DD
+       * @param {number} delta 向前为正，向后为负
+       * @returns {string} 新的日历日
+       */
+      function addDays(iso, delta) {
+        const [year, month, day] = iso.split('-').map(Number);
+        const date = new Date(year, month - 1, day);
+        date.setDate(date.getDate() + delta);
+        return formatISODate(date);
+      }
+
+      /**
+       * 在日历日上加减整年。目标年没有这一天时（例如 2 月 29 日），退到该月最后一天。
+       * @param {string} iso 起始日
+       * @param {number} years 向前为正，向后为负
+       * @returns {string} 新的日历日
+       */
+      function shiftYears(iso, years) {
+        const [year, month, day] = iso.split('-').map(Number);
+        const date = new Date(year + years, month - 1, day);
+        if (date.getMonth() !== month - 1) {
+          return formatISODate(new Date(year + years, month, 0));
+        }
+        return formatISODate(date);
+      }
+
+      /**
+       * 在 YYYY-MM 上加减月份。
+       * @param {string} yearMonth 年月
+       * @param {number} delta 向前为正，向后为负
+       * @returns {string} 新的 YYYY-MM
+       */
+      function addMonths(yearMonth, delta) {
+        const [year, month] = yearMonth.split('-').map(Number);
+        const date = new Date(year, month - 1 + delta, 1);
+        return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
+      }
+
+      /**
+       * 当前本地时间，精确到秒。用于创建时间、修改时间和同一天内的排序。
+       * @returns {string} YYYY-MM-DDTHH:mm:ss
+       */
+      function nowStamp() {
+        const now = new Date();
+        return `${formatISODate(now)}T${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+      }
+
+      /**
+       * 最早允许记账的日期：今天往前 5 年，当天本身可以记。
+       * @returns {string} YYYY-MM-DD
+       */
+      function minRecordDate() {
+        return shiftYears(todayISO(), -5);
+      }
+
+      /**
+       * 页面大标题。正在看今天时写「今天」，否则写「昨天」或月日，避免人在回看时仍看到「今天」。
+       * @param {string} iso 当前查看的日历日
+       * @returns {string} 标题
+       */
+      function dayTitle(iso) {
+        const today = todayISO();
+        if (iso === today) return '今天';
+        if (iso === addDays(today, -1)) return '昨天';
+        const [, month, day] = iso.split('-');
+        return `${Number(month)}月${Number(day)}日`;
+      }
+
+      /**
+       * 把日期说成人话：今天、昨天，或带星期的完整日期。
+       * @param {string} iso 日历日
+       * @returns {string} 展示文案
+       */
+      function describeDay(iso) {
+        const [year, month, day] = iso.split('-').map(Number);
+        const date = new Date(year, month - 1, day);
+        const weeks = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+        const today = todayISO();
+        let prefix = '';
+        if (iso === today) prefix = '今天 · ';
+        else if (iso === addDays(today, -1)) prefix = '昨天 · ';
+        return `${prefix}${year}年${month}月${day}日 ${weeks[date.getDay()]}`;
+      }
+
+      /**
+       * 把 YYYY-MM 说成「2026年10月」。当前月加上「本月」。
+       * @param {string} yearMonth 年月
+       * @returns {string} 展示文案
+       */
+      function describeMonth(yearMonth) {
+        const [year, month] = yearMonth.split('-');
+        const label = `${year}年${Number(month)}月`;
+        return yearMonth === todayISO().slice(0, 7) ? `本月 · ${label}` : label;
+      }
+
+      /**
+       * 生成不依赖网络的编号。优先用浏览器的随机 UUID。
+       * @returns {string} 唯一编号
+       */
+      function createId() {
+        if (globalThis.crypto && typeof crypto.randomUUID === 'function') {
+          return crypto.randomUUID();
+        }
+        return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
+
+      /**
+       * 把「分」格式化成人民币。负结余写成 ¥-28.00，与验收文案一致。
+       * 分组逗号手写，避免不同环境的 toLocaleString 分隔符不一致。
+       * @param {number} cents 可以为负的整数分
+       * @returns {string} 例如 ¥1,280.50 或 ¥-28.00
+       */
+      function formatMoney(cents) {
+        const negative = cents < 0;
+        const abs = Math.abs(cents);
+        const yuan = String(Math.floor(abs / 100));
+        const fraction = pad2(abs % 100);
+        const grouped = yuan.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        return negative ? `¥-${grouped}.${fraction}` : `¥${grouped}.${fraction}`;
+      }
+
+      /**
+       * 去掉金额首尾空格和千分位逗号，保留用户真正输入的数字文本。
+       * 不在这里四舍五入，超过两位小数要留给校验拦截。
+       * @param {string} raw 输入框原文
+       * @returns {string} 规范化后的文本
+       */
+      function normalizeAmountText(raw) {
+        return String(raw ?? '').trim().replace(/,/g, '').replace(/，/g, '');
+      }
+
+      /**
+       * 把已经校验过的金额文本换成整数分，避免用浮点元相加出现 1 分误差。
+       * @param {string} text 形如 12 或 12.5 或 12.50
+       * @returns {number} 整数分
+       */
+      function toCents(text) {
+        const [whole, fraction = ''] = text.split('.');
+        const fractionFixed = `${fraction}00`.slice(0, 2);
+        return (Number(whole) * 100) + Number(fractionFixed);
+      }
+
+      /**
+       * 校验金额。空、0、负数、超过两位小数、超过上限各有固定文案。
+       * @param {string} raw 输入框原文
+       * @returns {string} 错误文案；通过时为空字符串
+       */
+      function validateAmount(raw) {
+        const text = normalizeAmountText(raw);
+        if (text === '') return '请输入金额';
+        if (/[-−－]/.test(text)) return '金额需大于 0';
+        const fraction = text.match(/\.(\d+)/);
+        if (fraction && fraction[1].length > 2) return '金额最多保留两位小数';
+        if (!/^\d+(\.\d{1,2})?$/.test(text)) return '请输入金额';
+        const whole = text.split('.')[0].replace(/^0+(?=\d)/, '');
+        if (whole.length > 8) return '单笔金额不能超过 99,999,999.99';
+        const cents = toCents(text);
+        if (!Number.isInteger(cents) || cents <= 0) return '金额需大于 0';
+        if (cents > MAX_CENTS) return '单笔金额不能超过 99,999,999.99';
+        return '';
+      }
+
+      /**
+       * 校验发生日期：不能晚于今天，也不能早于今天往前 5 年。
+       * @param {string} iso 日期输入值
+       * @returns {string} 错误文案；通过时为空字符串
+       */
+      function validateDate(iso) {
+        const message = '只能记录今天或过去 5 年内的日期';
+        if (!isIsoDate(iso)) return message;
+        const today = todayISO();
+        if (iso > today || iso < minRecordDate()) return message;
+        return '';
+      }
+
+      /**
+       * 备注去掉首尾空格后最多 50 个字。纯空格视为没填，不报错。
+       * @param {string} raw 备注原文
+       * @returns {string} 错误文案；通过时为空字符串
+       */
+      function validateNote(raw) {
+        const note = String(raw ?? '').trim();
+        if (Array.from(note).length > 50) return '备注最多 50 字';
+        return '';
+      }
+
+      /**
+       * 校验自定义分类名称：1–8 个字，同一类型下不能和预置或已有分类重名。
+       * @param {string} name 已经去掉首尾空格的名称
+       * @param {string} type expense 或 income
+       * @returns {string} 错误文案；通过时为空字符串
+       */
+      function validateCategoryName(name, type) {
+        if (!name) return '请输入分类名称';
+        if (/[\u0000-\u001F]/.test(name)) return '分类名称需为 1–8 个字';
+        const length = Array.from(name).length;
+        if (length < 1 || length > 8) return '分类名称需为 1–8 个字';
+        const duplicated = state.store.categories.some((cat) => cat.type === type && cat.name === name);
+        if (duplicated) return '这个分类已经存在';
+        return '';
+      }
+
+      /**
+       * 把类型代码换成界面上的「收入」或「支出」。颜色之外必须还有这两个字。
+       * @param {string} type expense 或 income
+       * @returns {string} 中文类型
+       */
+      function typeLabel(type) {
+        return type === 'income' ? '收入' : '支出';
+      }
+
+      /**
+       * 转义后才能放进 innerHTML，分类名和备注都是用户输入。
+       * @param {unknown} value 任意值
+       * @returns {string} 可安全插入 HTML 的文本
+       */
+      function escapeHtml(value) {
+        return String(value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      /**
+       * CSV 字段转义。含逗号、引号或换行时用双引号包起来。
+       * @param {unknown} value 单元格原文
+       * @returns {string} CSV 单元格
+       */
+      function csvEscape(value) {
+        const text = String(value ?? '');
+        if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+        return text;
+      }
+
+      /**
+       * 判断是不是普通对象，排除数组和 null。
+       * @param {unknown} value 待检查的值
+       * @returns {boolean} 是否为普通对象
+       */
+      function isPlainObject(value) {
+        return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+      }
+
+      /**
+       * 做出一份空白账本。预置分类从常量复制，避免后续修改污染常量。
+       * @returns {object} 可直接保存的账本
+       */
+      function createEmptyStore() {
+        return {
+          version: 1,
+          transactions: [],
+          categories: PRESETS.map((item) => ({
+            id: item.id,
+            type: item.type,
+            name: item.name,
+            isPreset: true,
+            disabled: false,
+            sort: item.sort,
+          })),
+          lastCategory: {
+            expense: 'expense-food',
+            income: 'income-salary',
+          },
+        };
+      }
+
+      /**
+       * 检查一条分类是否符合数据对象，并且预置身份没有被改乱。
+       * @param {object} cat 分类
+       * @param {Set<string>} presetIds 预置分类编号
+       * @returns {boolean} 是否可识别
+       */
+      function isValidCategory(cat, presetIds) {
+        if (!isPlainObject(cat)) return false;
+        if (typeof cat.id !== 'string' || cat.id === '' || cat.id !== cat.id.trim()) return false;
+        if (cat.type !== 'expense' && cat.type !== 'income') return false;
+        if (typeof cat.name !== 'string' || cat.name !== cat.name.trim()) return false;
+        const length = Array.from(cat.name).length;
+        if (length < 1 || length > 8) return false;
+        if (typeof cat.isPreset !== 'boolean' || typeof cat.disabled !== 'boolean') return false;
+        if (typeof cat.sort !== 'number' || !Number.isFinite(cat.sort)) return false;
+        if (cat.isPreset && cat.disabled) return false;
+        if (cat.isPreset !== presetIds.has(cat.id)) return false;
+        return true;
+      }
+
+      /**
+       * 检查一笔记账是否可识别，并且分类存在、类型一致。
+       * @param {object} tx 记账
+       * @param {object[]} categories 已通过检查的分类
+       * @returns {boolean} 是否可识别
+       */
+      function isValidTransaction(tx, categories) {
+        if (!isPlainObject(tx)) return false;
+        if (typeof tx.id !== 'string' || tx.id === '' || tx.id !== tx.id.trim()) return false;
+        if (tx.type !== 'expense' && tx.type !== 'income') return false;
+        if (!Number.isInteger(tx.amountCents) || tx.amountCents < 1 || tx.amountCents > MAX_CENTS) return false;
+        if (!isIsoDate(tx.occurredOn) || !isStamp(tx.occurredAt) || !isStamp(tx.createdAt) || !isStamp(tx.updatedAt)) {
+          return false;
+        }
+        if (tx.occurredAt.slice(0, 10) !== tx.occurredOn) return false;
+        if (typeof tx.note !== 'string' || tx.note !== tx.note.trim() || Array.from(tx.note).length > 50) return false;
+        const category = categories.find((item) => item.id === tx.categoryId);
+        return Boolean(category) && category.type === tx.type;
+      }
+
+      /**
+       * 整本账必须能原样识别。缺字段、类型不对、预置分类被改名，都视为无法读取。
+       * 这里只判断，不补记录、不改写。
+       * @param {unknown} store 从 localStorage 解析出来的值
+       * @returns {boolean} 是否是本版账本
+       */
+      function isValidStore(store) {
+        if (!isPlainObject(store) || store.version !== 1) return false;
+        if (!Array.isArray(store.transactions) || !Array.isArray(store.categories)) return false;
+        const presetIds = new Set(PRESETS.map((item) => item.id));
+        const categoryIds = new Set();
+        const names = new Set();
+        for (const cat of store.categories) {
+          if (!isValidCategory(cat, presetIds) || categoryIds.has(cat.id)) return false;
+          categoryIds.add(cat.id);
+          const nameKey = `${cat.type}:${cat.name}`;
+          if (names.has(nameKey)) return false;
+          names.add(nameKey);
+        }
+        for (const preset of PRESETS) {
+          const found = store.categories.find((item) => item.id === preset.id);
+          if (!found || found.name !== preset.name || found.type !== preset.type || found.disabled) return false;
+        }
+        if (!isPlainObject(store.lastCategory)) return false;
+        for (const type of ['expense', 'income']) {
+          const picked = store.categories.find((item) => item.id === store.lastCategory[type]);
+          if (!picked || picked.type !== type) return false;
+        }
+        const transactionIds = new Set();
+        for (const tx of store.transactions) {
+          if (!isValidTransaction(tx, store.categories) || transactionIds.has(tx.id)) return false;
+          transactionIds.add(tx.id);
+        }
+        return true;
+      }
+
+      /**
+       * 写入整本账。写失败或读回不一致都算失败，调用方不能显示「已记下」。
+       * @param {object} store 账本
+       * @returns {boolean} 是否确认写进了 localStorage
+       */
+      function persist(store) {
+        if (state.corrupt) return false;
+        try {
+          const payload = JSON.stringify(store);
+          localStorage.setItem(STORAGE_KEY, payload);
+          return localStorage.getItem(STORAGE_KEY) === payload;
+        } catch (error) {
+          return false;
+        }
+      }
+
+      /**
+       * 打开页面时读账。没有数据就新建；读不懂就进入只读，并且不覆盖原数据。
+       * @returns {void}
+       */
+      function load() {
+        state.corrupt = false;
+        state.storageWritable = true;
+        let raw = null;
+        try {
+          raw = localStorage.getItem(STORAGE_KEY);
+        } catch (error) {
+          state.storageWritable = false;
+          state.store = createEmptyStore();
+          return;
+        }
+        if (raw === null) {
+          state.store = createEmptyStore();
+          if (!persist(state.store)) state.storageWritable = false;
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (!isValidStore(parsed)) {
+            state.corrupt = true;
+            state.store = null;
+            return;
+          }
+          state.store = parsed;
+        } catch (error) {
+          state.corrupt = true;
+          state.store = null;
+        }
+      }
+
+      /**
+       * 先改内存，再写入。写入失败时把内存退回改之前，避免界面假装已经记下。
+       * @param {() => void} mutate 对 state.store 的修改
+       * @returns {boolean} 是否已经写入本机
+       */
+      function commit(mutate) {
+        if (state.corrupt || !state.store) return false;
+        const snapshot = JSON.stringify(state.store);
+        mutate();
+        if (!persist(state.store)) {
+          state.store = JSON.parse(snapshot);
+          state.storageWritable = false;
+          return false;
+        }
+        state.storageWritable = true;
+        return true;
+      }
+
+      /**
+       * 按编号找分类。
+       * @param {string} id 分类编号
+       * @returns {object|undefined} 分类；找不到则为 undefined
+       */
+      function findCategory(id) {
+        if (!state.store) return undefined;
+        return state.store.categories.find((item) => item.id === id);
+      }
+
+      /**
+       * 按编号找记账。
+       * @param {string} id 记录编号
+       * @returns {object|undefined} 记账；找不到则为 undefined
+       */
+      function findTransaction(id) {
+        if (!state.store) return undefined;
+        return state.store.transactions.find((item) => item.id === id);
+      }
+
+      /**
+       * 分类展示名。历史记录即使分类已停用，也显示原来的名称。
+       * @param {string} id 分类编号
+       * @returns {string} 名称
+       */
+      function categoryName(id) {
+        const category = findCategory(id);
+        return category ? category.name : '未命名分类';
+      }
+
+      /**
+       * 某个类型里，新记录可以选的分类。编辑旧记录时，允许继续看到它原本那个已停用分类。
+       * @param {string} type expense 或 income
+       * @param {string} [includeId] 需要额外保留的分类编号
+       * @returns {object[]} 按 sort 排好的分类
+       */
+      function selectableCategories(type, includeId) {
+        return state.store.categories
+          .filter((cat) => cat.type === type && (!cat.disabled || cat.id === includeId))
+          .slice()
+          .sort((a, b) => a.sort - b.sort);
+      }
+
+      /**
+       * 这个类型下次默认用哪个分类：上次成功保存的，否则该类型第一个预置分类。
+       * 已停用的上次分类不能再当成默认值。
+       * @param {string} type expense 或 income
+       * @returns {string} 分类编号
+       */
+      function preferredCategoryId(type) {
+        const available = selectableCategories(type).filter((cat) => !cat.disabled);
+        const lastId = state.store.lastCategory[type];
+        if (lastId && available.some((cat) => cat.id === lastId)) return lastId;
+        const preset = available.find((cat) => cat.isPreset);
+        return preset ? preset.id : (available[0] ? available[0].id : '');
+      }
+
+      /**
+       * 是否已有记录使用这个分类。被使用的自定义分类只能停用，不能删除。
+       * @param {string} id 分类编号
+       * @returns {boolean} 是否被使用
+       */
+      function isCategoryUsed(id) {
+        return state.store.transactions.some((tx) => tx.categoryId === id);
+      }
+
+      /**
+       * 把一组记录按分加总。结余 = 收入 − 支出，允许为负。
+       * @param {object[]} list 记录列表
+       * @returns {{income: number, expense: number, balance: number}} 三项都是整数分
+       */
+      function sumTransactions(list) {
+        let income = 0;
+        let expense = 0;
+        list.forEach((tx) => {
+          if (tx.type === 'income') income += tx.amountCents;
+          else expense += tx.amountCents;
+        });
+        return { income, expense, balance: income - expense };
+      }
+
+      /**
+       * 某一天的记录，按发生时间从新到旧。同一秒再用创建时间区分。
+       * @param {string} iso 日历日
+       * @returns {object[]} 当天流水
+       */
+      function dayTransactions(iso) {
+        return state.store.transactions
+          .filter((tx) => tx.occurredOn === iso)
+          .slice()
+          .sort((a, b) => {
+            if (a.occurredAt !== b.occurredAt) return a.occurredAt < b.occurredAt ? 1 : -1;
+            if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+            return a.id < b.id ? 1 : -1;
+          });
+      }
+
+      /**
+       * 某一月的全部记录。归属看发生日期，不看创建时间。
+       * @param {string} yearMonth YYYY-MM
+       * @returns {object[]} 当月记录
+       */
+      function monthTransactions(yearMonth) {
+        return state.store.transactions.filter((tx) => tx.occurredOn.slice(0, 7) === yearMonth);
+      }
+
+      /**
+       * 当月支出按分类汇总。百分比各自四舍五入，故意不把合计掰成 100。
+       * @param {string} yearMonth YYYY-MM
+       * @returns {{total: number, rows: object[]}} 总额和从高到低的分类行
+       */
+      function expenseBreakdown(yearMonth) {
+        const amounts = new Map();
+        let total = 0;
+        monthTransactions(yearMonth).forEach((tx) => {
+          if (tx.type !== 'expense') return;
+          total += tx.amountCents;
+          amounts.set(tx.categoryId, (amounts.get(tx.categoryId) || 0) + tx.amountCents);
+        });
+        const rows = [...amounts.entries()].map(([id, cents]) => ({
+          id,
+          name: categoryName(id),
+          cents,
+          percent: Math.round((cents * 100) / total),
+        }));
+        rows.sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'zh-CN'));
+        return { total, rows };
+      }
+
+      /**
+       * 这个月哪些天至少有一笔记账，用来在月历上做标记。
+       * @param {string} yearMonth YYYY-MM
+       * @returns {Set<string>} 有账的日期集合
+       */
+      function datesWithRecords(yearMonth) {
+        const dates = new Set();
+        monthTransactions(yearMonth).forEach((tx) => dates.add(tx.occurredOn));
+        return dates;
+      }
+
+      /**
+       * 生成月历格子。周一放在第一列；月初之前用 null 占位。
+       * @param {string} yearMonth YYYY-MM
+       * @returns {Array<string|null>} 日期或空白
+       */
+      function buildCalendar(yearMonth) {
+        const [year, month] = yearMonth.split('-').map(Number);
+        const leading = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+        const days = new Date(year, month, 0).getDate();
+        const cells = Array.from({ length: leading }, () => null);
+        for (let day = 1; day <= days; day += 1) {
+          cells.push(`${yearMonth}-${pad2(day)}`);
+        }
+        return cells;
+      }
+
+      /**
+       * 已知浏览器不能保存时，页面顶部显示固定说明。
+       * @returns {string} 横幅 HTML，可为空
+       */
+      function storageBannerHtml() {
+        if (state.storageWritable) return '';
+        return '<p class="banner" role="alert">这台浏览器无法保存账目，请换用普通窗口后重试</p>';
+      }
+
+      /**
+       * 每个页面底部都保留的本机存储说明。
+       * @returns {string} 说明段落
+       */
+      function legalHtml() {
+        return '<p class="legal">账目只保存在这台设备的浏览器中，清除网站数据后无法恢复。</p>';
+      }
+
+      /**
+       * 短提示。成功时用「已记下」或「已恢复」；几秒后消失，结果留在合计和流水里。
+       * @param {string} message 提示文案
+       * @returns {void}
+       */
+      function showToast(message) {
+        const toast = document.getElementById('toast');
+        toast.textContent = message;
+        toast.hidden = false;
+        clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => {
+          toast.hidden = true;
+        }, 3200);
+      }
+
+      /**
+       * 把「写不进去」说清楚，并记住后续页面也要继续显示。不出现「已记下」。
+       * @returns {void}
+       */
+      function showStorageError() {
+        state.storageWritable = false;
+        const message = '这台浏览器无法保存账目，请换用普通窗口后重试';
+        const slot = document.getElementById('storage-slot');
+        if (!slot) {
+          showToast(message);
+          return;
+        }
+        slot.replaceChildren();
+        const banner = document.createElement('p');
+        banner.className = 'banner';
+        banner.setAttribute('role', 'alert');
+        banner.textContent = message;
+        slot.appendChild(banner);
+      }
+
+      /**
+       * 在字段下方显示或清除错误。
+       * @param {string} fieldId 控件 id
+       * @param {string} message 错误文案；空字符串表示清除
+       * @returns {void}
+       */
+      function setFieldError(fieldId, message) {
+        const field = document.getElementById(fieldId);
+        const error = document.getElementById(`${fieldId}-error`);
+        if (!error) return;
+        error.hidden = !message;
+        error.textContent = message || '';
+        if (!field) return;
+        if (message) field.setAttribute('aria-invalid', 'true');
+        else field.removeAttribute('aria-invalid');
+      }
+
+      /**
+       * 打开确认框，并暂时挡住后面的页面。返回的 Promise 在用户选择后完成。
+       * @param {{title: string, body: string, confirmText: string, cancelText: string, danger?: boolean}} options 文案
+       * @returns {Promise<boolean>} 用户是否确认
+       */
+      function confirmDialog(options) {
+        return new Promise((resolve) => {
+          state.dialogResolver = resolve;
+          state.lastFocus = document.activeElement;
+          document.getElementById('dialog-title').textContent = options.title;
+          const body = document.getElementById('dialog-body');
+          body.textContent = options.body || '';
+          body.hidden = !options.body;
+          const okButton = document.getElementById('dialog-ok');
+          okButton.textContent = options.confirmText;
+          okButton.classList.toggle('danger', Boolean(options.danger));
+          document.getElementById('dialog-cancel').textContent = options.cancelText;
+          document.getElementById('view').inert = true;
+          document.body.classList.add('dialog-open');
+          document.getElementById('dialog').hidden = false;
+          document.getElementById('dialog-cancel').focus();
+        });
+      }
+
+      /**
+       * 关闭确认框，并把选择结果交回等待中的流程。
+       * @param {boolean} result 是否确认
+       * @returns {void}
+       */
+      function closeDialog(result) {
+        document.getElementById('dialog').hidden = true;
+        document.body.classList.remove('dialog-open');
+        const view = document.getElementById('view');
+        if (view) view.inert = false;
+        const resolve = state.dialogResolver;
+        state.dialogResolver = null;
+        if (state.lastFocus && document.contains(state.lastFocus)) state.lastFocus.focus();
+        state.lastFocus = null;
+        if (resolve) resolve(result);
+      }
+
+      /**
+       * 读取正在填写的表单。只在记一笔页面调用。
+       * @returns {{type: string, amount: string, categoryId: string, date: string, note: string}} 当前草稿
+       */
+      function currentDraft() {
+        const checked = document.querySelector('#entry-form input[name="type"]:checked');
+        return {
+          type: checked ? checked.value : 'expense',
+          amount: document.getElementById('amount').value,
+          categoryId: document.getElementById('category').value,
+          date: document.getElementById('occurred-on').value,
+          note: document.getElementById('note').value,
+        };
+      }
+
+      /**
+       * 和打开表单时相比，有没有实质修改。纯空格的备注视为没改。
+       * @returns {boolean} 是否有改动
+       */
+      function isDraftDirty() {
+        const base = state.formBaseline;
+        if (!base || !document.getElementById('entry-form')) return false;
+        const draft = currentDraft();
+        return base.type !== draft.type
+          || base.amount !== draft.amount
+          || base.categoryId !== draft.categoryId
+          || base.date !== draft.date
+          || base.note.trim() !== draft.note.trim();
+      }
+
+      /**
+       * 校验整张记一笔表单。
+       * @param {{type: string, amount: string, categoryId: string, date: string, note: string}} draft 草稿
+       * @returns {{field: string, message: string}[]} 错误列表，通过时为空数组
+       */
+      function validateDraft(draft) {
+        const errors = [];
+        const amountError = validateAmount(draft.amount);
+        if (amountError) errors.push({ field: 'amount', message: amountError });
+        const category = findCategory(draft.categoryId);
+        const original = state.editingId ? findTransaction(state.editingId) : null;
+        const categoryOk = Boolean(category)
+          && category.type === draft.type
+          && (!category.disabled || (original && original.categoryId === category.id));
+        if (!categoryOk) errors.push({ field: 'category', message: '请选择分类' });
+        const dateError = validateDate(draft.date);
+        if (dateError) errors.push({ field: 'occurred-on', message: dateError });
+        const noteError = validateNote(draft.note);
+        if (noteError) errors.push({ field: 'note', message: noteError });
+        return errors;
+      }
+
+      /**
+       * 把错误放到对应字段下，并让第一个错误字段获得焦点。
+       * @param {{field: string, message: string}[]} errors 错误列表
+       * @returns {void}
+       */
+      function showDraftErrors(errors) {
+        const messages = new Map(errors.map((item) => [item.field, item.message]));
+        ['amount', 'category', 'occurred-on', 'note'].forEach((field) => {
+          setFieldError(field, messages.get(field) || '');
+        });
+        const first = ['amount', 'category', 'occurred-on', 'note'].find((field) => messages.has(field));
+        const element = first ? document.getElementById(first) : null;
+        if (element) element.focus();
+      }
+
+      /**
+       * 切换收入/支出时，分类必须跟着换成该类型自己的分类，不能把「工资」记成支出。
+       * @returns {void}
+       */
+      function onTypeChange() {
+        const checked = document.querySelector('#entry-form input[name="type"]:checked');
+        if (!checked) return;
+        refillCategorySelect(checked.value, preferredCategoryId(checked.value));
+        setFieldError('category', '');
+      }
+
+      /**
+       * 重绘分类下拉框，只包含当前类型可选的分类。
+       * @param {string} type expense 或 income
+       * @param {string} selectedId 要选中的分类
+       * @returns {void}
+       */
+      function refillCategorySelect(type, selectedId) {
+        const select = document.getElementById('category');
+        if (!select) return;
+        select.innerHTML = selectableCategories(type, selectedId).map((cat) => {
+          const label = cat.disabled ? `${cat.name}（已停用）` : cat.name;
+          const selected = cat.id === selectedId ? ' selected' : '';
+          return `<option value="${escapeHtml(cat.id)}"${selected}>${escapeHtml(label)}</option>`;
+        }).join('');
+      }
+
+      /**
+       * 保存当前表单。again 为真时留下表单再记一笔，金额和备注清空。
+       * @param {boolean} again 是否保存后继续记
+       * @returns {void}
+       */
+      function saveEntry(again) {
+        if (state.saving || state.corrupt || !document.getElementById('entry-form')) return;
+        state.saving = true;
+        try {
+          const draft = currentDraft();
+          const errors = validateDraft(draft);
+          showDraftErrors(errors);
+          if (errors.length > 0) return;
+          const cents = toCents(normalizeAmountText(draft.amount));
+          const existing = state.editingId ? findTransaction(state.editingId) : null;
+          if (state.editingId && !existing) {
+            showToast('找不到这条记录');
+            return;
+          }
+          const now = nowStamp();
+          const note = draft.note.trim();
+          let occurredAt = `${draft.date}T${now.slice(11, 19)}`;
+          if (existing && existing.occurredOn === draft.date) occurredAt = existing.occurredAt;
+          else if (existing) occurredAt = `${draft.date}T${existing.occurredAt.slice(11, 19)}`;
+          const saved = commit(() => {
+            if (existing) {
+              existing.type = draft.type;
+              existing.amountCents = cents;
+              existing.categoryId = draft.categoryId;
+              existing.occurredOn = draft.date;
+              existing.occurredAt = occurredAt;
+              existing.note = note;
+              existing.updatedAt = now;
+            } else {
+              state.store.transactions.push({
+                id: createId(),
+                type: draft.type,
+                amountCents: cents,
+                categoryId: draft.categoryId,
+                occurredOn: draft.date,
+                occurredAt,
+                note,
+                createdAt: now,
+                updatedAt: now,
+              });
+            }
+            const category = findCategory(draft.categoryId);
+            if (category && !category.disabled) state.store.lastCategory[draft.type] = category.id;
+          });
+          if (!saved) {
+            showStorageError();
+            return;
+          }
+          state.selectedDate = draft.date;
+          if (again) {
+            const category = findCategory(draft.categoryId);
+            const categoryId = category && !category.disabled && category.type === draft.type
+              ? draft.categoryId
+              : preferredCategoryId(draft.type);
+            state.editingId = null;
+            state.formBaseline = {
+              type: draft.type,
+              amount: '',
+              categoryId,
+              date: draft.date,
+              note: '',
+            };
+            state.view = 'form';
+            render();
+            focusAmount();
+          } else {
+            state.view = 'today';
+            state.editingId = null;
+            state.formBaseline = null;
+            render();
+          }
+          showToast('已记下');
+        } finally {
+          state.saving = false;
+        }
+      }
+
+      /**
+       * 打开表单后把焦点放在金额上。金额是唯一需要当场思考的输入。
+       * @returns {void}
+       */
+      function focusAmount() {
+        const amount = document.getElementById('amount');
+        if (!amount) return;
+        amount.focus();
+        amount.select();
+      }
+
+      /**
+       * 取消记一笔。没有改动直接离开；有改动先问是否放弃。
+       * @returns {Promise<void>}
+       */
+      async function cancelForm() {
+        if (state.dialogResolver) return;
+        if (isDraftDirty()) {
+          const abandon = await confirmDialog({
+            title: '放弃这次修改？',
+            body: '已填写的内容不会保存。',
+            confirmText: '放弃',
+            cancelText: '继续编辑',
+            danger: true,
+          });
+          if (!abandon) return;
+        }
+        state.view = 'today';
+        state.editingId = null;
+        state.formBaseline = null;
+        render();
+      }
+
+      /**
+       * 打开一张新的记一笔。日期用当前正在看的那一天，类型默认支出。
+       * @returns {void}
+       */
+      function openCreate() {
+        if (state.corrupt) return;
+        const type = 'expense';
+        state.editingId = null;
+        state.formBaseline = {
+          type,
+          amount: '',
+          categoryId: preferredCategoryId(type),
+          date: state.selectedDate,
+          note: '',
+        };
+        state.view = 'form';
+        render();
+        focusAmount();
+      }
+
+      /**
+       * 打开编辑，带出原来的类型、金额、分类、日期和备注。
+       * @param {string} id 记录编号
+       * @returns {void}
+       */
+      function openEdit(id) {
+        const tx = findTransaction(id);
+        if (!tx) return;
+        state.editingId = id;
+        state.formBaseline = {
+          type: tx.type,
+          amount: (tx.amountCents / 100).toFixed(2),
+          categoryId: tx.categoryId,
+          date: tx.occurredOn,
+          note: tx.note || '',
+        };
+        state.view = 'form';
+        render();
+        focusAmount();
+      }
+
+      /**
+       * 删除一笔。确认文案写明分类、收支和金额；确认后 5 秒内可撤销。
+       * @param {string} id 记录编号
+       * @returns {Promise<void>}
+       */
+      async function deleteTransaction(id) {
+        const tx = findTransaction(id);
+        if (!tx || state.dialogResolver) return;
+        const label = `${categoryName(tx.categoryId)}${typeLabel(tx.type)}`;
+        const confirmed = await confirmDialog({
+          title: `删除${label} ${formatMoney(tx.amountCents)}？`,
+          body: '确认后记录会移除。5 秒内可以撤销。',
+          confirmText: '删除',
+          cancelText: '取消',
+          danger: true,
+        });
+        if (!confirmed || !findTransaction(id)) return;
+        const copy = { ...tx };
+        const saved = commit(() => {
+          state.store.transactions = state.store.transactions.filter((item) => item.id !== id);
+        });
+        if (!saved) {
+          showStorageError();
+          return;
+        }
+        startUndo(copy);
+        render();
+        const undoButton = document.querySelector('#undo [data-action="undo"]');
+        if (undoButton) undoButton.focus();
+      }
+
+      /**
+       * 开始 5 秒撤销窗口。窗口内只保留最近一次删除。
+       * @param {object} tx 被删记录的副本
+       * @returns {void}
+       */
+      function startUndo(tx) {
+        clearTimeout(state.undoTimer);
+        state.pendingUndo = tx;
+        const undo = document.getElementById('undo');
+        document.getElementById('undo-text').textContent = `已删除${categoryName(tx.categoryId)}${typeLabel(tx.type)} ${formatMoney(tx.amountCents)}`;
+        undo.hidden = false;
+        state.undoTimer = setTimeout(() => {
+          clearUndo();
+        }, UNDO_MS);
+      }
+
+      /**
+       * 关掉撤销条。过期后记录不会再出现。
+       * @returns {void}
+       */
+      function clearUndo() {
+        clearTimeout(state.undoTimer);
+        state.undoTimer = 0;
+        state.pendingUndo = null;
+        document.getElementById('undo').hidden = true;
+      }
+
+      /**
+       * 在 5 秒内把刚删除的记录按原编号放回去，并提示「已恢复」。
+       * @returns {void}
+       */
+      function undoDelete() {
+        const tx = state.pendingUndo;
+        if (!tx || state.corrupt || !state.store) return;
+        if (state.store.transactions.some((item) => item.id === tx.id)) {
+          clearUndo();
+          return;
+        }
+        const saved = commit(() => {
+          state.store.transactions.push(tx);
+        });
+        if (!saved) {
+          showStorageError();
+          return;
+        }
+        clearUndo();
+        if (state.view !== 'form') render();
+        showToast('已恢复');
+      }
+
+      /**
+       * 前一天或后一天。不能去明天，也不能早于 5 年下限。
+       * @param {number} delta -1 或 1
+       * @returns {void}
+       */
+      function shiftDay(delta) {
+        const today = todayISO();
+        const min = minRecordDate();
+        const next = addDays(state.selectedDate, delta);
+        if (next > today || next < min) return;
+        state.selectedDate = next;
+        render();
+      }
+
+      /**
+       * 日期选择器跳到某一天。非法或未来日期不改变当前页。
+       * @param {string} value 选择器的值
+       * @returns {void}
+       */
+      function onDayPicked(value) {
+        const today = todayISO();
+        const min = minRecordDate();
+        if (!isIsoDate(value) || value > today || value < min) {
+          const picker = document.getElementById('day-picker');
+          if (picker) picker.value = state.selectedDate;
+          return;
+        }
+        state.selectedDate = value;
+        render();
+      }
+
+      /**
+       * 进入月概览时总是打开今天所在的月份。
+       * @returns {void}
+       */
+      function openMonth() {
+        if (state.corrupt) return;
+        state.selectedMonth = todayISO().slice(0, 7);
+        state.view = 'month';
+        render();
+      }
+
+      /**
+       * 切换月份。不能进入未来月，也不能早于 5 年下限所在月。
+       * @param {number} delta -1 或 1
+       * @returns {void}
+       */
+      function shiftMonth(delta) {
+        const current = todayISO().slice(0, 7);
+        const min = minRecordDate().slice(0, 7);
+        const next = addMonths(state.selectedMonth, delta);
+        if (next > current || next < min) return;
+        state.selectedMonth = next;
+        render();
+      }
+
+      /**
+       * 从月历进入某一天。未来日期和超出 5 年的日期不可进入。
+       * @param {string} iso 日历日
+       * @returns {void}
+       */
+      function openDay(iso) {
+        const today = todayISO();
+        const min = minRecordDate();
+        if (!iso || iso > today || iso < min) return;
+        state.selectedDate = iso;
+        state.view = 'today';
+        render();
+      }
+
+      /**
+       * 打开分类管理。
+       * @returns {void}
+       */
+      function openCategories() {
+        if (state.corrupt) return;
+        state.view = 'categories';
+        render();
+      }
+
+      /**
+       * 回到今天这一页，但仍停在刚才查看的日期。只有重新打开产品才强制回到今天。
+       * @returns {void}
+       */
+      function backToday() {
+        state.view = 'today';
+        state.editingId = null;
+        render();
+      }
+
+      /**
+       * 新增自定义分类。重名或长度不对时留在表单，不写入。
+       * @returns {void}
+       */
+      function addCategory() {
+        if (state.saving || state.corrupt) return;
+        const nameInput = document.getElementById('cat-name');
+        const typeInput = document.querySelector('#category-form input[name="cat-type"]:checked');
+        if (!nameInput || !typeInput) return;
+        const name = nameInput.value.trim();
+        const type = typeInput.value;
+        const message = validateCategoryName(name, type);
+        setFieldError('cat-name', message);
+        if (message) {
+          nameInput.focus();
+          return;
+        }
+        state.saving = true;
+        try {
+          const sort = state.store.categories
+            .filter((cat) => cat.type === type)
+            .reduce((max, cat) => Math.max(max, cat.sort), 0) + 1;
+          const saved = commit(() => {
+            state.store.categories.push({
+              id: `c_${createId()}`,
+              type,
+              name,
+              isPreset: false,
+              disabled: false,
+              sort,
+            });
+          });
+          if (!saved) {
+            showStorageError();
+            return;
+          }
+          render();
+          showToast('已添加分类');
+        } finally {
+          state.saving = false;
+        }
+      }
+
+      /**
+       * 删除没有被记录使用的自定义分类。
+       * @param {string} id 分类编号
+       * @returns {Promise<void>}
+       */
+      async function deleteCategory(id) {
+        const category = findCategory(id);
+        if (!category || category.isPreset || isCategoryUsed(id) || state.dialogResolver) return;
+        const confirmed = await confirmDialog({
+          title: `删除分类「${category.name}」？`,
+          body: '没有记录使用这个分类，删除后不能恢复。',
+          confirmText: '删除',
+          cancelText: '取消',
+          danger: true,
+        });
+        if (!confirmed) return;
+        const current = findCategory(id);
+        if (!current || current.isPreset || isCategoryUsed(id)) return;
+        const saved = commit(() => {
+          state.store.categories = state.store.categories.filter((item) => item.id !== id);
+          if (state.store.lastCategory[current.type] === id) {
+            const fallback = PRESETS.find((item) => item.type === current.type);
+            state.store.lastCategory[current.type] = fallback.id;
+          }
+        });
+        if (!saved) {
+          showStorageError();
+          return;
+        }
+        render();
+        showToast('已删除分类');
+      }
+
+      /**
+       * 停用或重新启用自定义分类。停用只影响以后能不能选，不改历史记录。
+       * @param {string} id 分类编号
+       * @param {boolean} disabled 是否停用
+       * @returns {void}
+       */
+      function toggleCategory(id, disabled) {
+        const category = findCategory(id);
+        if (!category || category.isPreset) return;
+        if (disabled && !isCategoryUsed(id)) return;
+        const saved = commit(() => {
+          category.disabled = disabled;
+          if (disabled && state.store.lastCategory[category.type] === category.id) {
+            const fallback = PRESETS.find((item) => item.type === category.type);
+            state.store.lastCategory[category.type] = fallback.id;
+          }
+        });
+        if (!saved) {
+          showStorageError();
+          return;
+        }
+        render();
+        showToast(disabled ? '已停用' : '已启用');
+      }
+
+      /**
+       * 导出全部记录为 UTF-8 CSV（带 BOM，方便 Excel 打开中文）。
+       * 没有记录时按钮是禁用的，这里再挡一次。
+       * @returns {void}
+       */
+      function exportCsv() {
+        if (state.corrupt || !state.store || state.store.transactions.length === 0) return;
+        const rows = state.store.transactions.slice().sort((a, b) => {
+          if (a.occurredOn !== b.occurredOn) return a.occurredOn < b.occurredOn ? -1 : 1;
+          if (a.occurredAt !== b.occurredAt) return a.occurredAt < b.occurredAt ? -1 : 1;
+          return a.id < b.id ? -1 : 1;
+        });
+        const lines = ['日期,时间,类型,分类,金额,备注,记录编号'];
+        rows.forEach((tx) => {
+          const amount = (tx.amountCents / 100).toFixed(2);
+          lines.push([
+            tx.occurredOn,
+            tx.occurredAt.slice(11, 19),
+            typeLabel(tx.type),
+            categoryName(tx.categoryId),
+            amount,
+            tx.note,
+            tx.id,
+          ].map(csvEscape).join(','));
+        });
+        const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+        const link = document.createElement('a');
+        const stamp = todayISO().replace(/-/g, '');
+        link.href = URL.createObjectURL(blob);
+        link.download = `日账-全部记录-${stamp}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(link.href);
+      }
+
+      /**
+       * 渲染一条流水。备注为空时不占一行。收支同时用文字和颜色区分。
+       * @param {object} tx 记账
+       * @returns {string} 列表项 HTML
+       */
+      function renderTransaction(tx) {
+        const name = categoryName(tx.categoryId);
+        const label = typeLabel(tx.type);
+        const money = formatMoney(tx.amountCents);
+        const openLabel = `编辑${name}${label} ${money}${tx.note ? `，${tx.note}` : ''}`;
+        const note = tx.note ? `<p class="tx-note">${escapeHtml(tx.note)}</p>` : '';
+        return `<li class="tx-row">
+          <button type="button" class="tx-open" data-action="edit" data-id="${escapeHtml(tx.id)}" aria-label="${escapeHtml(openLabel)}">
+            <span class="tx-line">
+              <span class="tag tag-${tx.type === 'income' ? 'income' : 'expense'}">${label}</span>
+              <span class="tx-cat">${escapeHtml(name)}</span>
+              <span class="tx-time">${escapeHtml(tx.occurredAt.slice(11, 16))}</span>
+              <span class="tx-amt ${tx.type === 'income' ? 'num-income' : 'num-expense'}">${money}</span>
+            </span>
+            ${note}
+          </button>
+          <button type="button" class="tx-del" data-action="delete" data-id="${escapeHtml(tx.id)}" aria-label="删除${escapeHtml(name)}${label} ${money}">删除</button>
+        </li>`;
+      }
+
+      /**
+       * 三项合计。收入、支出、结余始终都显示，空日期也是 ¥0.00。
+       * @param {{income: number, expense: number, balance: number}} totals 整数分
+       * @returns {string} 合计 HTML
+       */
+      function renderTotals(totals) {
+        const balanceClass = totals.balance < 0 ? 'num-neg' : '';
+        return `<section class="totals" aria-label="合计">
+          <div class="total"><span>收入</span><strong class="num-income">${formatMoney(totals.income)}</strong></div>
+          <div class="total"><span>支出</span><strong class="num-expense">${formatMoney(totals.expense)}</strong></div>
+          <div class="total"><span>结余</span><strong class="${balanceClass}">${formatMoney(totals.balance)}</strong></div>
+        </section>`;
+      }
+
+      /**
+       * 数据读不懂时的整页。不提供记一笔，避免继续写入或编出一笔新记录。
+       * @returns {string} 页面 HTML
+       */
+      function renderCorrupt() {
+        return `<main class="page">
+          <div class="page-main">
+            <p class="brand">日账</p>
+            <h1>账目数据无法读取</h1>
+            <p class="banner" role="alert">账目数据无法读取</p>
+            <p class="intro">已停止写入，不会覆盖这台浏览器里原来的数据，也不会补一笔猜测的记录。</p>
+          </div>
+          <div class="dock">${legalHtml()}</div>
+        </main>`;
+      }
+
+      /**
+       * 今天：切换日期、看三项合计和流水，并进入记一笔。
+       * @returns {string} 页面 HTML
+       */
+      function renderToday() {
+        const today = todayISO();
+        const min = minRecordDate();
+        const prevDisabled = addDays(state.selectedDate, -1) < min ? 'disabled' : '';
+        const nextDisabled = addDays(state.selectedDate, 1) > today ? 'disabled' : '';
+        const list = dayTransactions(state.selectedDate);
+        const ledger = list.length === 0
+          ? '<p class="empty">这一天还没有记录</p>'
+          : `<ul class="tx-list">${list.map(renderTransaction).join('')}</ul>`;
+        return `<main class="page page-today">
+          <div class="page-main">
+            <p class="brand">日账</p>
+            <h1>${escapeHtml(dayTitle(state.selectedDate))}</h1>
+            <p class="intro">记下每一笔收入或支出，发生在哪一天，就记在哪一天。</p>
+            <div id="storage-slot">${storageBannerHtml()}</div>
+            <div class="date-bar">
+              <button type="button" class="step-btn" data-action="prev-day" ${prevDisabled}>前一天</button>
+              <label class="date-face">
+                <span class="date-text">${escapeHtml(describeDay(state.selectedDate))}</span>
+                <input id="day-picker" type="date" value="${state.selectedDate}" min="${min}" max="${today}" aria-label="${escapeHtml(describeDay(state.selectedDate))}" />
+              </label>
+              <button type="button" class="step-btn" data-action="next-day" ${nextDisabled} aria-label="后一天">后一天</button>
+            </div>
+            ${renderTotals(sumTransactions(list))}
+            <h2>当日流水</h2>
+            ${ledger}
+          </div>
+          <div class="dock">
+            <div class="quiet-links">
+              <button type="button" data-action="month">月概览</button>
+              <button type="button" data-action="categories">分类</button>
+            </div>
+            <button type="button" class="primary" data-action="add">记一笔</button>
+            ${legalHtml()}
+          </div>
+        </main>`;
+      }
+
+      /**
+       * 记一笔或编辑。字段都有默认值，用户通常只填金额。
+       * @returns {string} 页面 HTML
+       */
+      function renderForm() {
+        const base = state.formBaseline;
+        const today = todayISO();
+        const min = minRecordDate();
+        const title = state.editingId ? '编辑这一笔' : '记一笔';
+        const options = selectableCategories(base.type, base.categoryId).map((cat) => {
+          const label = cat.disabled ? `${cat.name}（已停用）` : cat.name;
+          const selected = cat.id === base.categoryId ? ' selected' : '';
+          return `<option value="${escapeHtml(cat.id)}"${selected}>${escapeHtml(label)}</option>`;
+        }).join('');
+        return `<main class="page">
+          <form id="entry-form" class="page-main" novalidate autocomplete="off">
+            <p class="brand">日账</p>
+            <h1 id="form-title">${title}</h1>
+            <div id="storage-slot">${storageBannerHtml()}</div>
+            <fieldset class="field choice">
+              <legend>类型</legend>
+              <label class="choice-item"><input type="radio" name="type" value="expense" ${base.type === 'expense' ? 'checked' : ''} /> 支出</label>
+              <label class="choice-item"><input type="radio" name="type" value="income" ${base.type === 'income' ? 'checked' : ''} /> 收入</label>
+            </fieldset>
+            <div class="field">
+              <label for="amount">金额</label>
+              <div class="amount-wrap"><span aria-hidden="true">¥</span><input id="amount" class="amount-input" name="amount" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0.00" value="${escapeHtml(base.amount)}" aria-describedby="amount-error" /></div>
+              <p id="amount-error" class="error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="category">分类</label>
+              <select id="category" name="category" aria-describedby="category-error">${options}</select>
+              <p id="category-error" class="error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="occurred-on">日期</label>
+              <input id="occurred-on" name="date" type="date" value="${escapeHtml(base.date)}" min="${min}" max="${today}" aria-describedby="occurred-on-error" />
+              <p id="occurred-on-error" class="error" hidden></p>
+            </div>
+            <div class="field">
+              <label for="note">备注（选填）</label>
+              <input id="note" name="note" type="text" value="${escapeHtml(base.note)}" placeholder="可留空" aria-describedby="note-error" />
+              <p id="note-error" class="error" hidden></p>
+            </div>
+          </form>
+          <div class="dock">
+            <div class="dock-row">
+              <button type="button" class="ghost" data-action="cancel-form">取消</button>
+              <button type="button" class="secondary" data-action="save-again">再记一笔</button>
+            </div>
+            <button type="submit" class="primary" form="entry-form">保存</button>
+            ${legalHtml()}
+          </div>
+        </main>`;
+      }
+
+      /**
+       * 月概览：三项月合计、支出分类、月历和导出。
+       * @returns {string} 页面 HTML
+       */
+      function renderMonth() {
+        const today = todayISO();
+        const current = today.slice(0, 7);
+        const minMonth = minRecordDate().slice(0, 7);
+        const prevDisabled = addMonths(state.selectedMonth, -1) < minMonth ? 'disabled' : '';
+        const nextDisabled = addMonths(state.selectedMonth, 1) > current ? 'disabled' : '';
+        const records = monthTransactions(state.selectedMonth);
+        const totals = sumTransactions(records);
+        const marked = datesWithRecords(state.selectedMonth);
+        const breakdown = expenseBreakdown(state.selectedMonth);
+        let breakdownHtml = '<p class="empty">这个月还没有支出</p>';
+        if (breakdown.total > 0) {
+          const rows = breakdown.rows.map((row) => `<li class="break-row">
+            <span class="break-name">${escapeHtml(row.name)}</span>
+            <span class="break-amt num-expense">${formatMoney(row.cents)}</span>
+            <span class="break-pct">${row.percent}%</span>
+          </li>`).join('');
+          breakdownHtml = `<ul>${rows}</ul><p class="hint">百分比单独四舍五入，加总可能是 99% 或 101%。</p>`;
+        }
+        const week = ['一', '二', '三', '四', '五', '六', '日'].map((day) => `<span>${day}</span>`).join('');
+        const cells = buildCalendar(state.selectedMonth).map((iso) => {
+          if (!iso) return '<span class="cal-empty"></span>';
+          const future = iso > today;
+          const tooOld = iso < minRecordDate();
+          const has = marked.has(iso);
+          const [, month, day] = iso.split('-');
+          const name = `${Number(month)}月${Number(day)}日${has ? '，有记录' : ''}${future ? '，不能选择' : ''}`;
+          const classes = [
+            'cal-day',
+            has ? 'has-record' : '',
+            iso === today ? 'is-today' : '',
+          ].filter(Boolean).join(' ');
+          return `<button type="button" class="${classes}" data-action="open-day" data-date="${iso}" aria-label="${name}" ${(future || tooOld) ? 'disabled' : ''}>${Number(day)}</button>`;
+        }).join('');
+        const exportDisabled = state.store.transactions.length === 0 ? 'disabled' : '';
+        const exportHint = state.store.transactions.length === 0
+          ? '还没有可导出的记录'
+          : '导出全部记录，不只是这个月。';
+        const monthEmpty = records.length === 0 ? '<p class="empty">这个月还没有记录</p>' : '';
+        return `<main class="page">
+          <div class="page-main">
+            <p class="brand">日账</p>
+            <h1>月概览</h1>
+            <div id="storage-slot">${storageBannerHtml()}</div>
+            <div class="month-bar">
+              <button type="button" class="step-btn" data-action="prev-month" ${prevDisabled}>上个月</button>
+              <span class="month-text">${escapeHtml(describeMonth(state.selectedMonth))}</span>
+              <button type="button" class="step-btn" data-action="next-month" ${nextDisabled}>下个月</button>
+            </div>
+            ${renderTotals(totals)}
+            ${monthEmpty}
+            <h2>支出分类</h2>
+            ${breakdownHtml}
+            <h2>月历</h2>
+            <div class="cal cal-head" aria-hidden="true">${week}</div>
+            <div class="cal">${cells}</div>
+            <h2>导出</h2>
+            <button type="button" class="secondary" data-action="export" ${exportDisabled}>导出 CSV</button>
+            <p class="hint">${exportHint}</p>
+          </div>
+          <div class="dock">
+            <button type="button" class="ghost" data-action="back-today">返回今天</button>
+            ${legalHtml()}
+          </div>
+        </main>`;
+      }
+
+      /**
+       * 分类管理。预置分类只展示；自定义分类可新增，未使用可删除，已使用只能停用。
+       * @returns {string} 页面 HTML
+       */
+      function renderCategories() {
+        /**
+         * 渲染一个类型下的分类列表。
+         * @param {string} type expense 或 income
+         * @returns {string} 列表 HTML
+         */
+        function renderGroup(type) {
+          const items = state.store.categories
+            .filter((cat) => cat.type === type)
+            .slice()
+            .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'zh-CN'));
+          return items.map((cat) => {
+            let action = '';
+            if (!cat.isPreset) {
+              if (isCategoryUsed(cat.id)) {
+                action = cat.disabled
+                  ? `<button type="button" data-action="enable-category" data-id="${escapeHtml(cat.id)}">启用</button>`
+                  : `<button type="button" data-action="disable-category" data-id="${escapeHtml(cat.id)}">停用</button>`;
+              } else {
+                action = `<button type="button" data-action="delete-category" data-id="${escapeHtml(cat.id)}">删除</button>`;
+              }
+            }
+            const badge = cat.isPreset ? '预置' : (cat.disabled ? '已停用' : '自定义');
+            return `<li class="cat-row"><span class="cat-name">${escapeHtml(cat.name)}</span><span class="badge">${badge}</span>${action}</li>`;
+          }).join('');
+        }
+        return `<main class="page">
+          <div class="page-main">
+            <p class="brand">日账</p>
+            <h1>分类</h1>
+            <p class="intro">预置分类不能删除、停用或改名。</p>
+            <div id="storage-slot">${storageBannerHtml()}</div>
+            <form id="category-form" novalidate>
+              <div class="field">
+                <label for="cat-name">新分类名称</label>
+                <input id="cat-name" name="name" type="text" placeholder="1–8 个字" aria-describedby="cat-name-error" />
+                <p id="cat-name-error" class="error" hidden></p>
+              </div>
+              <fieldset class="field choice">
+                <legend>类型</legend>
+                <label class="choice-item"><input type="radio" name="cat-type" value="expense" checked /> 支出</label>
+                <label class="choice-item"><input type="radio" name="cat-type" value="income" /> 收入</label>
+              </fieldset>
+              <div class="field">
+                <button type="submit" class="secondary">新增分类</button>
+              </div>
+            </form>
+            <h2>支出</h2>
+            <ul>${renderGroup('expense')}</ul>
+            <h2>收入</h2>
+            <ul>${renderGroup('income')}</ul>
+          </div>
+          <div class="dock">
+            <button type="button" class="ghost" data-action="back-today">返回今天</button>
+            ${legalHtml()}
+          </div>
+        </main>`;
+      }
+
+      /**
+       * 按当前状态重绘主区域。记一笔页面只在打开或「再记一笔」时重绘，避免输入过程中丢字。
+       * @returns {void}
+       */
+      function render() {
+        const view = document.getElementById('view');
+        if (state.corrupt) view.innerHTML = renderCorrupt();
+        else if (state.view === 'form') view.innerHTML = renderForm();
+        else if (state.view === 'month') view.innerHTML = renderMonth();
+        else if (state.view === 'categories') view.innerHTML = renderCategories();
+        else view.innerHTML = renderToday();
+        window.scrollTo(0, 0);
+      }
+
+      /**
+       * 处理页面上的按钮。确认框自己的按钮不走这里。
+       * @param {MouseEvent} event 点击事件
+       * @returns {void}
+       */
+      function onClick(event) {
+        const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+        if (!target || target.hasAttribute('disabled')) return;
+        const action = target.dataset.action;
+        if (state.corrupt && action !== 'undo') return;
+        if (action === 'prev-day') shiftDay(-1);
+        else if (action === 'next-day') shiftDay(1);
+        else if (action === 'add') openCreate();
+        else if (action === 'edit') openEdit(target.dataset.id);
+        else if (action === 'delete') deleteTransaction(target.dataset.id);
+        else if (action === 'month') openMonth();
+        else if (action === 'categories') openCategories();
+        else if (action === 'back-today') backToday();
+        else if (action === 'cancel-form') cancelForm();
+        else if (action === 'save-again') saveEntry(true);
+        else if (action === 'prev-month') shiftMonth(-1);
+        else if (action === 'next-month') shiftMonth(1);
+        else if (action === 'open-day') openDay(target.dataset.date);
+        else if (action === 'export') exportCsv();
+        else if (action === 'delete-category') deleteCategory(target.dataset.id);
+        else if (action === 'disable-category') toggleCategory(target.dataset.id, true);
+        else if (action === 'enable-category') toggleCategory(target.dataset.id, false);
+        else if (action === 'undo') undoDelete();
+      }
+
+      /**
+       * 表单提交：记一笔走保存，分类页走新增分类。
+       * @param {SubmitEvent} event 提交事件
+       * @returns {void}
+       */
+      function onSubmit(event) {
+        const form = event.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        if (form.id === 'entry-form') {
+          event.preventDefault();
+          saveEntry(false);
+        } else if (form.id === 'category-form') {
+          event.preventDefault();
+          addCategory();
+        }
+      }
+
+      /**
+       * 类型切换和日期选择。
+       * @param {Event} event 变更事件
+       * @returns {void}
+       */
+      function onChange(event) {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+        if (target instanceof HTMLInputElement && target.name === 'type') onTypeChange();
+        if (target.id === 'day-picker') onDayPicked(target.value);
+        if (target.id === 'category' || target.id === 'occurred-on') setFieldError(target.id, '');
+      }
+
+      /**
+       * 用户一改金额、备注或分类名，就先清掉旧的错误，避免看起来像还没通过。
+       * @param {Event} event 输入事件
+       * @returns {void}
+       */
+      function onInput(event) {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+        if (target.id === 'amount' || target.id === 'note' || target.id === 'cat-name') {
+          setFieldError(target.id, '');
+        }
+      }
+
+      /**
+       * 确认框打开时，Escape 等于取消，Tab 在两个按钮之间循环。
+       * @param {KeyboardEvent} event 键盘事件
+       * @returns {void}
+       */
+      function onKeydown(event) {
+        const dialog = document.getElementById('dialog');
+        if (dialog.hidden) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeDialog(false);
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const buttons = [...dialog.querySelectorAll('button')];
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+
+      /**
+       * 启动：读本机账本，绑一次事件，然后进入今天。
+       * @returns {void}
+       */
+      function boot() {
+        state.selectedDate = todayISO();
+        state.selectedMonth = todayISO().slice(0, 7);
+        load();
+        const app = document.body;
+        app.addEventListener('click', onClick);
+        app.addEventListener('submit', onSubmit);
+        app.addEventListener('change', onChange);
+        app.addEventListener('input', onInput);
+        document.getElementById('dialog-ok').addEventListener('click', () => closeDialog(true));
+        document.getElementById('dialog-cancel').addEventListener('click', () => closeDialog(false));
+        document.getElementById('dialog').addEventListener('click', (event) => {
+          if (event.target.id === 'dialog') closeDialog(false);
+        });
+        document.addEventListener('keydown', onKeydown);
+        render();
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

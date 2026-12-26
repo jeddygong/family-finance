@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import {
+  MESSAGES,
+  PRESET_CATEGORIES,
+  familyInitInputSchema,
+  isTransactionDraftDirty,
+  validateAmount,
+  validateCategoryName,
+  validateDate,
+  validateHoldingDraft,
+  validateNote,
+  validateTransactionDraft,
+  type CategoryRecord,
+} from '../src/index';
+
+const sampleCategories: CategoryRecord[] = PRESET_CATEGORIES.map((preset) => ({
+  id: preset.slug,
+  type: preset.type,
+  name: preset.name,
+  isPreset: true,
+  disabled: false,
+  sort: preset.sort,
+}));
+
+describe('validation rules', () => {
+  it('rejects all invalid amounts from PRD T6 with exact error copy', () => {
+    expect(validateAmount('')).toBe(MESSAGES.amountRequired);
+    expect(validateAmount('   ')).toBe(MESSAGES.amountRequired);
+    expect(validateAmount('abc')).toBe(MESSAGES.amountRequired);
+    expect(validateAmount('0')).toBe(MESSAGES.amountPositive);
+    expect(validateAmount('0.00')).toBe(MESSAGES.amountPositive);
+    expect(validateAmount('-1')).toBe(MESSAGES.amountPositive);
+    expect(validateAmount('－12')).toBe(MESSAGES.amountPositive);
+    expect(validateAmount('1.001')).toBe(MESSAGES.amountScale);
+    expect(validateAmount('100,000,000')).toBe(MESSAGES.amountMax);
+    expect(validateAmount('100000000.00')).toBe(MESSAGES.amountMax);
+    expect(validateAmount('12.5')).toBe('');
+    expect(validateAmount('99,999,999.99')).toBe('');
+  });
+
+  it('enforces date bounds between today and 5 years ago inclusive', () => {
+    const today = '2026-10-28';
+    expect(validateDate('2026-10-28', today)).toBe('');
+    expect(validateDate('2021-10-28', today)).toBe('');
+    expect(validateDate('2021-10-27', today)).toBe(MESSAGES.dateRange);
+    expect(validateDate('2026-10-29', today)).toBe(MESSAGES.dateRange);
+    expect(validateDate('2026-02-31', today)).toBe(MESSAGES.dateRange);
+  });
+
+  it('trims notes and counts Unicode codepoints up to 50 chars', () => {
+    expect(validateNote('   ')).toBe('');
+    expect(validateNote('午饭'.repeat(25))).toBe('');
+    expect(validateNote(`${'午饭'.repeat(25)}多`)).toBe(MESSAGES.noteMax);
+  });
+
+  it('validates custom category names and duplicate detection per type', () => {
+    expect(validateCategoryName('  ', 'expense', sampleCategories)).toBe(
+      MESSAGES.categoryNameRequired,
+    );
+    expect(validateCategoryName('一二三四五六七八九', 'expense', sampleCategories)).toBe(
+      MESSAGES.categoryNameLength,
+    );
+    expect(validateCategoryName(' 餐饮 ', 'expense', sampleCategories)).toBe(
+      MESSAGES.categoryDuplicated,
+    );
+    expect(validateCategoryName('餐饮', 'income', sampleCategories)).toBe('');
+    expect(validateCategoryName('宠物', 'expense', sampleCategories)).toBe('');
+  });
+
+  it('validates transaction drafts including disabled category rule on edit', () => {
+    const disabledPet: CategoryRecord = {
+      id: 'custom-pet',
+      type: 'expense',
+      name: '宠物',
+      isPreset: false,
+      disabled: true,
+      sort: 99,
+    };
+    const categories = [...sampleCategories, disabledPet];
+    const draft = {
+      type: 'expense' as const,
+      amount: '58',
+      categoryId: 'custom-pet',
+      date: '2026-10-28',
+      note: '  猫粮  ',
+    };
+
+    const createErrors = validateTransactionDraft(draft, {
+      today: '2026-10-28',
+      categories,
+    });
+    expect(createErrors).toEqual([{ field: 'category', message: MESSAGES.categoryRequired }]);
+
+    const editErrors = validateTransactionDraft(draft, {
+      today: '2026-10-28',
+      categories,
+      originalCategoryId: 'custom-pet',
+    });
+    expect(editErrors).toEqual([]);
+
+    expect(isTransactionDraftDirty(draft, { ...draft, note: '猫粮' })).toBe(false);
+    expect(isTransactionDraftDirty(draft, { ...draft, amount: '60' })).toBe(true);
+  });
+
+  it('validates holding creation drafts and family initialization schema', () => {
+    const errors = validateHoldingDraft(
+      {
+        name: '',
+        institutionId: 'inst-cmb',
+        type: 'fixed',
+        ownerUserId: 'user-1',
+        initialAmount: '10000',
+        firstBoughtOn: '2026-05-10',
+        maturityOn: '2026-05-10',
+        initialValuation: '-1',
+        note: '',
+      },
+      { today: '2026-10-28' },
+    );
+
+    expect(errors).toEqual([
+      { field: 'name', message: MESSAGES.holdingNameRequired },
+      { field: 'maturity-on', message: MESSAGES.holdingMaturityOrder },
+      { field: 'initial-valuation', message: MESSAGES.holdingValuationRange },
+    ]);
+
+    const parsedInit = familyInitInputSchema.safeParse({
+      familyName: '我们的家',
+      timezone: 'Asia/Shanghai',
+      nickname: '爸爸',
+      email: 'Admin@Example.com',
+      password: 'password123',
+    });
+    expect(parsedInit.success).toBe(true);
+    if (parsedInit.success) {
+      expect(parsedInit.data.email).toBe('admin@example.com');
+    }
+  });
+});

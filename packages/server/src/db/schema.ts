@@ -1,0 +1,272 @@
+import { sql } from 'drizzle-orm';
+import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+
+export const families = sqliteTable(
+  'families',
+  {
+    id: text('id').primaryKey(),
+    singletonKey: integer('singleton_key').notNull().default(1).unique(),
+    name: text('name').notNull(),
+    timezone: text('timezone').notNull().default('Asia/Shanghai'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [check('families_singleton_key_check', sql`${table.singletonKey} = 1`)],
+);
+
+export const users = sqliteTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    email: text('email').notNull().unique(),
+    passwordHash: text('password_hash').notNull(),
+    nickname: text('nickname').notNull(),
+    role: text('role', { enum: ['admin', 'member'] }).notNull(),
+    status: text('status', { enum: ['active', 'removed'] }).notNull().default('active'),
+    createdAt: text('created_at').notNull(),
+    removedAt: text('removed_at'),
+  },
+  (table) => [
+    uniqueIndex('users_family_nickname_unique').on(table.familyId, table.nickname),
+    index('users_family_status_idx').on(table.familyId, table.status),
+    check('users_role_check', sql`${table.role} in ('admin', 'member')`),
+    check('users_status_check', sql`${table.status} in ('active', 'removed')`),
+  ],
+);
+
+export const categories = sqliteTable(
+  'categories',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    type: text('type', { enum: ['expense', 'income'] }).notNull(),
+    name: text('name').notNull(),
+    isPreset: integer('is_preset', { mode: 'boolean' }).notNull().default(false),
+    disabled: integer('disabled', { mode: 'boolean' }).notNull().default(false),
+    sort: integer('sort').notNull().default(0),
+  },
+  (table) => [
+    uniqueIndex('categories_family_type_name_unique').on(table.familyId, table.type, table.name),
+    index('categories_family_type_sort_idx').on(table.familyId, table.type, table.sort),
+    check('categories_type_check', sql`${table.type} in ('expense', 'income')`),
+  ],
+);
+
+export const institutions = sqliteTable(
+  'institutions',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    name: text('name').notNull(),
+    isPreset: integer('is_preset', { mode: 'boolean' }).notNull().default(false),
+    sort: integer('sort').notNull().default(0),
+  },
+  (table) => [uniqueIndex('institutions_family_name_unique').on(table.familyId, table.name)],
+);
+
+export const userPreferences = sqliteTable('user_preferences', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  lastExpenseCategoryId: text('last_expense_category_id').references(() => categories.id, {
+    onDelete: 'set null',
+  }),
+  lastIncomeCategoryId: text('last_income_category_id').references(() => categories.id, {
+    onDelete: 'set null',
+  }),
+  lastInstitutionId: text('last_institution_id').references(() => institutions.id, {
+    onDelete: 'set null',
+  }),
+});
+
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: text('expires_at').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('sessions_user_id_idx').on(table.userId),
+    index('sessions_expires_at_idx').on(table.expiresAt),
+  ],
+);
+
+export const actionTokens = sqliteTable(
+  'action_tokens',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    type: text('type', { enum: ['invite', 'reset_password'] }).notNull(),
+    targetUserId: text('target_user_id').references(() => users.id),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: text('expires_at').notNull(),
+    usedAt: text('used_at'),
+    revokedAt: text('revoked_at'),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('action_tokens_family_type_idx').on(table.familyId, table.type),
+    index('action_tokens_target_user_idx').on(table.targetUserId),
+    check('action_tokens_type_check', sql`${table.type} in ('invite', 'reset_password')`),
+  ],
+);
+
+export const loginAttempts = sqliteTable('login_attempts', {
+  key: text('key').primaryKey(),
+  failCount: integer('fail_count').notNull().default(0),
+  windowStartedAt: text('window_started_at').notNull(),
+  lockedUntil: text('locked_until'),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const transactions = sqliteTable(
+  'transactions',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    type: text('type', { enum: ['expense', 'income'] }).notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    categoryId: text('category_id')
+      .notNull()
+      .references(() => categories.id),
+    occurredOn: text('occurred_on').notNull(),
+    occurredAt: text('occurred_at').notNull(),
+    note: text('note').notNull().default(''),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id),
+    updatedBy: text('updated_by')
+      .notNull()
+      .references(() => users.id),
+    version: integer('version').notNull().default(1),
+    deletedAt: text('deleted_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('transactions_family_occurred_on_idx').on(table.familyId, table.occurredOn),
+    index('transactions_family_creator_occurred_on_idx').on(
+      table.familyId,
+      table.createdBy,
+      table.occurredOn,
+    ),
+    index('transactions_category_id_idx').on(table.categoryId),
+    check('transactions_type_check', sql`${table.type} in ('expense', 'income')`),
+    check('transactions_amount_positive_check', sql`${table.amountCents} > 0`),
+    check('transactions_version_positive_check', sql`${table.version} >= 1`),
+  ],
+);
+
+export const holdings = sqliteTable(
+  'holdings',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id')
+      .notNull()
+      .references(() => families.id),
+    name: text('name').notNull(),
+    institutionId: text('institution_id')
+      .notNull()
+      .references(() => institutions.id),
+    type: text('type', { enum: ['demand', 'fixed', 'fund'] }).notNull(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => users.id),
+    firstBoughtOn: text('first_bought_on').notNull(),
+    maturityOn: text('maturity_on'),
+    note: text('note').notNull().default(''),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id),
+    updatedBy: text('updated_by')
+      .notNull()
+      .references(() => users.id),
+    version: integer('version').notNull().default(1),
+    deletedAt: text('deleted_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('holdings_family_institution_idx').on(table.familyId, table.institutionId),
+    check('holdings_type_check', sql`${table.type} in ('demand', 'fixed', 'fund')`),
+    check('holdings_version_positive_check', sql`${table.version} >= 1`),
+  ],
+);
+
+export const holdingEvents = sqliteTable(
+  'holding_events',
+  {
+    id: text('id').primaryKey(),
+    holdingId: text('holding_id')
+      .notNull()
+      .references(() => holdings.id, { onDelete: 'cascade' }),
+    type: text('type', {
+      enum: ['buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation'],
+    }).notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    occurredOn: text('occurred_on').notNull(),
+    seq: integer('seq').notNull(),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id),
+    version: integer('version').notNull().default(1),
+    deletedAt: text('deleted_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('holding_events_holding_date_seq_idx').on(table.holdingId, table.occurredOn, table.seq),
+    check(
+      'holding_events_type_check',
+      sql`${table.type} in ('buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation')`,
+    ),
+    check('holding_events_amount_non_negative_check', sql`${table.amountCents} >= 0`),
+    check('holding_events_seq_positive_check', sql`${table.seq} >= 1`),
+    check('holding_events_version_positive_check', sql`${table.version} >= 1`),
+  ],
+);
+
+export const schema = {
+  families,
+  users,
+  categories,
+  institutions,
+  userPreferences,
+  sessions,
+  actionTokens,
+  loginAttempts,
+  transactions,
+  holdings,
+  holdingEvents,
+};
+
+export type FamilyRow = typeof families.$inferSelect;
+export type UserRow = typeof users.$inferSelect;
+export type UserPreferencesRow = typeof userPreferences.$inferSelect;
+export type SessionRow = typeof sessions.$inferSelect;
+export type ActionTokenRow = typeof actionTokens.$inferSelect;
+export type LoginAttemptRow = typeof loginAttempts.$inferSelect;
+export type CategoryRow = typeof categories.$inferSelect;
+export type TransactionRow = typeof transactions.$inferSelect;
+export type InstitutionRow = typeof institutions.$inferSelect;
+export type HoldingRow = typeof holdings.$inferSelect;
+export type HoldingEventRow = typeof holdingEvents.$inferSelect;
