@@ -36,4 +36,9 @@ setUnauthorizedHandler(() => {
   }
 });
 
-app.mount('#app');
+async function bootstrapApp() {
+  await router.isReady();
+  app.mount('#app');
+}
+
+void bootstrapApp();
