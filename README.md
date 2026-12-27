@@ -115,27 +115,35 @@ pnpm dev:web
 
 ### 方式一：Docker Compose + Cloudflare Tunnel（推荐）
 
-仓库内置多阶段 [Dockerfile](./Dockerfile)、[docker-compose.yml](./docker-compose.yml) 与 GitHub Actions 自动构建部署流程（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)），实现**代码与私密配置彻底分离**：
+公开 Demo 由 [Pages](./.github/workflows/pages.yml) 在推送到 `main` 后自动更新。[CI](./.github/workflows/ci.yml) 运行测试、构建临时镜像并演练回滚。家庭正式版需要仓库所有者[手动申请发布](./.github/workflows/deploy.yml)，服务器按提交自行构建。工作流不发布镜像。
 
 1. **在服务器上准备持久化目录（容器以 `UID 1000` 运行，务必调整目录属主）**：
 
 ```bash
-mkdir -p /opt/family-finance /var/lib/family-finance/data /var/lib/family-finance/backups
-chown -R 1000:1000 /var/lib/family-finance
+install -d -m 700 /opt/family-finance /var/lib/family-finance
+install -d -m 700 -o 1000 -g 1000 /var/lib/family-finance/data /var/lib/family-finance/backups
 ```
 
 2. **在服务器配置私密 `.env`（不提交至 Git）**：
 
 ```bash
-cp .env.example /opt/family-finance/.env
-chmod 600 /opt/family-finance/.env
+install -m 600 .env.example /opt/family-finance/.env
+install -m 600 docker-compose.yml /opt/family-finance/docker-compose.yml
 ```
 
 编辑 `/opt/family-finance/.env`，填入你自己的访问域名 `APP_ORIGIN` 与 Cloudflare Zero Trust Tunnel 的 `CLOUDFLARE_TUNNEL_TOKEN`（Tunnel Public Hostname 指向 `http://app:3000`）。
 
-3. **启动或自动同步更新**：
-   - 手动启动：在 `/opt/family-finance` 目录执行 `docker compose pull && docker compose up -d`。
-   - 通过 Actions 部署：在 GitHub 仓库 `Settings → Secrets and variables → Actions` 中配置 `REMOTE_HOST` 与 `SSH_PRIVATE_KEY`（可选 `REMOTE_USER`、`REMOTE_PORT`），再从 `Actions → Build and Deploy → Run workflow` 手动校验、构建镜像并更新服务器。
+3. **仅首次安装时**，从服务器上的仓库根目录构建镜像。在本机通过 SSH 端口转发完成初始化后再启动专属 Tunnel，避免公开初始化页面。已有部署请保留原来的 Compose、`.env` 和数据目录。
+
+```bash
+git archive HEAD | docker build -t family-finance:local -
+cd /opt/family-finance
+docker compose up -d --no-build --no-deps app
+# 完成初始化后
+docker compose up -d --no-build cloudflared
+```
+
+4. 按[家庭版发布与恢复指南](./ops/README.md)安装服务器端发布程序。等目标提交的 CI 通过，再打开 **Actions → Request production release → Run workflow**，选择 `main` 并输入 `DEPLOY`。GitHub 仅确认请求，最终结果以服务器日志为准。
 
 ### 方式二：Node.js 直接部署
 

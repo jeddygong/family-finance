@@ -1,166 +1,44 @@
-name: Build and Deploy
+name: Request production release
+run-name: Release ${{ github.sha }}
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type DEPLOY to request this main commit after CI passes
+        type: string
+        required: true
 
 permissions:
+  actions: read
   contents: read
-  packages: write
 
 concurrency:
   group: family-finance-production
   cancel-in-progress: false
 
 jobs:
-  verify:
+  authorize:
+    name: Authorize exact commit
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install pnpm
-        run: npm install -g pnpm@12.23.0
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Run tests
-        run: pnpm test
-
-  build:
-    needs: verify
-    runs-on: ubuntu-latest
-    outputs:
-      image_ref: ${{ steps.meta.outputs.image_ref }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Prepare image tags
-        id: meta
+      - name: Check owner, confirmation, current branch and successful push CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          CONFIRM: ${{ inputs.confirm }}
         shell: bash
         run: |
-          IMAGE_NAME="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="${GITHUB_SHA::7}"
-          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
-          echo "image_ref=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          {
-            echo "tags<<EOF"
-            echo "${IMAGE_NAME}:latest"
-            echo "${IMAGE_NAME}:sha-${SHORT_SHA}"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Check deployment secrets
-        id: check
-        env:
-          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        run: |
-          if [ -z "$REMOTE_HOST" ] && [ -z "$SSH_PRIVATE_KEY" ]; then
-            echo "::warning::REMOTE_HOST and SSH_PRIVATE_KEY are not set yet; skipping SSH deploy."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ -z "$REMOTE_HOST" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
-            echo "::error::Both REMOTE_HOST and SSH_PRIVATE_KEY must be configured."
-            exit 1
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Start SSH agent
-        if: steps.check.outputs.ready == 'true'
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
-
-      - name: Add remote host key
-        if: steps.check.outputs.ready == 'true'
-        env:
-          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
-          REMOTE_PORT: ${{ secrets.REMOTE_PORT || '22' }}
-        run: |
-          mkdir -p ~/.ssh
-          ssh-keyscan -p "$REMOTE_PORT" -H "$REMOTE_HOST" 2>/dev/null >> ~/.ssh/known_hosts
-
-      - name: Sync Docker Compose files
-        if: steps.check.outputs.ready == 'true'
-        env:
-          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
-          REMOTE_PORT: ${{ secrets.REMOTE_PORT || '22' }}
-          REMOTE_USER: ${{ secrets.REMOTE_USER || 'root' }}
-        run: |
-          ssh -p "$REMOTE_PORT" "${REMOTE_USER}@${REMOTE_HOST}" "mkdir -p /opt/family-finance"
-          scp -P "$REMOTE_PORT" docker-compose.yml .env.example "${REMOTE_USER}@${REMOTE_HOST}:/opt/family-finance/"
-
-      - name: Pull image and restart containers
-        if: steps.check.outputs.ready == 'true'
-        env:
-          REMOTE_HOST: ${{ secrets.REMOTE_HOST }}
-          REMOTE_PORT: ${{ secrets.REMOTE_PORT || '22' }}
-          REMOTE_USER: ${{ secrets.REMOTE_USER || 'root' }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s' "$GHCR_TOKEN" | ssh -p "$REMOTE_PORT" "${REMOTE_USER}@${REMOTE_HOST}" \
-            "set -euo pipefail
-             if [ ! -f /opt/family-finance/.env ]; then
-               echo 'Missing /opt/family-finance/.env on server. Create it from .env.example first.' >&2
-               exit 1
-             fi
-             cd /opt/family-finance
-             APP_BIND_PORT=\$(grep -E '^APP_BIND_PORT=' .env | tail -n 1 | cut -d= -f2 | tr -d '\r' || true)
-             APP_BIND_PORT=\${APP_BIND_PORT:-3000}
-             trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-             docker login ghcr.io -u '$GHCR_USER' --password-stdin
-             docker compose pull
-             docker compose up -d --no-build --remove-orphans
-             for i in \$(seq 1 30); do
-               if curl -fsS \"http://127.0.0.1:\${APP_BIND_PORT}/api/health\" >/dev/null; then
-                 echo 'Health check passed'
-                 break
-               fi
-               if [ \"\$i\" -eq 30 ]; then
-                 docker compose logs --tail=50 app >&2
-                 exit 1
-               fi
-               sleep 1
-             done
-             docker compose ps
-             docker image prune -f --filter 'until=168h' >/dev/null"
+          set -euo pipefail
+          [[ "$GITHUB_ACTOR" == "$OWNER" && "$GITHUB_TRIGGERING_ACTOR" == "$OWNER" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$CONFIRM" == DEPLOY ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          [[ "$(gh api "$repo/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          gh api "$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" '
+              .workflow_runs[0] | .head_sha == $sha and .conclusion == "success"
+              and .event == "push" and .path == ".github/workflows/ci.yml"
+            ' >/dev/null || { echo "::error::Wait for successful CI on this commit, then submit a new request."; exit 1; }
+          echo "Approved \`$GITHUB_SHA\`. The host polls for this request. Check the host journal for the rollout result." >> "$GITHUB_STEP_SUMMARY"

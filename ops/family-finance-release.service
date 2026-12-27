@@ -1,0 +1,17 @@
+[Unit]
+Description=Process manual family finance releases
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/family-finance/releases/watch.json
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/family-finance
+ExecStart=/usr/bin/python3 -B /opt/family-finance/ops/watch.py --poll
+UMask=0077
+Environment=GIT_TERMINAL_PROMPT=0
+PrivateTmp=true
+ProtectSystem=full
+NoNewPrivileges=true
+Nice=10
+TimeoutStartSec=40min

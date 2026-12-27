@@ -1,6 +1,7 @@
 services:
   app:
-    image: ${APP_IMAGE:-ghcr.io/jeddygong/family-finance:latest}
+    image: ${APP_IMAGE:-family-finance:local}
+    pull_policy: never
     build:
       context: .
       dockerfile: Dockerfile
