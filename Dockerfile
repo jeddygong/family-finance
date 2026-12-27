@@ -40,12 +40,13 @@ ENV BACKUP_DIR=/backups
 ENV STATIC_DIR=/app/web/dist
 ENV COOKIE_NAME=family_finance_session
 ENV COOKIE_SECURE=true
-ENV TRUST_PROXY=true
-ENV LOG_LEVEL=info
+ENV TRUST_PROXY=false
+ENV LOG_LEVEL=warn
 
 WORKDIR /app/server
 
 RUN mkdir -p /app/server /app/web /data /backups \
+  && chmod 700 /data /backups \
   && chown -R node:node /app /data /backups
 
 COPY --from=builder --chown=node:node /prod/server/package.json ./package.json

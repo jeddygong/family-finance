@@ -29,5 +29,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - name: Build Docker image from tracked source
-        run: git archive "$GITHUB_SHA" | docker build --tag "ff-ci:$GITHUB_SHA" -
+      - name: Verify Compose with a disposable ledger
+        run: |
+          set -euo pipefail
+          source_dir="$(mktemp -d "$RUNNER_TEMP/compose.XXXXXXXX")"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$source_dir"
+          cd "$source_dir"
+          bash .github/scripts/test-compose.sh

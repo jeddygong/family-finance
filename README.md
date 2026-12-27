@@ -1,189 +1,152 @@
-# Family Finance（日账 · 家庭版）
+# 日账 · 家庭版
 
-> 轻量级、可私有化自托管的家庭日常记账与理财持仓管理系统。  
-> 基于 **Vue 3 + Element Plus + Fastify + SQLite + TypeScript** 的 pnpm Monorepo 全栈架构，零外部数据库依赖、零外部 CDN 请求、开箱即用。
+一个可以自己托管的家庭账本。家人共用一套收支明细，也能按成员和机构查看理财持仓。每个实例服务一个家庭，数据保存在自己的 SQLite 数据库里。
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Node](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen.svg)
-![pnpm](https://img.shields.io/badge/pnpm-monorepo-F69220.svg)
-![Vue](https://img.shields.io/badge/Vue-3.5-42b883.svg)
-![Element Plus](https://img.shields.io/badge/Element%20Plus-2.14-409eff.svg)
-![Fastify](https://img.shields.io/badge/Fastify-5-000000.svg)
-![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57.svg)
+[在线体验](https://jeddygong.github.io/family-finance/) · [Docker 快速开始](#docker-快速开始) · [本地开发](#本地开发) · [参与贡献](./CONTRIBUTING.md) · [MIT 许可](./LICENSE)
 
----
+**在线 Demo 仅使用虚构数据**，在浏览器内运行，刷新后恢复样例。请勿输入真实账单或密码。要长期保存自己的记录，请部署独立实例。
 
-## 在线演示
+## 可以做什么
 
-打开 [公开 Demo](https://jeddygong.github.io/family-finance/) 即可体验收支、月报与持仓。样例为虚构数据，试玩记账只保留在当前页面，刷新后恢复样例。
+- **日常记账**　按家庭时区查看每日收支、月历和分类占比，按成员筛选，删除后可在 5 秒内撤销。
+- **家庭协作**　管理员通过一次性链接邀请成员或帮助重置密码。移出成员后保留历史记录。
+- **理财持仓**　手动记录买入、加仓、市值更新和赎回，查看累计收益及到期提醒。理财变动与日常收支分开统计，应用不会连接银行账户。
+- **导入导出**　支持 7 列和 8 列收支 CSV，导入时校验并按记录编号去重。完整恢复家庭、成员和理财持仓请用数据库备份。
 
-本地预览可运行 `pnpm --filter @family-finance/web dev --mode demo`，然后打开终端显示的 `/family-finance/` 地址。推送到 `main` 后，GitHub Actions 会自动更新该公开 Demo（[pages.yml](./.github/workflows/pages.yml)）。
+## Docker 快速开始
 
-## 核心特性
-
-- **日常收支记账**：支持按家庭统一时区归属「今天」、日/月收支汇总、分类占比环形图、月历打点、成员维度筛选、弹窗快捷记一笔 /「再记一笔」以及 5 秒软删除撤销条。
-- **家庭协作与权限**：支持管理员首次初始化、7 天一次性邀请链接加入、普通成员 / 管理员角色划分、24 小时一次性重置密码链接、成员移出后历史账目完整保留。
-- **理财持仓追踪**：支持按机构/平台管理在持与已结清产品，记录买入/加仓/更新市值/部分或全部赎回变动，实时计算当前市值与累计收益（遵循国内红涨绿跌与显式 `+/-` 符号约定），内置 30 天到期与久未更新提醒。
-- **安全与可靠**：Argon2id 密码哈希、HttpOnly Cookie 会话、CSRF 源站校验、登录失败限流锁定、UUID 幂等防重复提交、乐观锁版本冲突检测（HTTP 409）。
-- **CSV 迁移与热备份**：支持 UTF-8（含/不含 BOM）7 列与 8 列 CSV 导入（原子校验、按记录编号自动去重）与一键导出，内置 SQLite `VACUUM INTO` 在线热备与 30 天自动清理脚本。
-- **PC + H5 双端响应式**：桌面端高密度工作台与移动端单列流自适应切换；字体、图标与组件库全部本地打包，兼容严格 CSP。
-
----
-
-## 技术栈
-
-| 层级 | 技术选型 | 说明 |
-| --- | --- | --- |
-| Monorepo | `pnpm` Workspace + `TypeScript 5.8` | 统一收拢至 `packages/` 下管理 |
-| 领域共享层 | `@family-finance/shared` + `Zod` | 单一事实来源：金额分换算、时区日期、校验规则、CSV 解析、理财算法、统一文案 |
-| 后端服务 | `Fastify 5` + `Drizzle ORM` + `better-sqlite3` | 单体模块化分层架构，WAL 模式 SQLite，生产环境兼作前端静态托管 |
-| 前端应用 | `Vue 3` + `Vite 6` + `Pinia` + `Vue Router` + `Element Plus` | `Sovereign Ledger` 定制主题、`lucide-vue-next` 图标、自托管等宽金融字体 |
-| 自动化测试 | `Vitest` | 覆盖共享领域逻辑、后端 HTTP 全链路集成测试（`:memory:` SQLite）与前端核心状态机 |
-
----
-
-## 项目结构
-
-```text
-.
-├─ packages/
-│  ├─ shared/          # @family-finance/shared：前后端共享领域逻辑、类型与校验
-│  ├─ server/          # @family-finance/server：Fastify API 服务、Drizzle 迁移与 SQLite 热备脚本
-│  └─ web/             # @family-finance/web：Vue 3 + Element Plus 响应式前端应用
-├─ CONTRIBUTING.md     # 贡献指南
-├─ LICENSE             # MIT 开源协议
-├─ package.json
-└─ pnpm-workspace.yaml
-```
-
----
-
-## 快速开始
-
-### 1. 环境准备
-
-- **Node.js** `>= 22.0.0`
-- **pnpm** `>= 10`（推荐使用 `corepack enable` 启用 `packageManager` 声明的版本）
-
-### 2. 安装依赖
+适用于新实例。需要 Git、Docker Engine 与支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更高版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
 
 ```bash
 git clone https://github.com/jeddygong/family-finance.git
 cd family-finance
-pnpm install
+docker compose up -d --build --wait
+docker compose ps
 ```
 
-### 3. 配置环境变量（可选）
+打开 [http://localhost:3000](http://localhost:3000)，按照引导创建家庭和首位管理员。初次设置只开放一次。部署在远程主机时，先通过 SSH 本地端口转发完成初始化，再开放外部访问。
 
-开发环境下可直接复制示例配置（不复制也会使用内置默认值并自动初始化 `./data/family-finance.db`）：
+[Compose](./docker-compose.yml) 只启动一个应用容器。Fastify 同时提供网页和 API，无需另装数据库、域名或隧道服务。默认仅发布到 `127.0.0.1:3000`。可用 `curl -fsS http://127.0.0.1:3000/api/health` 检查服务。
 
-```bash
-cp packages/server/.env.example packages/server/.env
-```
+> **已有数据时先确认挂载。** 旧实例若使用宿主机目录，升级前请先备份，在根目录 `.env` 明确填写原来的 `DATA_DIR_HOST` 和 `BACKUP_DIR_HOST`，同时保留原有入口配置。如果意外出现初始化页，先停止操作并检查挂载和项目名，不要再次初始化。
 
-常用环境变量说明：
+### 自定义配置
 
-| 变量名 | 默认值 | 说明 |
+默认无需 `.env`。如需修改，首次配置时将 [.env.example](./.env.example) 复制为根目录 `.env`，编辑后运行 `docker compose up -d --wait`。不要覆盖已有配置。
+
+| 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `NODE_ENV` | `development` | 运行环境（`development` / `production` / `test`） |
-| `HOST` | `127.0.0.1` | 后端监听地址（局域网/容器部署可设为 `0.0.0.0`） |
-| `PORT` | `3000` | 后端监听端口 |
-| `DATABASE_PATH` | `./data/family-finance.db` | SQLite 数据库文件路径（启动时自动执行迁移） |
-| `APP_ORIGIN` | `http://localhost:5173` | 允许的前端来源（用于 CSRF Origin 校验） |
-| `COOKIE_NAME` | `family_finance_session` | 会话 Cookie 名称 |
-| `COOKIE_SECURE` | `false` | 生产环境 HTTPS 部署建议设为 `true` |
-| `TRUST_PROXY` | `false` | 位于 Nginx / Caddy 等反向代理后设为 `true` |
-| `LOG_LEVEL` | `info` | 日志级别 |
+| `APP_BIND_PORT` | `3000` | 本机端口。改成 `3080` 后使用 `http://localhost:3080` |
+| `APP_ORIGIN` | `http://localhost:<本机端口>` | 浏览器实际访问的协议、主机和端口，用于校验写请求来源 |
+| `COOKIE_SECURE` | `false` | 本机 HTTP 调试允许发送会话 Cookie，HTTPS 部署应设为 `true` |
+| `TRUST_PROXY` | `false` | 仅在请求都经过可信代理、代理会覆盖客户端转发头时开启 |
+| `DATA_DIR_HOST`、`BACKUP_DIR_HOST` | 各自独立的命名卷 | 可分别指定宿主机绝对路径。提前创建目录，确保容器用户 UID/GID 1000 可读写 |
+| `BACKUP_RETENTION_DAYS` | `30` | 每次成功备份时清理过期的脚本备份 |
+| `LOG_LEVEL` | `warn` | 调试时可临时改为 `info`，分享日志前清除敏感内容 |
 
-### 4. 启动本地开发
+使用自有域名时，可在宿主机配置 HTTPS 反向代理，转发到 `http://127.0.0.1:3000`。将以下示例域名替换为实际地址。若登录或保存请求返回 403，先核对地址栏与 `APP_ORIGIN`，注意 `localhost` 和 `127.0.0.1` 是两个来源。
 
-分别在两个终端运行后端与前端：
+```dotenv
+APP_ORIGIN=https://ledger.example.org
+COOKIE_SECURE=true
+```
+
+### 备份、更新与恢复
+
+SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`。默认[数据卷](https://docs.docker.com/engine/storage/volumes/)随容器重建保留。请固定 [Compose 项目名](https://docs.docker.com/compose/how-tos/project-name/)，更换目录或项目名可能挂载新的空卷。**不要对账本实例执行 `docker compose down -v`**，该操作会删除项目命名卷。
+
+1. **在线备份**。在项目根目录执行下列命令，确认输出中 `ok` 为 `true`。将 `backupPath` 对应的文件复制到权限受限的目录并加密保存到其他设备。脚本使用 SQLite `VACUUM INTO` 并检查完整性。需要周期备份时请另行配置定时任务。
+
+   ```bash
+   docker compose exec -T app node dist/scripts/backup.js
+   ```
+
+   把下方示例文件名替换成刚生成的实际文件名。
+
+   ```bash
+   mkdir -p "$HOME/ledger-backups"
+   chmod 700 "$HOME/ledger-backups"
+   docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
+   ```
+
+2. **更新**。记录当前提交，完成并核验备份，再拉取代码、构建和检查健康状态。启动时会自动执行数据库迁移。
+
+   ```bash
+   git rev-parse HEAD
+   git pull --ff-only
+   docker compose up -d --build --wait
+   docker compose ps
+   ```
+
+3. **恢复验证**。用与备份匹配的代码，在单独的项目和空数据卷中恢复。以下命令使用 Bash，要求输入一份由备份脚本生成的文件。它将原实例的目录挂载和访问配置排除在外。先核对家庭、收支和持仓，再决定是否切换。保留原数据卷，不要把备份直接写入运行中的 SQLite 目录。
+
+   ```bash
+   (
+     set -eu
+     backup="$HOME/ledger-backups/family-finance-YYYYMMDD-HHMMSS.db"
+     test -s "$backup"
+     unset APP_IMAGE DATA_DIR_HOST BACKUP_DIR_HOST APP_ORIGIN COOKIE_SECURE TRUST_PROXY
+     export APP_BIND_PORT=3080
+     project="ledger-restore-$(date +%s)"
+     echo "$project"
+     restore() { docker compose -p "$project" --env-file /dev/null -f docker-compose.yml "$@"; }
+     restore build app
+     restore run --rm --no-deps -T app sh -ec '
+       umask 077
+       test ! -e "$DATABASE_PATH"
+       cat > "$DATABASE_PATH"
+     ' < "$backup"
+     restore up -d --no-build --wait
+   )
+   ```
+
+   打开 [http://localhost:3080](http://localhost:3080) 检查恢复结果。核对完毕后，使用上面打印的项目名替换下方示例，停止验证实例。数据卷会保留。
+
+   ```bash
+   docker compose -p ledger-restore-1234567890 --env-file /dev/null -f docker-compose.yml stop
+   ```
+
+## 本地开发
+
+推荐 Node.js 22 LTS 与 pnpm 12.23.0。在仓库根目录安装依赖，然后分别启动两个终端。
 
 ```bash
-# 终端 1：启动后端 API（http://127.0.0.1:3000）
-pnpm dev:server
+npm install -g pnpm@12.23.0
+pnpm install --frozen-lockfile
 
-# 终端 2：启动前端开发服务（http://localhost:5173，自动代理 /api）
+# 终端 1
+pnpm dev:server
+# 终端 2
 pnpm dev:web
 ```
 
-浏览器访问 `http://localhost:5173`，首次进入会自动引导至 `/setup` 创建家庭与管理员账号。
+打开 [http://localhost:5173](http://localhost:5173)。Vite 将 `/api` 转发到本机 3000 端口，与默认 Docker 端口相同，请避免同时占用。开发数据库默认保存在 `packages/server/data/family-finance.db`。开发脚本读取进程环境变量，见[后端配置示例](./packages/server/.env.example)。根目录的 Compose 配置只供 Docker 使用。
 
----
-
-## 生产构建与部署
-
-### 方式一：Docker Compose + Cloudflare Tunnel（推荐）
-
-仓库内置多阶段 [Dockerfile](./Dockerfile) 与通用自托管模板 [docker-compose.yml](./docker-compose.yml)、[.env.example](./.env.example)，零外部数据库依赖，适合单机私有化部署：
-
-1. **在服务器上准备持久化目录（容器以 `UID 1000` 运行，务必调整目录属主）**：
-
-```bash
-install -d -m 700 /opt/family-finance /var/lib/family-finance
-install -d -m 700 -o 1000 -g 1000 /var/lib/family-finance/data /var/lib/family-finance/backups
-```
-
-2. **在服务器配置私密 `.env`（不提交至 Git）**：
-
-```bash
-install -m 600 .env.example /opt/family-finance/.env
-install -m 600 docker-compose.yml /opt/family-finance/docker-compose.yml
-```
-
-编辑 `/opt/family-finance/.env`，填入你自己的访问域名 `APP_ORIGIN` 与 Cloudflare Zero Trust Tunnel 的 `CLOUDFLARE_TUNNEL_TOKEN`（Tunnel Public Hostname 指向 `http://app:3000`）。
-
-3. **构建本地镜像并启动服务**（建议先通过 SSH 端口转发完成 `/setup` 初始化，再启动外部 Tunnel）：
-
-```bash
-git archive HEAD | docker build -t family-finance:local -
-cd /opt/family-finance
-docker compose up -d --no-build --no-deps app
-# 完成 /setup 初始化后启动外部入口
-docker compose up -d --no-build cloudflared
-```
-
-### 方式二：Node.js 直接部署
-
-生产模式下，Fastify 后端可直接静态托管 `packages/web/dist`，单进程即可对外提供完整服务：
-
-```bash
-# 1. 全量类型检查、测试与构建
-pnpm typecheck && pnpm test && pnpm build
-
-# 2. 启动生产服务（建议在 packages/server/.env 中配置 NODE_ENV=production 与 APP_ORIGIN）
-pnpm --filter @family-finance/server start
-```
-
-### 数据库热备份
-
-项目内置基于 SQLite `VACUUM INTO` 的在线热备脚本（自动按时间戳归档并清理 30 天前旧备份），可配合宿主机 `cron` 每日凌晨自动执行：
-
-```bash
-pnpm --filter @family-finance/server backup
-```
-
----
-
-## 常用脚本
-
-| 命令 | 说明 |
+| 路径 | 技术与职责 |
 | --- | --- |
-| `pnpm dev:server` | 启动后端开发服务（`tsx watch`） |
-| `pnpm dev:web` | 启动前端开发服务（`vite`） |
-| `pnpm typecheck` | 全仓 TypeScript / `vue-tsc` 类型检查 |
-| `pnpm test` | 运行 `shared`、`server`、`web` 全部 Vitest 测试 |
-| `pnpm build` | 构建后端 `dist/index.js` 与前端 `dist/` 静态产物 |
-| `pnpm --filter @family-finance/server backup` | 执行 SQLite 在线热备份 |
+| [packages/shared](./packages/shared) | TypeScript、Zod，统一金额分值、时区、校验、CSV 和持仓计算 |
+| [packages/server](./packages/server) | Fastify、Drizzle ORM、better-sqlite3，处理会话、权限、迁移及备份 |
+| [packages/web](./packages/web) | Vue 3、Vite、Pinia、Element Plus，提供桌面和移动端界面 |
 
----
+```bash
+pnpm typecheck && pnpm test && pnpm build
+pnpm --filter @family-finance/web build:demo
+```
 
-## 相关文档
+本地试玩运行 `pnpm --filter @family-finance/web dev --mode demo`，打开终端显示的 `/family-finance/` 地址。推送到 `main` 后，[CI](./.github/workflows/ci.yml) 验证应用和容器，[Pages](./.github/workflows/pages.yml) 发布静态 Demo。自托管实例由部署者自行更新。
 
-- [参与贡献指南（CONTRIBUTING.md）](./CONTRIBUTING.md)
+### 直接运行 Node.js 构建产物
 
----
+完成 `pnpm build` 后，Fastify 可以直接托管 `packages/web/dist`。以下示例在本机 HTTP 环境运行，单独指定了数据文件，避免与开发账本混用。对外开放时同样需要先完成初始化，再配置 HTTPS 和安全 Cookie。
 
-## License
+```bash
+cd packages/server
+NODE_ENV=production APP_ORIGIN=http://localhost:3000 COOKIE_SECURE=false \
+  DATABASE_PATH=./data/self-hosted.db node dist/index.js
+```
 
-本项目基于 [MIT License](./LICENSE) 开源。
+也可以在 `packages/server` 下准备独立配置，使用 `node --env-file=.env dist/index.js` 显式加载。使用同一份配置执行 `node --env-file=.env dist/scripts/backup.js` 可备份该实例。
+
+## 参与贡献
+
+欢迎按[贡献指南](./CONTRIBUTING.md)提交问题或改进。请使用虚构数据复现问题，勿上传真实账单、数据库、访问令牌、邀请链接或密码重置链接。

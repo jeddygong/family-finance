@@ -1,72 +1,36 @@
 services:
   app:
-    image: ${APP_IMAGE:-family-finance:local}
+    image: "${APP_IMAGE:-${COMPOSE_PROJECT_NAME}-app:local}"
     pull_policy: never
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: family-finance-app
+    build: .
     restart: unless-stopped
     init: true
     mem_limit: 512m
     stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "127.0.0.1:${APP_BIND_PORT:-3000}:3000"
     environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: 3000
-      DATABASE_PATH: /data/family-finance.db
-      BACKUP_DIR: /backups
-      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
-      STATIC_DIR: /app/web/dist
-      APP_ORIGIN: ${APP_ORIGIN:-https://finance.example.com}
-      COOKIE_NAME: ${COOKIE_NAME:-family_finance_session}
-      COOKIE_SECURE: ${COOKIE_SECURE:-true}
-      TRUST_PROXY: ${TRUST_PROXY:-true}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      APP_ORIGIN: "${APP_ORIGIN:-http://localhost:${APP_BIND_PORT:-3000}}"
+      COOKIE_NAME: "${COOKIE_NAME:-family_finance_session}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-warn}"
+      BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-30}"
     volumes:
-      - ${DATA_DIR_HOST:-/var/lib/family-finance/data}:/data
-      - ${BACKUP_DIR_HOST:-/var/lib/family-finance/backups}:/backups
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-        ]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
+      - "${DATA_DIR_HOST:-data}:/data"
+      - "${BACKUP_DIR_HOST:-backups}:/backups"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-    networks:
-      - internal
 
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: family-finance-tunnel
-    restart: unless-stopped
-    mem_limit: 128m
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
-    depends_on:
-      app:
-        condition: service_healthy
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    networks:
-      - internal
-
-networks:
-  internal:
-    driver: bridge
+volumes:
+  data:
+  backups:

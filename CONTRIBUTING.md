@@ -4,26 +4,27 @@
 
 ## 开发环境要求
 
-- **Node.js**: `>= 22.0.0`
-- **pnpm**: `>= 10`（项目使用 `pnpm@12.23.0`）
+- Node.js 22 LTS
+- pnpm 12.23.0，与仓库和 CI 保持一致
 
 ## 本地开发流程
 
-1. Fork 仓库并克隆到本地：
+1. Fork 仓库后克隆到本地，将 `YOUR_NAME` 替换为你的 GitHub 用户名。
 
 ```bash
-git clone https://github.com/jeddygong/family-finance.git
+git clone https://github.com/YOUR_NAME/family-finance.git
 cd family-finance
-pnpm install
+npm install -g pnpm@12.23.0
+pnpm install --frozen-lockfile
 ```
 
-2. 准备后端环境变量（可选，默认使用本地 SQLite 文件）：
+2. 开发服务使用进程环境变量。可参考[后端配置示例](./packages/server/.env.example)，开发脚本不会自动加载该目录下的 `.env`。若要使用独立的开发账本，可在启动后端的终端中执行以下命令。
 
 ```bash
-cp packages/server/.env.example packages/server/.env
+export DATABASE_PATH="$PWD/packages/server/data/development.db"
 ```
 
-3. 分别启动后端与前端开发服务：
+3. 分别启动后端与前端开发服务。
 
 ```bash
 # 终端 1：启动后端 API（默认 http://127.0.0.1:3000）
@@ -41,15 +42,18 @@ pnpm dev:web
 
 ## 提交前检查
 
-提交 PR 前，请确保仓库根目录下的全量门禁检查全部通过：
+提交 PR 前，请在仓库根目录运行以下检查。
 
 ```bash
 pnpm typecheck && pnpm test && pnpm build
+pnpm --filter @family-finance/web build:demo
 ```
+
+CI 还会从提交快照构建容器，使用独立的虚构账本验证初始化、容器重建和在线备份。请检查 `git diff --cached`，确保没有真实账本、个人配置、访问凭据或未脱敏的截图。
 
 ## Commit 规范
 
-建议使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式：
+建议使用 [Conventional Commits](https://www.conventionalcommits.org/) 格式。
 
 - `feat:` 新功能
 - `fix:` Bug 修复
