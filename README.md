@@ -107,6 +107,32 @@ pnpm dev:web
 
 ## 生产构建与部署
 
+### 方式一：Docker Compose + Cloudflare Tunnel（推荐）
+
+仓库内置多阶段 [Dockerfile](./Dockerfile)、[docker-compose.yml](./docker-compose.yml) 与 GitHub Actions 自动构建部署流程（[.github/workflows/deploy.yml](./.github/workflows/deploy.yml)），实现**代码与私密配置彻底分离**：
+
+1. **在服务器上准备持久化目录（容器以 `UID 1000` 运行，务必调整目录属主）**：
+
+```bash
+mkdir -p /opt/family-finance /var/lib/family-finance/data /var/lib/family-finance/backups
+chown -R 1000:1000 /var/lib/family-finance
+```
+
+2. **在服务器配置私密 `.env`（不提交至 Git）**：
+
+```bash
+cp .env.example /opt/family-finance/.env
+chmod 600 /opt/family-finance/.env
+```
+
+编辑 `/opt/family-finance/.env`，填入你自己的访问域名 `APP_ORIGIN` 与 Cloudflare Zero Trust Tunnel 的 `CLOUDFLARE_TUNNEL_TOKEN`（Tunnel Public Hostname 指向 `http://app:3000`）。
+
+3. **启动或自动同步更新**：
+   - 手动启动：在 `/opt/family-finance` 目录执行 `docker compose pull && docker compose up -d`。
+   - 自动部署：在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置 `REMOTE_HOST` 与 `SSH_PRIVATE_KEY`（可选 `REMOTE_USER`、`REMOTE_PORT`），此后每次推送 `main` 分支都会自动校验、构建镜像并同步更新至你的服务器。
+
+### 方式二：Node.js 直接部署
+
 生产模式下，Fastify 后端可直接静态托管 `packages/web/dist`，单进程即可对外提供完整服务：
 
 ```bash

@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
-    "backup": "tsx src/scripts/backup.ts"
+    "backup": "tsx src/scripts/backup.ts",
+    "backup:prod": "node dist/scripts/backup.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
