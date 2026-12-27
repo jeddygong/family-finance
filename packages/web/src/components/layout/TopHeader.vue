@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed } from 'vue';
 import { Bell, Calendar, Plus, User, Wallet } from 'lucide-vue-next';
 import { describeMonth } from '@family-finance/shared';
@@ -38,7 +39,7 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
           </RouterLink>
         </el-tooltip>
 
-        <RouterLink to="/settings" class="user-chip">
+        <RouterLink v-if="!isDemo" to="/settings" class="user-chip">
           <el-avatar :size="30" class="user-avatar">{{ userInitial }}</el-avatar>
           <span class="user-nickname">{{ auth.user?.nickname }}</span>
         </RouterLink>
@@ -58,7 +59,7 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
         <RouterLink to="/holdings" class="bell-btn" aria-label="理财提醒">
           <Bell :size="19" :stroke-width="1.75" />
         </RouterLink>
-        <RouterLink to="/settings" class="mobile-avatar" aria-label="账户与设置">
+        <RouterLink v-if="!isDemo" to="/settings" class="mobile-avatar" aria-label="账户与设置">
           <User :size="17" :stroke-width="2" />
         </RouterLink>
       </div>

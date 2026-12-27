@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import BottomTabBar from './BottomTabBar.vue';
 import DesktopSidebar from './DesktopSidebar.vue';
 import TopHeader from './TopHeader.vue';
@@ -11,6 +12,15 @@ import TopHeader from './TopHeader.vue';
       <TopHeader />
       <main class="shell-main">
         <div class="shell-container">
+          <el-alert
+            v-if="isDemo"
+            class="demo-notice"
+            title="公开演示 · 全部数据为虚构样例"
+            description="可试记一笔并查看月报与持仓。试玩改动在刷新后重置。"
+            type="info"
+            :closable="false"
+            show-icon
+          />
           <slot />
         </div>
       </main>
@@ -48,6 +58,10 @@ import TopHeader from './TopHeader.vue';
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
+}
+
+.demo-notice {
+  margin-bottom: 1rem;
 }
 
 @media (min-width: 1024px) {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -71,7 +72,7 @@ async function handleLogout() {
     </div>
 
     <div class="sidebar-bottom">
-      <div class="nav-group">
+      <div v-if="!isDemo" class="nav-group">
         <span class="nav-group-label">支撑服务</span>
         <el-menu router :default-active="activePath" class="sidebar-menu">
           <el-menu-item index="/settings">

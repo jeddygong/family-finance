@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -157,6 +158,7 @@ onMounted(async () => {
 
         <el-button
           type="primary"
+          v-if="!isDemo"
           :disabled="!hasAnyRecordsInMonth"
           :title="hasAnyRecordsInMonth ? '导出全家收支记录 CSV' : '当前月份没有记录'"
           @click="triggerCsvExport"

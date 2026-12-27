@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
@@ -234,7 +235,7 @@ onMounted(() => {
         </div>
         <div class="row-wrap">
           <span class="field-hint mono">家庭基准日：{{ auth.today }}</span>
-          <el-button link type="primary" @click="exportCsv">
+          <el-button v-if="!isDemo" link type="primary" @click="exportCsv">
             <span>导出收支对账单</span>
             <Download :size="14" :stroke-width="1.75" class="btn-ico-right" />
           </el-button>
@@ -360,7 +361,7 @@ onMounted(() => {
           </div>
 
           <el-empty v-if="activeHoldings.length === 0" description="还没有持有中的理财产品" :image-size="64">
-            <el-button type="primary" plain size="small" @click="modals.openHoldingCreate()">
+            <el-button v-if="!isDemo" type="primary" plain size="small" @click="modals.openHoldingCreate()">
               新增理财
             </el-button>
           </el-empty>

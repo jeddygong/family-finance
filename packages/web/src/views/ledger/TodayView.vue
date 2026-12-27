@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -555,7 +556,7 @@ onMounted(async () => {
                 <Search :size="14" :stroke-width="1.75" />
               </template>
             </el-input>
-            <el-button size="small" plain type="primary" class="desktop-only" @click="exportCsv">
+            <el-button v-if="!isDemo" size="small" plain type="primary" class="desktop-only" @click="exportCsv">
               <Download :size="14" :stroke-width="1.75" class="btn-ico" />
               导出明细
             </el-button>

@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === 'demo' ? '/family-finance/' : '/',
   plugins: [vue()],
   build: {
+    outDir: mode === 'demo' ? 'dist-demo' : 'dist',
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       output: {
@@ -14,7 +16,7 @@ export default defineConfig({
       },
     },
   },
-  server: {
+  server: mode === 'demo' ? { port: 5173 } : {
     port: 5173,
     proxy: {
       '/api': {
@@ -23,4 +25,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

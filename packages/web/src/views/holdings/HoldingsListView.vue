@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isDemo } from '../../demo-mode';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -345,7 +346,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="mobile-quick-actions">
+      <div v-if="!isDemo" class="mobile-quick-actions">
         <el-button type="primary" round @click="modals.openHoldingCreate()">
           <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
           新增理财
@@ -372,7 +373,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="row-wrap">
+        <div v-if="!isDemo" class="row-wrap">
           <el-button type="primary" @click="modals.openHoldingCreate()">
             <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
             新增理财

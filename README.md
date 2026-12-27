@@ -13,6 +13,12 @@
 
 ---
 
+## 在线演示
+
+打开 [公开 Demo](https://jeddygong.github.io/family-finance/) 即可体验收支、月报与持仓。样例为虚构数据，试玩记账只保留在当前页面，刷新后恢复样例。
+
+本地预览可运行 `pnpm --filter @family-finance/web dev --mode demo`，然后打开终端显示的 `/family-finance/` 地址。GitHub Actions 发布 Demo 静态产物，生产部署工作流保留手动触发。
+
 ## 核心特性
 
 - **日常收支记账**：支持按家庭统一时区归属「今天」、日/月收支汇总、分类占比环形图、月历打点、成员维度筛选、弹窗快捷记一笔 /「再记一笔」以及 5 秒软删除撤销条。
@@ -129,7 +135,7 @@ chmod 600 /opt/family-finance/.env
 
 3. **启动或自动同步更新**：
    - 手动启动：在 `/opt/family-finance` 目录执行 `docker compose pull && docker compose up -d`。
-   - 自动部署：在 GitHub 仓库 `Settings -> Secrets and variables -> Actions` 中配置 `REMOTE_HOST` 与 `SSH_PRIVATE_KEY`（可选 `REMOTE_USER`、`REMOTE_PORT`），此后每次推送 `main` 分支都会自动校验、构建镜像并同步更新至你的服务器。
+   - 通过 Actions 部署：在 GitHub 仓库 `Settings → Secrets and variables → Actions` 中配置 `REMOTE_HOST` 与 `SSH_PRIVATE_KEY`（可选 `REMOTE_USER`、`REMOTE_PORT`），再从 `Actions → Build and Deploy → Run workflow` 手动校验、构建镜像并更新服务器。
 
 ### 方式二：Node.js 直接部署
 

@@ -1,10 +1,12 @@
 import {
   createRouter,
+  createWebHashHistory,
   createWebHistory,
   type RouteRecordRaw,
   type Router,
   type RouterHistory,
 } from 'vue-router';
+import { isDemo } from '../demo-mode';
 import { useAuthStore } from '../stores/auth';
 
 export const routes: RouteRecordRaw[] = [
@@ -118,12 +120,19 @@ export const routes: RouteRecordRaw[] = [
 
 export function createAppRouter(history?: RouterHistory): Router {
   const router = createRouter({
-    history: history ?? createWebHistory(),
+    history: history ?? (isDemo ? createWebHashHistory(import.meta.env.BASE_URL) : createWebHistory()),
     routes,
     scrollBehavior: () => ({ top: 0 }),
   });
 
   router.beforeEach(async (to) => {
+    if (
+      isDemo &&
+      (to.meta.layout === 'auth' || to.meta.navKey === 'settings' || to.name === 'holding-new')
+    ) {
+      return { name: to.name === 'holding-new' ? 'holdings' : 'overview' };
+    }
+
     const auth = useAuthStore();
     if (!auth.bootstrapped) {
       try {

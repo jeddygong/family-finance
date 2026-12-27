@@ -1,0 +1,153 @@
+import {
+  MESSAGES,
+  categoryName,
+  centsToDecimalString,
+  datesWithRecords,
+  dayTransactions,
+  expenseBreakdown,
+  filterTransactionsByMember,
+  monthTransactions,
+  normalizeAmountText,
+  nowStampInTimeZone,
+  sumActiveHoldingsOverview,
+  sumTransactions,
+  toCents,
+  todayInTimeZone,
+  validateTransactionDraft,
+  type TransactionDraft,
+} from '@family-finance/shared';
+import { ApiError, type RequestOptions } from '../api/client';
+import type { HoldingsOverviewResponse } from '../api/holdings';
+import {
+  categories, family, institutions, members, preferences, sampleHoldings, sampleTransactions,
+  type DemoTransaction,
+} from './fixtures';
+
+const user = members[0]!;
+const openingDay = todayInTimeZone(family.timezone);
+const transactions = sampleTransactions(openingDay);
+const holdings = sampleHoldings(openingDay);
+
+function holdingsOverview(today: string): HoldingsOverviewResponse {
+  const entries = holdings.map(({ holding }) => holding);
+  const active = entries.filter(({ summary }) => summary.status === 'active');
+  return {
+    today,
+    totals: sumActiveHoldingsOverview(entries.map(({ summary }) => summary)),
+    attention: {
+      maturingOrOverdue: active.filter(({ summary }) => summary.isMaturingSoonOrOverdue),
+      staleValuation: active.filter(({ summary }) => summary.isValuationStale),
+    },
+    groups: institutions.map((institution) => {
+      const items = active.filter(({ institutionId }) => institutionId === institution.id);
+      const totals = sumActiveHoldingsOverview(items.map(({ summary }) => summary));
+      return {
+        institutionId: institution.id, institutionName: institution.name, items,
+        subtotalMarketCents: totals.totalMarketCents, subtotalGainCents: totals.totalGainCents,
+      };
+    }),
+    settled: entries.filter(({ summary }) => summary.status === 'settled'),
+  };
+}
+
+type TransactionInput = Partial<TransactionDraft> & { id?: string; version?: number };
+
+function writeTransaction(input: TransactionInput, today: string, existing?: DemoTransaction) {
+  if (existing && existing.version !== input.version) {
+    throw new ApiError({ status: 409, code: 'VERSION_CONFLICT', message: MESSAGES.versionConflict });
+  }
+
+  const draft: TransactionDraft = {
+    type: input.type ?? existing?.type ?? 'expense',
+    amount: input.amount ?? (existing ? centsToDecimalString(existing.amountCents) : ''),
+    date: input.date ?? existing?.occurredOn ?? today,
+    categoryId: input.categoryId ?? existing?.categoryId ?? '',
+    note: (input.note ?? existing?.note ?? '').trim(),
+  };
+  const fieldErrors = validateTransactionDraft(draft, { today, categories });
+  if (fieldErrors.length) {
+    throw new ApiError({
+      status: 400, code: 'VALIDATION_ERROR', message: fieldErrors[0]!.message, fieldErrors,
+    });
+  }
+
+  const now = new Date();
+  const timestamp = now.toISOString();
+  const time = (existing?.occurredAt ?? nowStampInTimeZone(family.timezone, now)).slice(10);
+  const transaction: DemoTransaction = {
+    id: existing?.id ?? input.id ?? crypto.randomUUID(), type: draft.type, categoryId: draft.categoryId,
+    categoryName: categoryName(categories, draft.categoryId), occurredOn: draft.date,
+    occurredAt: draft.date + time, note: draft.note, amountCents: toCents(normalizeAmountText(draft.amount)),
+    createdBy: user.id, updatedBy: user.id, createdByNickname: user.nickname, createdByStatus: user.status,
+    version: (existing?.version ?? 0) + 1, createdAt: existing?.createdAt ?? timestamp,
+    updatedAt: timestamp, canEdit: true, deletedAt: null,
+  };
+  if (existing) Object.assign(existing, transaction);
+  else transactions.push(transaction);
+  return { transaction };
+}
+
+export function demoRequest(path: string, { method = 'GET', body }: RequestOptions = {}): unknown {
+  const { pathname, searchParams } = new URL(path, 'https://demo.invalid');
+  const today = todayInTimeZone(family.timezone);
+  if (method === 'GET') {
+    switch (pathname) {
+      case '/api/bootstrap':
+        return { initialized: true, user, family, preferences, today };
+      case '/api/family':
+        return { family, members, preferences };
+      case '/api/categories':
+        return { items: categories };
+      case '/api/institutions':
+        return { items: institutions };
+      case '/api/transactions/day': {
+        const date = searchParams.get('date') ?? today;
+        const selected = filterTransactionsByMember(transactions, searchParams.get('memberId'));
+        const items = dayTransactions(selected, date);
+        return { date, today, items, totals: sumTransactions(items) };
+      }
+      case '/api/transactions/month': {
+        const month = searchParams.get('month') ?? today.slice(0, 7);
+        const selected = filterTransactionsByMember(transactions, searchParams.get('memberId'));
+        return {
+          month, today, totals: sumTransactions(monthTransactions(selected, month)),
+          expenseBreakdown: expenseBreakdown(selected, categories, month),
+          activeDates: [...datesWithRecords(selected, month)].sort(),
+        };
+      }
+      case '/api/holdings':
+        return holdingsOverview(today);
+    }
+    const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);
+    if (detail) return { ...detail, today, summary: detail.holding.summary };
+  }
+
+  const input = (body ?? {}) as TransactionInput;
+  if (method === 'POST' && pathname === '/api/transactions') {
+    const duplicate = input.id && transactions.find(({ id }) => id === input.id);
+    if (duplicate && !duplicate.deletedAt) return { transaction: duplicate };
+    if (!duplicate) return writeTransaction(input, today);
+  }
+
+  const match = /^\/api\/transactions\/([^/]+)(\/restore)?$/.exec(pathname);
+  if (match) {
+    const transaction = transactions.find(({ id }) => match[1] === encodeURIComponent(id));
+    if (transaction?.canEdit) {
+      if (method === 'POST' && match[2] && transaction.deletedAt) {
+        transaction.deletedAt = null;
+        return { transaction };
+      }
+      if (!match[2] && !transaction.deletedAt) {
+        if (method === 'PATCH') return writeTransaction(input, today, transaction);
+        if (method === 'DELETE') {
+          transaction.deletedAt = new Date().toISOString();
+          return { ok: true, id: transaction.id, deletedAt: transaction.deletedAt };
+        }
+      }
+    }
+  }
+
+  throw new ApiError({
+    status: 404, code: 'NOT_FOUND', message: '这项操作在公开演示中不可用',
+  });
+}

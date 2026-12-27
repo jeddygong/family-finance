@@ -1,4 +1,5 @@
 import { MESSAGES, type FieldError } from '@family-finance/shared';
+import { isDemo } from '../demo-mode';
 
 export type ApiErrorCode =
   | 'VALIDATION_ERROR'
@@ -58,6 +59,11 @@ export async function apiRequest<TResponse>(
   path: string,
   options: RequestOptions = {},
 ): Promise<TResponse> {
+  if (isDemo) {
+    const { demoRequest } = await import('../demo/api');
+    return demoRequest(path, options) as TResponse;
+  }
+
   const { method = 'GET', body, headers = {}, suppressUnauthorizedHandler = false } = options;
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const isStringBody = typeof body === 'string';
