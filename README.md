@@ -17,7 +17,7 @@
 
 打开 [公开 Demo](https://jeddygong.github.io/family-finance/) 即可体验收支、月报与持仓。样例为虚构数据，试玩记账只保留在当前页面，刷新后恢复样例。
 
-本地预览可运行 `pnpm --filter @family-finance/web dev --mode demo`，然后打开终端显示的 `/family-finance/` 地址。GitHub Actions 发布 Demo 静态产物，生产部署工作流保留手动触发。
+本地预览可运行 `pnpm --filter @family-finance/web dev --mode demo`，然后打开终端显示的 `/family-finance/` 地址。推送到 `main` 后，GitHub Actions 会自动更新该公开 Demo（[pages.yml](./.github/workflows/pages.yml)）。
 
 ## 核心特性
 
@@ -115,7 +115,7 @@ pnpm dev:web
 
 ### 方式一：Docker Compose + Cloudflare Tunnel（推荐）
 
-公开 Demo 由 [Pages](./.github/workflows/pages.yml) 在推送到 `main` 后自动更新。[CI](./.github/workflows/ci.yml) 运行测试、构建临时镜像并演练回滚。家庭正式版需要仓库所有者[手动申请发布](./.github/workflows/deploy.yml)，服务器按提交自行构建。工作流不发布镜像。
+仓库内置多阶段 [Dockerfile](./Dockerfile) 与通用自托管模板 [docker-compose.yml](./docker-compose.yml)、[.env.example](./.env.example)，零外部数据库依赖，适合单机私有化部署：
 
 1. **在服务器上准备持久化目录（容器以 `UID 1000` 运行，务必调整目录属主）**：
 
@@ -133,17 +133,15 @@ install -m 600 docker-compose.yml /opt/family-finance/docker-compose.yml
 
 编辑 `/opt/family-finance/.env`，填入你自己的访问域名 `APP_ORIGIN` 与 Cloudflare Zero Trust Tunnel 的 `CLOUDFLARE_TUNNEL_TOKEN`（Tunnel Public Hostname 指向 `http://app:3000`）。
 
-3. **仅首次安装时**，从服务器上的仓库根目录构建镜像。在本机通过 SSH 端口转发完成初始化后再启动专属 Tunnel，避免公开初始化页面。已有部署请保留原来的 Compose、`.env` 和数据目录。
+3. **构建本地镜像并启动服务**（建议先通过 SSH 端口转发完成 `/setup` 初始化，再启动外部 Tunnel）：
 
 ```bash
 git archive HEAD | docker build -t family-finance:local -
 cd /opt/family-finance
 docker compose up -d --no-build --no-deps app
-# 完成初始化后
+# 完成 /setup 初始化后启动外部入口
 docker compose up -d --no-build cloudflared
 ```
-
-4. 按[家庭版发布与恢复指南](./ops/README.md)安装服务器端发布程序。等目标提交的 CI 通过，再打开 **Actions → Request production release → Run workflow**，选择 `main` 并输入 `DEPLOY`。GitHub 仅确认请求，最终结果以服务器日志为准。
 
 ### 方式二：Node.js 直接部署
 

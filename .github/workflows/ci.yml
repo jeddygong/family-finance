@@ -1,4 +1,4 @@
-name: Verify application and release
+name: CI
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,8 +29,5 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - run: python3 -B -m unittest discover -s ops -v
-      - name: Build from tracked source only
+      - name: Build Docker image from tracked source
         run: git archive "$GITHUB_SHA" | docker build --tag "ff-ci:$GITHUB_SHA" -
-      - name: Exercise rollback and cutover on a synthetic ledger
-        run: sudo env TEST_IMAGE="ff-ci:$GITHUB_SHA" python3 -B ops/drill.py
