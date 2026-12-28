@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全漏洞 · Report a vulnerability privately
+    url: https://github.com/jeddygong/family-finance/security/advisories/new
+    about: 漏洞细节请仅通过此私密表单提交。Keep security reports out of public issues.

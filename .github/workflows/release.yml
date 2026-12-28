@@ -1,0 +1,141 @@
+name: Publish stable release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      image: ${{ steps.metadata.outputs.image }}
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require the tested main revision and matching release notes
+        id: metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/release-files.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          runs="$repo/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1"
+          test "$(gh api "$runs" --jq '.workflow_runs[0].conclusion')" = success
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.check.outputs.image }}
+      VERSION: ${{ needs.check.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build from tracked files and test the downloadable Compose file
+        run: |
+          set -euo pipefail
+          git archive "$GITHUB_SHA" | docker build --provenance=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=MIT" -t "$IMAGE:$VERSION" -
+          test "$(docker image inspect "$IMAGE:$VERSION" --format '{{.Architecture}}')" = "$ARCH"
+          bash .github/scripts/release-files.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          trap 'docker compose down --volumes' EXIT
+          docker compose up -d --no-build --pull never --wait --wait-timeout 90
+          curl -fsS http://127.0.0.1:3000/api/health | jq -e '.ok == true'
+          curl -fsS http://127.0.0.1:3000/api/bootstrap | jq -e '.initialized == false'
+          curl -fsS http://127.0.0.1:3000/setup | grep -q '<div id="app"'
+          docker compose exec -T app node dist/scripts/backup.js | jq -e '.ok == true'
+      - name: Export tested image for offline installation
+        run: |
+          set -euo pipefail
+          docker save "$IMAGE:$VERSION" | gzip -1 > "family-finance-$VERSION-linux-$ARCH.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: image-${{ matrix.arch }}
+          path: family-finance-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+      - name: Push the architecture-specific image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker tag "$IMAGE:$VERSION" "$IMAGE:$VERSION-$ARCH"
+          docker push "$IMAGE:$VERSION-$ARCH"
+
+  publish:
+    needs: [check, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ${{ needs.check.outputs.image }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: release
+      - name: Publish both platforms and attach verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/release-files.sh "$GITHUB_REF_NAME" release
+          cd release
+          gzip -t "family-finance-$VERSION-linux-amd64.tar.gz" "family-finance-$VERSION-linux-arm64.tar.gz"
+          sha256sum docker-compose.yml *.tar.gz > SHA256SUMS
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | \
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]'
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Family Finance $GITHUB_REF_NAME" --notes-file notes.md \
+            docker-compose.yml SHA256SUMS *.tar.gz

@@ -1,0 +1,61 @@
+name: 问题反馈 · Bug report
+description: 用虚构数据说明遇到的问题。Reproduce a problem with fictional data.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开页面。** 请移除账单、真实姓名、邮箱、域名、令牌、数据库和私密链接。
+        **Issues are public.** Remove personal records, addresses, credentials and private links.
+        [安全漏洞请私下报告 · Report vulnerabilities privately](https://github.com/jeddygong/family-finance/security/advisories/new).
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 使用方式 · Installation
+      options:
+        - GitHub Pages Demo
+        - Docker (GHCR / Release)
+        - Docker (source build)
+        - Node.js
+        - 其他 · Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本与环境 · Version and environment
+      description: 填写版本、提交号或 Demo，以及系统、浏览器或 Docker 版本。Include the release, commit or Demo and relevant software versions.
+      placeholder: "v1.0.0 · Linux arm64 · Firefox"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤 · Steps to reproduce
+      description: 从虚构的示例记录开始。Use fictional examples.
+      placeholder: |
+        1. 打开月报 · Open the monthly report
+        2. 切换成员 · Select a member
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果 · Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 · Actual behavior
+      description: 可附脱敏错误信息或 Demo 截图。Redacted errors or Demo screenshots are welcome.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私检查 · Privacy check
+      options:
+        - label: 已检查正文与附件，不含隐私或漏洞详情。I removed private data and security details.
+          required: true

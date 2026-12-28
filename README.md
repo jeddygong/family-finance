@@ -1,10 +1,14 @@
 # 日账 · 家庭版
 
-一个可以自己托管的家庭账本。家人共用一套收支明细，也能按成员和机构查看理财持仓。每个实例服务一个家庭，数据保存在自己的 SQLite 数据库里。
+**简体中文** · [English](./README.en.md)　|　[在线体验](https://jeddygong.github.io/family-finance/) · [下载稳定版](https://github.com/jeddygong/family-finance/releases/latest) · [更新日志](./CHANGELOG.md) · [安全反馈](./SECURITY.md)
 
-[在线体验](https://jeddygong.github.io/family-finance/) · [Docker 快速开始](#docker-快速开始) · [本地开发](#本地开发) · [参与贡献](./CONTRIBUTING.md) · [MIT 许可](./LICENSE)
+和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。桌面和手机都可以用浏览器访问。
 
-**在线 Demo 仅使用虚构数据**，在浏览器内运行，刷新后恢复样例。请勿输入真实账单或密码。要长期保存自己的记录，请部署独立实例。
+[![日账财务总览，展示收支结余、支出分类与理财配置](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+
+**[试记一笔](https://jeddygong.github.io/family-finance/#/ledger)**，然后到[月报](https://jeddygong.github.io/family-finance/#/month)查看支出占比。演示和截图均使用虚构数据。试玩修改仅保留在当前页面，刷新后重置，请勿输入真实账单或密码。
+
+[Docker 快速开始](#docker-快速开始) · [备份与恢复](#备份更新与恢复) · [本地开发](#本地开发) · [参与贡献](./CONTRIBUTING.md) · [MIT 许可](./LICENSE)
 
 ## 可以做什么
 
@@ -13,16 +17,57 @@
 - **理财持仓**　手动记录买入、加仓、市值更新和赎回，查看累计收益及到期提醒。理财变动与日常收支分开统计，应用不会连接银行账户。
 - **导入导出**　支持 7 列和 8 列收支 CSV，导入时校验并按记录编号去重。完整恢复家庭、成员和理财持仓请用数据库备份。
 
+<details>
+<summary>查看更多截图 · 月度报表、理财持仓和手机记账</summary>
+
+### 月度报表
+
+![按家庭成员筛选月度收支，查看日历和分类占比](./docs/screenshots/month.png)
+
+### 理财持仓
+
+![按机构与产品类型查看持仓，关注到期日和估值提醒](./docs/screenshots/holdings.png)
+
+### 手机记账
+
+<img src="./docs/screenshots/mobile.png" alt="在手机上快速记账并查看当天明细" width="320">
+
+</details>
+
 ## Docker 快速开始
 
-适用于新实例。需要 Git、Docker Engine 与支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更高版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
+以下命令适用于新实例。需要 Docker Engine 和支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更新版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
+
+### 使用预构建镜像
+
+在一个新目录下载 [v1.0.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+
+```bash
+mkdir family-finance && cd family-finance
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml -o docker-compose.yml
+docker compose up -d --wait
+docker compose ps
+```
+
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.0.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.0.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+docker load -i family-finance-1.0.0-linux-amd64.tar.gz
+docker compose up -d --no-build --pull never --wait
+```
+
+### 从源码构建
+
+如需修改源码，可改用仓库里的 [Compose 配置](./docker-compose.yml)。两种启动方式任选一种。
 
 ```bash
 git clone https://github.com/jeddygong/family-finance.git
 cd family-finance
 docker compose up -d --build --wait
-docker compose ps
 ```
+
+### 创建家庭
 
 打开 [http://localhost:3000](http://localhost:3000)，按照引导创建家庭和首位管理员。初次设置只开放一次。部署在远程主机时，先通过 SSH 本地端口转发完成初始化，再开放外部访问。
 
@@ -32,7 +77,7 @@ docker compose ps
 
 ### 自定义配置
 
-默认无需 `.env`。如需修改，首次配置时将 [.env.example](./.env.example) 复制为根目录 `.env`，编辑后运行 `docker compose up -d --wait`。不要覆盖已有配置。
+默认无需 `.env`。如需修改，首次配置时参考 [.env.example](./.env.example)，在 `docker-compose.yml` 同一目录创建 `.env`，编辑后运行 `docker compose up -d --wait`。不要覆盖已有配置。
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -69,7 +114,10 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。记录当前提交，完成并核验备份，再拉取代码、构建和检查健康状态。启动时会自动执行数据库迁移。
+2. **更新**。先完成并核验备份。启动时会自动执行数据库迁移。
+
+   - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
+   - 从源码构建的用户可在原仓库目录执行以下命令。
 
    ```bash
    git rev-parse HEAD
@@ -90,7 +138,8 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
      project="ledger-restore-$(date +%s)"
      echo "$project"
      restore() { docker compose -p "$project" --env-file /dev/null -f docker-compose.yml "$@"; }
-     restore build app
+     # 源码部署在这里构建，预构建镜像用户请事先拉取或加载对应版本
+     if [ -f Dockerfile ]; then restore build app; fi
      restore run --rm --no-deps -T app sh -ec '
        umask 077
        test ! -e "$DATABASE_PATH"
@@ -149,4 +198,4 @@ NODE_ENV=production APP_ORIGIN=http://localhost:3000 COOKIE_SECURE=false \
 
 ## 参与贡献
 
-欢迎按[贡献指南](./CONTRIBUTING.md)提交问题或改进。请使用虚构数据复现问题，勿上传真实账单、数据库、访问令牌、邀请链接或密码重置链接。
+欢迎按[贡献指南](./CONTRIBUTING.md)提交改进。可[反馈问题或建议](https://github.com/jeddygong/family-finance/issues/new/choose)，安全漏洞请[私下报告](./SECURITY.md)。请使用虚构数据复现问题，勿上传真实账单、数据库、访问令牌、邀请链接或密码重置链接。

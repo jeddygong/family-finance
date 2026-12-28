@@ -2,6 +2,8 @@
 
 感谢你关注 **Family Finance（日账 · 家庭版）**！欢迎通过 Issue 反馈问题、提出建议或提交 Pull Request。
 
+普通问题和功能建议请使用[反馈表单](https://github.com/jeddygong/family-finance/issues/new/choose)。疑似安全漏洞请按 [SECURITY.md](./SECURITY.md) 私下报告。中英文文档分别位于 [README.md](./README.md) 和 [README.en.md](./README.en.md)，修改部署方式时请同步更新。产品截图请使用公开 Demo 中的虚构账本。
+
 ## 开发环境要求
 
 - Node.js 22 LTS
@@ -61,3 +63,9 @@ CI 还会从提交快照构建容器，使用独立的虚构账本验证初始�
 - `docs:` 文档更新
 - `test:` 测试补充或修复
 - `chore:` 构建配置、依赖更新等杂项
+
+## 版本发布
+
+维护者在发布稳定版时同步根目录和三个工作区的版本号，在 [CHANGELOG.md](./CHANGELOG.md) 中添加对应的 `## vX.Y.Z — YYYY-MM-DD` 标题。先等待 `main` 的 CI 成功，再为同一提交创建并推送新标签。
+
+[发布工作流](./.github/workflows/release.yml) 分别在 AMD64 和 ARM64 上构建并验证容器，然后发布 GHCR 镜像和 GitHub Release。发布后请检查匿名拉取、离线镜像、校验文件及两个语言版本的安装链接。更新已发布版本请使用新标签，保留已有标签与附件。
