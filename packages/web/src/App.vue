@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import AppShell from './components/layout/AppShell.vue';
+import LanguageToggle from './components/common/LanguageToggle.vue';
 import UndoToast from './components/common/UndoToast.vue';
 import HoldingCreateModal from './components/modals/HoldingCreateModal.vue';
 import TransactionModal from './components/modals/TransactionModal.vue';
+import { useI18n } from './i18n';
 import { useAuthStore } from './stores/auth';
 
 const route = useRoute();
 const auth = useAuthStore();
+const { elLocale, t } = useI18n();
 
 const isAuthLayout = computed(() => route.meta.layout === 'auth');
 const canRenderAppShell = computed(
@@ -18,9 +20,12 @@ const canRenderAppShell = computed(
 </script>
 
 <template>
-  <el-config-provider :locale="zhCn">
+  <el-config-provider :locale="elLocale">
     <div v-if="isAuthLayout" class="auth-layout">
       <div class="auth-backdrop-pattern" aria-hidden="true" />
+      <div class="auth-lang-bar">
+        <LanguageToggle />
+      </div>
       <div class="auth-content">
         <RouterView />
       </div>
@@ -30,7 +35,7 @@ const canRenderAppShell = computed(
       <RouterView />
     </AppShell>
 
-    <div v-else class="boot-screen" aria-busy="true" aria-label="加载中" />
+    <div v-else class="boot-screen" aria-busy="true" :aria-label="t('common.loading')" />
 
     <template v-if="canRenderAppShell">
       <TransactionModal />
@@ -55,6 +60,13 @@ const canRenderAppShell = computed(
   align-items: center;
   justify-content: center;
   padding: 2rem 1rem;
+}
+
+.auth-lang-bar {
+  position: fixed;
+  top: 1.15rem;
+  right: 1.25rem;
+  z-index: 10;
 }
 
 .auth-backdrop-pattern {

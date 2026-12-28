@@ -1,7 +1,6 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import ElementPlus from 'element-plus';
-import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import 'element-plus/dist/index.css';
 import './styles/fonts';
 import './styles/tokens.css';
@@ -19,7 +18,7 @@ const router = createAppRouter();
 
 app.use(pinia);
 app.use(router);
-app.use(ElementPlus, { locale: zhCn });
+app.use(ElementPlus);
 
 setUnauthorizedHandler(() => {
   const auth = useAuthStore(pinia);

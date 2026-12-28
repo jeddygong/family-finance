@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -17,14 +16,11 @@ import {
 import {
   MESSAGES,
   addDays,
-  dayTitle,
-  describeDay,
   formatMoney,
   isIsoDate,
   minRecordDate,
   preferredCategoryId,
   selectableCategories,
-  typeLabel,
   validateTransactionDraft,
   type ExpenseBreakdown,
   type TotalsSummary,
@@ -44,6 +40,16 @@ import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import TransactionRow from '../../components/business/TransactionRow.vue';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import {
+  categoryLabel,
+  dayLabel,
+  daySubtitle,
+  demoAwareLabel,
+  localizeMessage,
+  txTypeLabel,
+} from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
@@ -57,6 +63,7 @@ const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const undo = useUndoStore();
+const { t } = useI18n();
 
 const currentDate = ref(
   typeof route.query.date === 'string' && isIsoDate(route.query.date)
@@ -83,16 +90,16 @@ const quickForm = reactive({
   note: '',
 });
 
-const typeOptions = [
-  { label: '支出', value: 'expense' },
-  { label: '收入', value: 'income' },
-];
+const typeOptions = computed(() => [
+  { label: txTypeLabel('expense'), value: 'expense' },
+  { label: txTypeLabel('income'), value: 'income' },
+]);
 
 const quickCategories = computed(() => selectableCategories(dict.categories, quickForm.type));
 const canGoNext = computed(() => currentDate.value < auth.today);
 const canGoPrev = computed(() => currentDate.value > minRecordDate(auth.today));
-const headingTitle = computed(() => dayTitle(currentDate.value, auth.today));
-const headingSubtitle = computed(() => describeDay(currentDate.value, auth.today));
+const headingTitle = computed(() => dayLabel(currentDate.value, auth.today));
+const headingSubtitle = computed(() => daySubtitle(currentDate.value, auth.today));
 
 const filteredItems = computed(() => {
   const q = searchKeyword.value.trim().toLowerCase();
@@ -100,8 +107,11 @@ const filteredItems = computed(() => {
   return items.value.filter(
     (item) =>
       item.categoryName.toLowerCase().includes(q) ||
+      categoryLabel(item.categoryName).toLowerCase().includes(q) ||
       item.note.toLowerCase().includes(q) ||
-      item.createdByNickname.toLowerCase().includes(q),
+      demoAwareLabel(item.note).toLowerCase().includes(q) ||
+      item.createdByNickname.toLowerCase().includes(q) ||
+      demoAwareLabel(item.createdByNickname).toLowerCase().includes(q),
   );
 });
 
@@ -140,7 +150,7 @@ async function handleQuickSave() {
     },
   );
   if (errors.length > 0) {
-    quickError.value = errors[0]?.message ?? '请检查输入';
+    quickError.value = errors[0]?.message ?? t('common.checkInput');
     return;
   }
 
@@ -196,7 +206,7 @@ async function loadDayAndMonth() {
     items.value = dayRes.items;
     monthBreakdown.value = monthRes.expenseBreakdown;
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '加载当日流水失败';
+    loadError.value = error instanceof ApiError ? error.message : t('ledger.loadError');
   } finally {
     loading.value = false;
   }
@@ -225,9 +235,9 @@ function handleEdit(item: EnrichedTransaction) {
 
 async function handleDelete(item: EnrichedTransaction) {
   const confirmed = await ui.confirm({
-    title: '删除这条记录？',
-    message: `删除「${item.categoryName}」这笔记录，可在 5 秒内撤销恢复。`,
-    confirmLabel: '删除',
+    title: t('ledger.deleteTitle'),
+    message: t('ledger.deleteMessage', { category: categoryLabel(item.categoryName) }),
+    confirmLabel: t('common.delete'),
     danger: true,
   });
   if (!confirmed) return;
@@ -236,14 +246,14 @@ async function handleDelete(item: EnrichedTransaction) {
     await deleteTransaction(item.id);
     await loadDayAndMonth();
     undo.show({
-      message: '已删除 1 笔记录',
+      message: t('ledger.deletedToast'),
       onRestore: async () => {
         await restoreTransaction(item.id);
         await loadDayAndMonth();
       },
     });
   } catch (error) {
-    ui.showToast(error instanceof ApiError ? error.message : '删除失败', 'error');
+    ui.showToast(error instanceof ApiError ? error.message : t('common.deleteFailed'), 'error');
   }
 }
 
@@ -281,7 +291,7 @@ onMounted(async () => {
             size="small"
             plain
             :disabled="!canGoPrev"
-            aria-label="前一天"
+            :aria-label="t('ledger.prevDay')"
             @click="shiftDate(-1)"
           >
             <ChevronLeft :size="15" :stroke-width="2" />
@@ -291,7 +301,7 @@ onMounted(async () => {
             size="small"
             plain
             :disabled="!canGoNext"
-            aria-label="后一天"
+            :aria-label="t('ledger.nextDay')"
             @click="shiftDate(1)"
           >
             <ChevronRight :size="15" :stroke-width="2" />
@@ -305,26 +315,26 @@ onMounted(async () => {
           round
           @click="jumpToToday"
         >
-          回今天
+          {{ t('ledger.backToToday') }}
         </el-button>
       </div>
 
       <div class="hero-dark-card">
         <div class="row-between">
           <span class="hero-kicker">{{ headingSubtitle }}</span>
-          <span class="hero-count">{{ items.length }} 笔</span>
+          <span class="hero-count">{{ t('ledger.entriesCount', { count: items.length }) }}</span>
         </div>
         <div class="h5-day-metrics">
           <div>
-            <span class="hero-kicker">当日支出</span>
+            <span class="hero-kicker">{{ t('ledger.dayExpense') }}</span>
             <strong class="hero-day-val hero-expense mono">{{ formatMoney(totals.expense) }}</strong>
           </div>
           <div>
-            <span class="hero-kicker">当日收入</span>
+            <span class="hero-kicker">{{ t('ledger.dayIncome') }}</span>
             <strong class="hero-day-val hero-emerald mono">{{ formatMoney(totals.income) }}</strong>
           </div>
           <div>
-            <span class="hero-kicker">当日结余</span>
+            <span class="hero-kicker">{{ t('ledger.dayBalance') }}</span>
             <strong class="hero-day-val mono">{{ formatMoney(totals.balance) }}</strong>
           </div>
         </div>
@@ -333,13 +343,13 @@ onMounted(async () => {
       <el-card shadow="never">
         <div class="stack-sm">
           <div class="row-between">
-            <span class="accent-bar-title">极速记账</span>
+            <span class="accent-bar-title">{{ t('ledger.quickEntry') }}</span>
             <el-button
               link
               type="primary"
               @click="modals.openTransactionCreate({ date: currentDate })"
             >
-              弹窗记一笔 →
+              {{ t('ledger.openModal') }}
             </el-button>
           </div>
           <div class="h5-quick-cats">
@@ -356,8 +366,8 @@ onMounted(async () => {
                 })
               "
             >
-              <span class="h5-cat-dot">{{ cat.name.slice(0, 1) }}</span>
-              <span class="h5-cat-name">{{ cat.name }}</span>
+              <span class="h5-cat-dot">{{ categoryLabel(cat.name).slice(0, 1) }}</span>
+              <span class="h5-cat-name">{{ categoryLabel(cat.name) }}</span>
             </button>
           </div>
         </div>
@@ -369,9 +379,9 @@ onMounted(async () => {
       <div class="metrics-grid-4">
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">{{ headingTitle }}累计支出</span>
+            <span class="metric-label">{{ t('ledger.dayExpenseTitle', { day: headingTitle }) }}</span>
             <el-tag size="small" type="danger" effect="light" round>
-              {{ items.filter((i) => i.type === 'expense').length }} 笔
+              {{ t('ledger.entriesCount', { count: items.filter((i) => i.type === 'expense').length }) }}
             </el-tag>
           </div>
           <AmountText :cents="totals.expense" mode="plain" class="metric-value" />
@@ -380,9 +390,9 @@ onMounted(async () => {
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">{{ headingTitle }}累计收入</span>
+            <span class="metric-label">{{ t('ledger.dayIncomeTitle', { day: headingTitle }) }}</span>
             <el-tag size="small" type="success" effect="light" round>
-              {{ items.filter((i) => i.type === 'income').length }} 笔
+              {{ t('ledger.entriesCount', { count: items.filter((i) => i.type === 'income').length }) }}
             </el-tag>
           </div>
           <AmountText :cents="totals.income" mode="income" class="metric-value" />
@@ -391,7 +401,7 @@ onMounted(async () => {
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">{{ headingTitle }}净结余</span>
+            <span class="metric-label">{{ t('ledger.dayBalanceTitle', { day: headingTitle }) }}</span>
             <el-tag size="small" effect="light" round class="mono">{{ currentDate }}</el-tag>
           </div>
           <AmountText :cents="totals.balance" mode="balance" class="metric-value" />
@@ -400,13 +410,17 @@ onMounted(async () => {
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">本月高频支出分类</span>
-            <RouterLink to="/month" class="mini-link">全部占比 →</RouterLink>
+            <span class="metric-label">{{ t('ledger.topCategories') }}</span>
+            <RouterLink to="/month" class="mini-link">{{ t('ledger.allBreakdown') }}</RouterLink>
           </div>
-          <div v-if="monthBreakdown.rows.length === 0" class="field-hint">本月暂无支出</div>
+          <div v-if="monthBreakdown.rows.length === 0" class="field-hint">
+            {{ t('ledger.noMonthExpense') }}
+          </div>
           <div v-else class="top-cats-mini">
             <div v-for="row in monthBreakdown.rows.slice(0, 3)" :key="row.id" class="top-cat-line">
-              <span class="top-cat-label">{{ row.name }} ({{ formatMoney(row.cents) }})</span>
+              <span class="top-cat-label">
+                {{ categoryLabel(row.name) }} ({{ formatMoney(row.cents) }})
+              </span>
               <span class="mono top-cat-pct">{{ row.percent }}%</span>
             </div>
           </div>
@@ -417,7 +431,7 @@ onMounted(async () => {
         <div class="stack-md">
           <div class="row-between">
             <div class="row-wrap">
-              <h2 class="accent-bar-title">快速入账控制台</h2>
+              <h2 class="accent-bar-title">{{ t('ledger.inlineConsole') }}</h2>
               <el-segmented
                 :model-value="quickForm.type"
                 :options="typeOptions"
@@ -429,14 +443,14 @@ onMounted(async () => {
               type="primary"
               @click="modals.openTransactionCreate({ date: currentDate })"
             >
-              打开记一笔弹窗 →
+              {{ t('ledger.openModal') }}
             </el-button>
           </div>
 
           <FieldErrors :summary="quickError" />
 
           <el-form label-position="top" class="console-grid" @submit.prevent="handleQuickSave">
-            <el-form-item label="交易金额 (CNY)" class="no-mb">
+            <el-form-item :label="t('ledger.amountCny')" class="no-mb">
               <el-input
                 v-model="quickForm.amount"
                 inputmode="decimal"
@@ -447,18 +461,18 @@ onMounted(async () => {
               </el-input>
             </el-form-item>
 
-            <el-form-item label="收支分类" class="no-mb">
+            <el-form-item :label="t('ledger.category')" class="no-mb">
               <el-select v-model="quickForm.categoryId" style="width: 100%">
                 <el-option
                   v-for="cat in quickCategories"
                   :key="cat.id"
-                  :label="cat.name"
+                  :label="categoryLabel(cat.name)"
                   :value="cat.id"
                 />
               </el-select>
             </el-form-item>
 
-            <el-form-item label="交易日期" class="no-mb">
+            <el-form-item :label="t('ledger.txDate')" class="no-mb">
               <el-date-picker
                 v-model="quickForm.date"
                 type="date"
@@ -469,8 +483,12 @@ onMounted(async () => {
               />
             </el-form-item>
 
-            <el-form-item label="备注（选填）" class="no-mb">
-              <el-input v-model="quickForm.note" placeholder="例如：午饭、买菜、交通" clearable />
+            <el-form-item :label="t('common.optionalNote')" class="no-mb">
+              <el-input
+                v-model="quickForm.note"
+                :placeholder="t('ledger.notePlaceholder')"
+                clearable
+              />
             </el-form-item>
 
             <div class="console-submit">
@@ -481,27 +499,33 @@ onMounted(async () => {
                 class="btn-block"
               >
                 <Check :size="15" :stroke-width="2.2" class="btn-ico" />
-                快速保存
+                {{ t('ledger.quickSave') }}
               </el-button>
             </div>
           </el-form>
 
           <div class="quick-chip-bar">
-            <span class="field-hint">快捷分类：</span>
+            <span class="field-hint">{{ t('ledger.quickCategories') }}</span>
             <el-check-tag
               v-for="cat in quickCategories.slice(0, 8)"
               :key="cat.id"
               :checked="quickForm.categoryId === cat.id"
               @change="quickForm.categoryId = cat.id"
             >
-              {{ cat.name }}
+              {{ categoryLabel(cat.name) }}
             </el-check-tag>
           </div>
         </div>
       </el-card>
     </div>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" show-icon :closable="false" />
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="localizeMessage(loadError)"
+      show-icon
+      :closable="false"
+    />
 
     <!-- ==================== FILTER TOOLBAR & LEDGER TABLE ==================== -->
     <el-card shadow="never">
@@ -519,7 +543,7 @@ onMounted(async () => {
                   :plain="currentDate !== auth.today"
                   @click="jumpToToday"
                 >
-                  今天
+                  {{ t('common.today') }}
                 </el-button>
                 <el-button size="small" plain :disabled="!canGoNext" @click="shiftDate(1)">
                   <ChevronRight :size="15" :stroke-width="2" />
@@ -549,26 +573,37 @@ onMounted(async () => {
               v-model="searchKeyword"
               size="small"
               clearable
-              placeholder="检索分类、备注或记账人..."
-              style="width: 210px"
+              :placeholder="t('ledger.searchPlaceholder')"
+              style="width: 225px"
             >
               <template #prefix>
                 <Search :size="14" :stroke-width="1.75" />
               </template>
             </el-input>
-            <el-button v-if="!isDemo" size="small" plain type="primary" class="desktop-only" @click="exportCsv">
+            <el-button
+              v-if="!isDemo"
+              size="small"
+              plain
+              type="primary"
+              class="desktop-only"
+              @click="exportCsv"
+            >
               <Download :size="14" :stroke-width="1.75" class="btn-ico" />
-              导出明细
+              {{ t('ledger.exportDetails') }}
             </el-button>
           </div>
         </div>
 
         <el-skeleton v-if="loading && items.length === 0" :rows="4" animated />
 
-        <el-empty v-else-if="filteredItems.length === 0" description="这一天还没有记录" :image-size="72">
+        <el-empty
+          v-else-if="filteredItems.length === 0"
+          :description="t('ledger.emptyDay')"
+          :image-size="72"
+        >
           <el-button type="primary" @click="modals.openTransactionCreate({ date: currentDate })">
             <Plus :size="15" :stroke-width="2" class="btn-ico" />
-            记一笔
+            {{ t('nav.quickAdd') }}
           </el-button>
         </el-empty>
 
@@ -576,7 +611,7 @@ onMounted(async () => {
           <!-- PC Element Plus Table -->
           <div class="desktop-only">
             <el-table :data="filteredItems" style="width: 100%">
-              <el-table-column label="记账日期 / 时间" width="165">
+              <el-table-column :label="t('ledger.colDateTime')" width="165">
                 <template #default="{ row }">
                   <span class="mono muted-cell">
                     {{ row.occurredOn }} {{ row.occurredAt.slice(11, 16) }}
@@ -584,7 +619,7 @@ onMounted(async () => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="交易类型" width="105">
+              <el-table-column :label="t('ledger.colType')" width="110">
                 <template #default="{ row }">
                   <el-tag
                     size="small"
@@ -599,33 +634,35 @@ onMounted(async () => {
                       class="tag-ico"
                     />
                     <ArrowUpRight v-else :size="11" :stroke-width="2" class="tag-ico" />
-                    {{ typeLabel(row.type) }}
+                    {{ txTypeLabel(row.type) }}
                   </el-tag>
                 </template>
               </el-table-column>
 
-              <el-table-column prop="categoryName" label="收支分类" min-width="110">
+              <el-table-column prop="categoryName" :label="t('ledger.colCategory')" min-width="115">
                 <template #default="{ row }">
-                  <strong>{{ row.categoryName }}</strong>
+                  <strong>{{ categoryLabel(row.categoryName) }}</strong>
                 </template>
               </el-table-column>
 
-              <el-table-column label="记账人" width="130">
+              <el-table-column :label="t('ledger.colMember')" width="135">
                 <template #default="{ row }">
                   <el-tag size="small" type="info" effect="plain" round>
-                    {{ row.createdByNickname }}
-                    <template v-if="row.createdByStatus === 'removed'">（已移出）</template>
+                    {{ demoAwareLabel(row.createdByNickname) }}
+                    <template v-if="row.createdByStatus === 'removed'">
+                      {{ t('common.removedSuffix') }}
+                    </template>
                   </el-tag>
                 </template>
               </el-table-column>
 
-              <el-table-column label="备注" min-width="180" show-overflow-tooltip>
+              <el-table-column :label="t('ledger.colNote')" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">
-                  <span class="muted-cell">{{ row.note || '—' }}</span>
+                  <span class="muted-cell">{{ demoAwareLabel(row.note) || '—' }}</span>
                 </template>
               </el-table-column>
 
-              <el-table-column label="交易金额 (¥)" align="right" width="145">
+              <el-table-column :label="t('ledger.colAmount')" align="right" width="145">
                 <template #default="{ row }">
                   <AmountText
                     :cents="row.amountCents"
@@ -635,14 +672,14 @@ onMounted(async () => {
                 </template>
               </el-table-column>
 
-              <el-table-column label="操作" align="center" width="105">
+              <el-table-column :label="t('ledger.colActions')" align="center" width="105">
                 <template #default="{ row }">
                   <div v-if="row.canEdit" class="row-actions">
                     <el-button
                       text
                       circle
                       size="small"
-                      aria-label="编辑"
+                      :aria-label="t('common.edit')"
                       @click="handleEdit(row as EnrichedTransaction)"
                     >
                       <Pencil :size="15" :stroke-width="1.75" />
@@ -652,13 +689,13 @@ onMounted(async () => {
                       circle
                       size="small"
                       type="danger"
-                      aria-label="删除"
+                      :aria-label="t('common.delete')"
                       @click="handleDelete(row as EnrichedTransaction)"
                     >
                       <Trash2 :size="15" :stroke-width="1.75" />
                     </el-button>
                   </div>
-                  <span v-else class="field-hint">只读</span>
+                  <span v-else class="field-hint">{{ t('common.readOnly') }}</span>
                 </template>
               </el-table-column>
             </el-table>
@@ -677,19 +714,20 @@ onMounted(async () => {
 
           <div class="table-footer row-between">
             <span class="field-hint">
-              当前统计：共 <strong class="mono">{{ filteredItems.length }}</strong> 笔记录
+              {{ t('ledger.totalCountPrefix') }}<strong class="mono">{{ filteredItems.length }}</strong
+              >{{ t('ledger.totalCountSuffix') }}
             </span>
             <div class="row-wrap footer-totals">
               <span>
-                支出小计：
+                {{ t('ledger.subtotalExpense') }}
                 <AmountText :cents="totals.expense" mode="expense" class="foot-amt" />
               </span>
               <span>
-                收入小计：
+                {{ t('ledger.subtotalIncome') }}
                 <AmountText :cents="totals.income" mode="income" class="foot-amt" />
               </span>
               <span>
-                当日结余：
+                {{ t('ledger.subtotalBalance') }}
                 <AmountText :cents="totals.balance" mode="balance" class="foot-amt" />
               </span>
             </div>

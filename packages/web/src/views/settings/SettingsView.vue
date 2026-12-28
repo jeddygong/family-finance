@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Building2,
@@ -13,6 +13,8 @@ import { changeMyPassword, updateMyProfile } from '../../api/auth';
 import { ApiError } from '../../api/client';
 import { updateFamilyInfo } from '../../api/family';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import LanguageToggle from '../../components/common/LanguageToggle.vue';
+import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -21,6 +23,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const commonTimezones = [
   'Asia/Shanghai',
@@ -52,32 +55,32 @@ const passwordForm = reactive({
 const passwordSaving = ref(false);
 const passwordError = ref('');
 
-const adminLinks = [
+const adminLinks = computed(() => [
   {
     to: '/settings/members',
-    title: '家庭成员与邀请',
-    desc: '生成邀请链接、调整角色、发放重置密码链接、移除成员',
+    title: t('settings.linkMembersTitle'),
+    desc: t('settings.linkMembersDesc'),
     icon: Users,
   },
   {
     to: '/settings/categories',
-    title: '收支分类管理',
-    desc: '新增自定义分类、停用/启用或删除未使用分类',
+    title: t('settings.linkCategoriesTitle'),
+    desc: t('settings.linkCategoriesDesc'),
     icon: Tags,
   },
   {
     to: '/settings/institutions',
-    title: '理财机构管理',
-    desc: '新增理财机构、修改机构名称、清理无产品机构',
+    title: t('settings.linkInstitutionsTitle'),
+    desc: t('settings.linkInstitutionsDesc'),
     icon: Building2,
   },
   {
     to: '/settings/csv-import',
-    title: '导入 CSV 旧账',
-    desc: '兼容 v1 7 列与家庭版 8 列 CSV，自动去重与原子校验',
+    title: t('settings.linkCsvTitle'),
+    desc: t('settings.linkCsvDesc'),
     icon: Upload,
   },
-];
+]);
 
 onMounted(async () => {
   await dict.loadMembers();
@@ -93,9 +96,9 @@ async function handleSaveProfile() {
     const res = await updateMyProfile({ nickname: profileNickname.value.trim() });
     auth.setUser(res.user);
     await dict.loadMembers(true);
-    ui.showToast('昵称已更新', 'success');
+    ui.showToast(t('settings.nicknameSaved'), 'success');
   } catch (error) {
-    profileError.value = error instanceof ApiError ? error.message : '保存失败';
+    profileError.value = error instanceof ApiError ? error.message : t('common.saveFailed');
   } finally {
     profileSaving.value = false;
   }
@@ -111,9 +114,9 @@ async function handleSaveFamily() {
     });
     auth.setFamily(res.family);
     auth.setToday(res.today);
-    ui.showToast('家庭设置已更新', 'success');
+    ui.showToast(t('settings.familySaved'), 'success');
   } catch (error) {
-    familyError.value = error instanceof ApiError ? error.message : '保存失败';
+    familyError.value = error instanceof ApiError ? error.message : t('common.saveFailed');
   } finally {
     familySaving.value = false;
   }
@@ -122,7 +125,7 @@ async function handleSaveFamily() {
 async function handleChangePassword() {
   passwordError.value = '';
   if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-    passwordError.value = '两次输入的新密码不一致';
+    passwordError.value = t('auth.passwordMismatch');
     return;
   }
   passwordSaving.value = true;
@@ -134,9 +137,10 @@ async function handleChangePassword() {
     passwordForm.currentPassword = '';
     passwordForm.newPassword = '';
     passwordForm.confirmPassword = '';
-    ui.showToast(res.message || '密码已更新', 'success');
+    ui.showToast(res.message || t('settings.passwordUpdated'), 'success');
   } catch (error) {
-    passwordError.value = error instanceof ApiError ? error.message : '修改密码失败';
+    passwordError.value =
+      error instanceof ApiError ? error.message : t('settings.passwordFailed');
   } finally {
     passwordSaving.value = false;
   }
@@ -153,18 +157,18 @@ async function handleLogout() {
   <section class="stack-lg">
     <header class="page-header">
       <div>
-        <p class="eyebrow">FAMILY & SETTINGS</p>
-        <h1 class="page-title">家庭与设置</h1>
+        <p class="eyebrow">{{ t('settings.eyebrow') }}</p>
+        <h1 class="page-title">{{ t('settings.title') }}</h1>
       </div>
       <el-button @click="handleLogout">
         <LogOut :size="15" :stroke-width="1.75" style="margin-right: 6px" />
-        <span>退出登录</span>
+        <span>{{ t('nav.logout') }}</span>
       </el-button>
     </header>
 
     <!-- Admin Management Entries -->
     <section v-if="auth.isAdmin" class="stack-sm">
-      <h2 class="section-title">管理员工具</h2>
+      <h2 class="section-title">{{ t('settings.adminTools') }}</h2>
       <div class="admin-grid">
         <RouterLink v-for="link in adminLinks" :key="link.to" :to="link.to" class="admin-link-wrap">
           <el-card shadow="hover" class="admin-card">
@@ -188,9 +192,9 @@ async function handleLogout() {
       <el-card shadow="never">
         <template #header>
           <div class="row-between">
-            <h2 class="section-title">家庭信息</h2>
+            <h2 class="section-title">{{ t('settings.familyInfo') }}</h2>
             <el-tag :type="auth.isAdmin ? 'primary' : 'info'" effect="plain" size="small">
-              {{ auth.isAdmin ? '管理员可编辑' : '只读' }}
+              {{ auth.isAdmin ? t('settings.adminEditable') : t('common.readOnly') }}
             </el-tag>
           </div>
         </template>
@@ -199,17 +203,17 @@ async function handleLogout() {
           <FieldErrors :summary="familyError" />
 
           <el-form label-position="top" @submit.prevent="handleSaveFamily">
-            <el-form-item label="家庭名称">
+            <el-form-item :label="t('settings.familyName')">
               <el-input
                 v-model="familyForm.name"
                 :disabled="!auth.isAdmin"
                 maxlength="20"
                 show-word-limit
-                placeholder="请输入家庭名称"
+                :placeholder="t('settings.familyNamePlaceholder')"
               />
             </el-form-item>
 
-            <el-form-item label="家庭时区（决定全家的「今天」）">
+            <el-form-item :label="t('settings.timezoneLabel')">
               <el-select
                 v-model="familyForm.timezone"
                 :disabled="!auth.isAdmin"
@@ -236,7 +240,7 @@ async function handleLogout() {
               native-type="submit"
               :loading="familySaving"
             >
-              保存家庭设置
+              {{ t('settings.saveFamily') }}
             </el-button>
           </el-form>
         </div>
@@ -246,9 +250,9 @@ async function handleLogout() {
       <el-card shadow="never">
         <template #header>
           <div class="row-between">
-            <h2 class="section-title">个人资料</h2>
+            <h2 class="section-title">{{ t('settings.profile') }}</h2>
             <el-tag :type="auth.isAdmin ? 'primary' : 'info'" effect="light" size="small">
-              {{ auth.isAdmin ? '管理员' : '普通成员' }}
+              {{ auth.isAdmin ? t('settings.roleAdmin') : t('settings.roleMember') }}
             </el-tag>
           </div>
         </template>
@@ -257,21 +261,21 @@ async function handleLogout() {
           <FieldErrors :summary="profileError" />
 
           <el-form label-position="top" @submit.prevent="handleSaveProfile">
-            <el-form-item label="登录邮箱">
+            <el-form-item :label="t('settings.loginEmail')">
               <el-input :model-value="auth.user?.email ?? ''" disabled class="mono" />
             </el-form-item>
 
-            <el-form-item label="昵称">
+            <el-form-item :label="t('settings.nickname')">
               <el-input
                 v-model="profileNickname"
                 maxlength="12"
                 show-word-limit
-                placeholder="请输入昵称"
+                :placeholder="t('settings.nicknamePlaceholder')"
               />
             </el-form-item>
 
             <el-button type="primary" native-type="submit" :loading="profileSaving">
-              更新昵称
+              {{ t('settings.updateNickname') }}
             </el-button>
           </el-form>
         </div>
@@ -280,49 +284,61 @@ async function handleLogout() {
       <!-- Change Password -->
       <el-card shadow="never">
         <template #header>
-          <h2 class="section-title">修改密码</h2>
+          <h2 class="section-title">{{ t('settings.changePassword') }}</h2>
         </template>
 
         <div class="stack-md">
-          <p class="field-hint">修改成功后除当前设备外的其他登录会话将自动下线。</p>
+          <p class="field-hint">{{ t('settings.changePasswordHint') }}</p>
 
           <FieldErrors :summary="passwordError" />
 
           <el-form label-position="top" @submit.prevent="handleChangePassword">
-            <el-form-item label="原密码">
+            <el-form-item :label="t('settings.currentPassword')">
               <el-input
                 v-model="passwordForm.currentPassword"
                 type="password"
                 show-password
                 autocomplete="current-password"
-                placeholder="请输入当前密码"
+                :placeholder="t('settings.currentPasswordPlaceholder')"
               />
             </el-form-item>
 
-            <el-form-item label="新密码（8–64 位）">
+            <el-form-item :label="t('settings.newPassword')">
               <el-input
                 v-model="passwordForm.newPassword"
                 type="password"
                 show-password
                 autocomplete="new-password"
-                placeholder="请输入 8–64 位新密码"
+                :placeholder="t('settings.newPasswordPlaceholder')"
               />
             </el-form-item>
 
-            <el-form-item label="确认新密码">
+            <el-form-item :label="t('settings.confirmNewPassword')">
               <el-input
                 v-model="passwordForm.confirmPassword"
                 type="password"
                 show-password
                 autocomplete="new-password"
-                placeholder="请再次输入新密码"
+                :placeholder="t('settings.confirmNewPasswordPlaceholder')"
               />
             </el-form-item>
 
             <el-button native-type="submit" :loading="passwordSaving">
-              更新密码
+              {{ t('settings.updatePassword') }}
             </el-button>
           </el-form>
+        </div>
+      </el-card>
+
+      <!-- Display Language -->
+      <el-card shadow="never">
+        <template #header>
+          <h2 class="section-title">{{ t('settings.languageTitle') }}</h2>
+        </template>
+
+        <div class="row-between">
+          <p class="field-hint">{{ t('settings.languageHint') }}</p>
+          <LanguageToggle />
         </div>
       </el-card>
     </div>

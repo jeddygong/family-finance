@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -35,6 +34,15 @@ import {
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import {
+  demoAwareLabel,
+  holdingEventLabel,
+  holdingTypeLabel,
+  institutionLabel,
+  localizeMessage,
+} from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
@@ -43,6 +51,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const modals = useModalsStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -56,12 +65,6 @@ const settled = ref<EnrichedHolding[]>([]);
 
 type FilterKey = 'all' | HoldingType | 'settled';
 const activeFilter = ref<FilterKey>('all');
-
-const typeLabels: Record<HoldingType, string> = {
-  demand: '活期类',
-  fixed: '定期类',
-  fund: '基金',
-};
 
 const activeItems = computed(() => groups.value.flatMap((group) => group.items));
 
@@ -86,19 +89,19 @@ const typeCounts = computed(() => ({
 }));
 
 const filterOptions = computed(() => [
-  { label: `全部 (${activeItems.value.length})`, value: 'all' },
-  { label: `活期类 (${typeCounts.value.demand})`, value: 'demand' },
-  { label: `定期类 (${typeCounts.value.fixed})`, value: 'fixed' },
-  { label: `基金 (${typeCounts.value.fund})`, value: 'fund' },
-  { label: `已结清 (${settled.value.length})`, value: 'settled' },
+  { label: t('holdings.filterAll', { count: activeItems.value.length }), value: 'all' },
+  { label: t('holdings.filterDemand', { count: typeCounts.value.demand }), value: 'demand' },
+  { label: t('holdings.filterFixed', { count: typeCounts.value.fixed }), value: 'fixed' },
+  { label: t('holdings.filterFund', { count: typeCounts.value.fund }), value: 'fund' },
+  { label: t('holdings.filterSettled', { count: settled.value.length }), value: 'settled' },
 ]);
 
 const typeDonutSegments = computed<DonutSegment[]>(() => {
   const total = totals.value.totalMarketCents;
   const buckets: Array<{ key: HoldingType; label: string; color: string }> = [
-    { key: 'demand', label: '活期类', color: '#0051d5' },
-    { key: 'fixed', label: '定期类', color: '#069669' },
-    { key: 'fund', label: '基金', color: '#0b1c30' },
+    { key: 'demand', label: holdingTypeLabel('demand'), color: '#0051d5' },
+    { key: 'fixed', label: holdingTypeLabel('fixed'), color: '#069669' },
+    { key: 'fund', label: holdingTypeLabel('fund'), color: '#0b1c30' },
   ];
   return buckets.map((bucket) => {
     const cents = activeItems.value
@@ -129,7 +132,10 @@ function holdingPositionPct(item: EnrichedHolding): string {
 
 function holdingPositionRatio(item: EnrichedHolding): number {
   if (item.summary.status !== 'active' || totals.value.totalMarketCents <= 0) return 0;
-  return Math.min(100, Math.round((item.summary.currentMarketCents / totals.value.totalMarketCents) * 100));
+  return Math.min(
+    100,
+    Math.round((item.summary.currentMarketCents / totals.value.totalMarketCents) * 100),
+  );
 }
 
 function holdingYieldPct(item: EnrichedHolding): string {
@@ -146,9 +152,9 @@ function institutionSharePct(group: HoldingInstitutionGroup): number {
 function maturityBadgeText(item: EnrichedHolding): string {
   const days = item.summary.daysUntilMaturity;
   if (days === null) return '';
-  if (days < 0) return `已逾期 ${Math.abs(days)} 天`;
-  if (days === 0) return '今天到期';
-  return `距到期 ${days} 天`;
+  if (days < 0) return t('holdings.maturityOverdue', { days: Math.abs(days) });
+  if (days === 0) return t('holdings.maturityToday');
+  return t('holdings.maturityInDays', { days });
 }
 
 function maskOrFormat(cents: number, signed = false): string {
@@ -161,7 +167,7 @@ function disableFutureDate(time: Date): boolean {
   return iso > auth.today;
 }
 
-// Quick Event Modal (加仓 / 更新市值 / 赎回)
+// Quick Event Modal
 const eventModalOpen = ref(false);
 const eventTarget = ref<EnrichedHolding | null>(null);
 const eventHistory = ref<EnrichedHoldingEvent[]>([]);
@@ -175,19 +181,20 @@ const eventForm = reactive({
   amount: '',
 });
 
-const eventTypeOptions = [
-  { label: '追加买入', value: 'buy_more' },
-  { label: '更新市值', value: 'valuation' },
-  { label: '部分赎回', value: 'redeem_part' },
-  { label: '全部赎回', value: 'redeem_all' },
-];
+const eventTypeOptions = computed(() => [
+  { label: holdingEventLabel('buy_more'), value: 'buy_more' },
+  { label: holdingEventLabel('valuation'), value: 'valuation' },
+  { label: holdingEventLabel('redeem_part'), value: 'redeem_part' },
+  { label: holdingEventLabel('redeem_all'), value: 'redeem_all' },
+]);
 
 const eventBackdatedHint = computed(() => {
   if (!eventModalOpen.value || !eventForm.occurredOn) return '';
-  return getBackdatedBeforeValuationHint(
+  const hint = getBackdatedBeforeValuationHint(
     eventForm.occurredOn,
     eventHistory.value.map((item) => ({ ...item, deletedAt: null })),
   );
+  return hint ? localizeMessage(hint) : '';
 });
 
 async function openQuickEvent(
@@ -226,7 +233,7 @@ async function handleSaveQuickEvent() {
       today: auth.today,
     });
     if (errs.length > 0) {
-      eventError.value = errs[0]?.message ?? '请检查输入';
+      eventError.value = errs[0]?.message ?? t('common.checkInput');
       return;
     }
   }
@@ -267,7 +274,7 @@ async function loadOverview() {
     groups.value = res.groups;
     settled.value = res.settled;
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '加载理财总览失败';
+    loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
   } finally {
     loading.value = false;
   }
@@ -292,36 +299,36 @@ onMounted(() => {
       <div class="hero-dark-card">
         <div class="row-between">
           <div class="hero-label-row">
-            <span>持有中当前市值（CNY）</span>
+            <span>{{ t('holdings.h5MarketValue') }}</span>
             <button
               type="button"
               class="eye-btn"
-              aria-label="隐藏或显示金额"
+              :aria-label="t('common.toggleAmounts')"
               @click="hideAmounts = !hideAmounts"
             >
               <EyeOff v-if="hideAmounts" :size="15" :stroke-width="1.75" />
               <Eye v-else :size="15" :stroke-width="1.75" />
             </button>
           </div>
-          <span class="hero-pill">● 实时核算</span>
+          <span class="hero-pill">● {{ t('holdings.liveCalc') }}</span>
         </div>
 
         <div class="hero-main-row">
           <span class="hero-amount mono">{{ maskOrFormat(totals.totalMarketCents) }}</span>
           <span v-if="overallYieldPct" class="hero-yield-chip mono">
-            收益率 {{ overallYieldPct }}
+            {{ t('holdings.yieldPrefix', { pct: overallYieldPct }) }}
           </span>
         </div>
 
         <div class="hero-subgrid">
           <div class="hero-dark-subpanel">
-            <span class="subpanel-label">累计买入本金</span>
+            <span class="subpanel-label">{{ t('holdings.totalBought') }}</span>
             <strong class="subpanel-value mono">
               {{ maskOrFormat(totalBoughtActiveCents) }}
             </strong>
           </div>
           <div class="hero-dark-subpanel">
-            <span class="subpanel-label">持有中累计收益</span>
+            <span class="subpanel-label">{{ t('holdings.activeGain') }}</span>
             <strong
               class="subpanel-value mono"
               :class="
@@ -340,7 +347,12 @@ onMounted(() => {
         <div class="hero-footer row-between">
           <span class="hero-foot-left">
             <ShieldCheck :size="14" :stroke-width="1.75" />
-            持有 {{ activeItems.length }} 只 · 已结清 {{ settled.length }} 只
+            {{
+              t('holdings.holdingSummary', {
+                active: activeItems.length,
+                settled: settled.length,
+              })
+            }}
           </span>
           <span class="mono hero-foot-date">{{ auth.today }}</span>
         </div>
@@ -349,12 +361,12 @@ onMounted(() => {
       <div v-if="!isDemo" class="mobile-quick-actions">
         <el-button type="primary" round @click="modals.openHoldingCreate()">
           <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
-          新增理财
+          {{ t('holdings.addHolding') }}
         </el-button>
         <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
           <el-button plain type="primary" round>
             <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
-            管理机构
+            {{ t('holdings.manageInstitutions') }}
           </el-button>
         </RouterLink>
       </div>
@@ -365,23 +377,24 @@ onMounted(() => {
       <header class="page-header">
         <div>
           <p class="eyebrow">
-            <span class="eyebrow-dot" /> PORTFOLIO ASSETS & ANALYTICS · {{ auth.family?.name }}
+            <span class="eyebrow-dot" /> {{ t('holdings.eyebrow') }} ·
+            {{ demoAwareLabel(auth.family?.name) }}
           </p>
           <div class="pc-title-row">
-            <h1 class="page-title">理财投资与收益分析</h1>
-            <span class="pc-date-hint mono">家庭基准日：{{ auth.today }} · 实时核算</span>
+            <h1 class="page-title">{{ t('holdings.title') }}</h1>
+            <span class="pc-date-hint mono">{{ t('holdings.dateHint', { date: auth.today }) }}</span>
           </div>
         </div>
 
         <div v-if="!isDemo" class="row-wrap">
           <el-button type="primary" @click="modals.openHoldingCreate()">
             <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
-            新增理财
+            {{ t('holdings.addHolding') }}
           </el-button>
           <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
             <el-button plain type="primary">
               <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
-              管理机构
+              {{ t('holdings.manageInstitutions') }}
             </el-button>
           </RouterLink>
         </div>
@@ -390,21 +403,25 @@ onMounted(() => {
       <div class="metrics-grid-4">
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">持有中当前市值</span>
+            <span class="metric-label">{{ t('holdings.kpiMarketValue') }}</span>
             <span class="metric-icon metric-icon-blue">
               <Wallet :size="16" :stroke-width="1.75" />
             </span>
           </div>
           <AmountText :cents="totals.totalMarketCents" mode="plain" class="metric-value" />
           <div class="metric-foot">
-            <el-tag size="small" effect="light" round>持有 {{ activeItems.length }} 只</el-tag>
-            <span class="mono">本金 {{ formatMoney(totalBoughtActiveCents) }}</span>
+            <el-tag size="small" effect="light" round>
+              {{ t('holdings.activeCountTag', { count: activeItems.length }) }}
+            </el-tag>
+            <span class="mono">
+              {{ t('holdings.costPrefix', { amount: formatMoney(totalBoughtActiveCents) }) }}
+            </span>
           </div>
         </div>
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">持有中累计收益</span>
+            <span class="metric-label">{{ t('holdings.kpiGain') }}</span>
             <span
               class="metric-icon"
               :class="totals.totalGainCents >= 0 ? 'metric-icon-rose' : 'metric-icon-emerald'"
@@ -424,27 +441,27 @@ onMounted(() => {
             >
               {{ overallYieldPct }}
             </el-tag>
-            <span>国内红涨绿跌</span>
+            <span>{{ t('holdings.gainConvention') }}</span>
           </div>
         </div>
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">累计买入本金</span>
+            <span class="metric-label">{{ t('holdings.kpiCost') }}</span>
             <span class="metric-icon">
               <Building2 :size="16" :stroke-width="1.75" />
             </span>
           </div>
           <AmountText :cents="totalBoughtActiveCents" mode="plain" class="metric-value" />
           <div class="metric-foot">
-            <span>覆盖 {{ groups.length }} 个机构</span>
-            <span>已结清 {{ settled.length }} 只</span>
+            <span>{{ t('holdings.instCount', { count: groups.length }) }}</span>
+            <span>{{ t('holdings.settledCount', { count: settled.length }) }}</span>
           </div>
         </div>
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">需要处理提醒</span>
+            <span class="metric-label">{{ t('holdings.kpiAlerts') }}</span>
             <span
               class="metric-icon"
               :class="attentionCount > 0 ? 'metric-icon-amber' : 'metric-icon-emerald'"
@@ -453,7 +470,7 @@ onMounted(() => {
               <CheckCircle2 v-else :size="16" :stroke-width="1.75" />
             </span>
           </div>
-          <div class="metric-value mono">{{ attentionCount }} 项</div>
+          <div class="metric-value mono">{{ t('holdings.alertsUnit', { count: attentionCount }) }}</div>
           <div class="metric-foot">
             <el-tag
               size="small"
@@ -461,14 +478,20 @@ onMounted(() => {
               round
               :type="attentionCount > 0 ? 'warning' : 'success'"
             >
-              {{ attentionCount > 0 ? '含到期或超30天未更新' : '持仓状态良好' }}
+              {{ attentionCount > 0 ? t('holdings.alertsHint') : t('holdings.alertsOk') }}
             </el-tag>
           </div>
         </div>
       </div>
     </div>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" show-icon :closable="false" />
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="localizeMessage(loadError)"
+      show-icon
+      :closable="false"
+    />
 
     <!-- ==================== ATTENTION BANNER ==================== -->
     <el-card v-if="attentionCount > 0" shadow="never" class="attention-card">
@@ -476,10 +499,12 @@ onMounted(() => {
         <div class="row-between">
           <div class="row-wrap">
             <AlertTriangle :size="17" :stroke-width="1.75" class="warn-icon" />
-            <h2 class="section-title">需要处理</h2>
-            <el-tag size="small" type="warning" effect="light" round>{{ attentionCount }} 项</el-tag>
+            <h2 class="section-title">{{ t('holdings.attentionTitle') }}</h2>
+            <el-tag size="small" type="warning" effect="light" round>
+              {{ t('holdings.alertsUnit', { count: attentionCount }) }}
+            </el-tag>
           </div>
-          <span class="field-hint">30 天内到期定期 & 超过 30 天未更新市值</span>
+          <span class="field-hint">{{ t('holdings.attentionSub') }}</span>
         </div>
 
         <div class="attention-grid">
@@ -491,13 +516,14 @@ onMounted(() => {
           >
             <div class="stack-xs">
               <div class="row-wrap">
-                <strong>{{ item.name }}</strong>
+                <strong>{{ demoAwareLabel(item.name) }}</strong>
                 <el-tag size="small" type="warning" effect="light" round>
                   {{ maturityBadgeText(item) }}
                 </el-tag>
               </div>
               <span class="field-hint">
-                {{ item.institutionName }} · 到期日 <span class="mono">{{ item.maturityOn }}</span>
+                {{ institutionLabel(item.institutionName) }} · {{ t('holdings.dueLabel') }}
+                <span class="mono">{{ item.maturityOn }}</span>
               </span>
             </div>
             <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
@@ -511,16 +537,16 @@ onMounted(() => {
           >
             <div class="stack-xs">
               <div class="row-wrap">
-                <strong>{{ item.name }}</strong>
+                <strong>{{ demoAwareLabel(item.name) }}</strong>
                 <el-tag size="small" type="info" effect="light" round>
                   <Clock :size="11" :stroke-width="1.75" class="tag-ico" />
-                  {{ MESSAGES.holdingValuationStaleBadge }}
+                  {{ localizeMessage(MESSAGES.holdingValuationStaleBadge) }}
                 </el-tag>
               </div>
               <span class="field-hint">
-                {{ item.institutionName }} · 上次更新
+                {{ institutionLabel(item.institutionName) }} · {{ t('holdings.lastUpdateLabel') }}
                 <span class="mono">{{ item.summary.lastValueUpdatedOn }}</span>
-                （已 {{ item.summary.daysSinceValuationUpdate }} 天）
+                {{ t('holdings.staleDays', { days: item.summary.daysSinceValuationUpdate }) }}
               </span>
             </div>
             <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
@@ -535,10 +561,10 @@ onMounted(() => {
     </el-card>
 
     <el-card v-else-if="isEmpty" shadow="never">
-      <el-empty description="还没有理财记录" :image-size="80">
-        <el-button type="primary" @click="modals.openHoldingCreate()">
+      <el-empty :description="t('holdings.empty')" :image-size="80">
+        <el-button v-if="!isDemo" type="primary" @click="modals.openHoldingCreate()">
           <Plus :size="15" :stroke-width="2" class="btn-ico" />
-          新增理财
+          {{ t('holdings.addHolding') }}
         </el-button>
       </el-empty>
     </el-card>
@@ -550,15 +576,17 @@ onMounted(() => {
           <div class="stack-md">
             <div class="row-between">
               <div>
-                <h2 class="section-title">机构持仓分布</h2>
-                <p class="field-hint">按所属机构汇总持有中产品的当前市值与累计收益</p>
+                <h2 class="section-title">{{ t('holdings.instDistTitle') }}</h2>
+                <p class="field-hint">{{ t('holdings.instDistSub') }}</p>
               </div>
-              <el-tag size="small" effect="light" round>{{ groups.length }} 个机构</el-tag>
+              <el-tag size="small" effect="light" round>
+                {{ t('holdings.instCountTag', { count: groups.length }) }}
+              </el-tag>
             </div>
 
             <el-empty
               v-if="groups.length === 0"
-              description="当前无持有中产品，可在下方「已结清」标签查看历史收益"
+              :description="t('holdings.noActiveInst')"
               :image-size="56"
             />
 
@@ -566,9 +594,11 @@ onMounted(() => {
               <div v-for="group in groups" :key="group.institutionId" class="inst-bar-row">
                 <div class="row-between">
                   <div class="row-wrap">
-                    <strong class="inst-bar-name">{{ group.institutionName }}</strong>
+                    <strong class="inst-bar-name">
+                      {{ institutionLabel(group.institutionName) }}
+                    </strong>
                     <el-tag size="small" type="info" effect="plain" round>
-                      {{ group.items.length }} 只
+                      {{ t('holdings.itemsUnit', { count: group.items.length }) }}
                     </el-tag>
                   </div>
                   <div class="inst-bar-right">
@@ -594,19 +624,19 @@ onMounted(() => {
         <el-card shadow="never">
           <div class="stack-md">
             <div class="row-between">
-              <h2 class="section-title">产品类型配置分布</h2>
-              <el-tag size="small" effect="light" round>实时存量</el-tag>
+              <h2 class="section-title">{{ t('holdings.typeDistTitle') }}</h2>
+              <el-tag size="small" effect="light" round>{{ t('holdings.liveStockTag') }}</el-tag>
             </div>
 
             <DonutChart
               :segments="typeDonutSegments"
-              center-label="总标的"
-              :center-value="`${activeItems.length}只`"
+              :center-label="t('holdings.totalProducts')"
+              :center-value="t('holdings.itemsUnit', { count: activeItems.length })"
             />
 
             <div class="disclaimer-pill">
               <ShieldCheck :size="15" :stroke-width="1.75" class="disclaimer-icon" />
-              <span>买入和赎回不计入收入和支出，理财收益不会自动记进账本。</span>
+              <span>{{ t('holdings.disclaimer') }}</span>
             </div>
           </div>
         </el-card>
@@ -617,9 +647,9 @@ onMounted(() => {
         <div class="stack-md">
           <div class="row-between">
             <div class="row-wrap">
-              <h2 class="section-title">持仓产品明细清单</h2>
+              <h2 class="section-title">{{ t('holdings.listTitle') }}</h2>
               <el-tag size="small" type="info" effect="plain" round>
-                共 {{ filteredHoldings.length }} 笔标的
+                {{ t('holdings.totalRecords', { count: filteredHoldings.length }) }}
               </el-tag>
             </div>
 
@@ -630,36 +660,43 @@ onMounted(() => {
             />
           </div>
 
-          <el-empty v-if="filteredHoldings.length === 0" description="该分类下暂无理财产品" :image-size="60" />
+          <el-empty
+            v-if="filteredHoldings.length === 0"
+            :description="t('holdings.emptyFilter')"
+            :image-size="60"
+          />
 
           <el-table v-else :data="filteredHoldings" style="width: 100%">
-            <el-table-column label="产品名称 / 机构" min-width="200">
+            <el-table-column :label="t('holdings.colNameInst')" min-width="200">
               <template #default="{ row }">
                 <RouterLink :to="`/holdings/${row.id}`" class="table-name-link">
-                  <strong>{{ row.name }}</strong>
+                  <strong>{{ demoAwareLabel(row.name) }}</strong>
                   <span class="table-sub">
-                    {{ row.institutionName }} · {{ row.ownerNickname }}
-                    <template v-if="row.ownerStatus === 'removed'">（已移出）</template>
+                    {{ institutionLabel(row.institutionName) }} ·
+                    {{ demoAwareLabel(row.ownerNickname) }}
+                    <template v-if="row.ownerStatus === 'removed'">
+                      {{ t('common.removedSuffix') }}
+                    </template>
                   </span>
                 </RouterLink>
               </template>
             </el-table-column>
 
-            <el-table-column label="类型" width="90">
+            <el-table-column :label="t('holdings.colType')" width="105">
               <template #default="{ row }">
                 <el-tag size="small" effect="light" round>
-                  {{ typeLabels[row.type as HoldingType] }}
+                  {{ holdingTypeLabel(row.type as HoldingType) }}
                 </el-tag>
               </template>
             </el-table-column>
 
-            <el-table-column label="当前市值" align="right" width="135">
+            <el-table-column :label="t('holdings.colMarket')" align="right" width="135">
               <template #default="{ row }">
                 <AmountText :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
               </template>
             </el-table-column>
 
-            <el-table-column label="累计买入" align="right" width="130">
+            <el-table-column :label="t('holdings.colBought')" align="right" width="130">
               <template #default="{ row }">
                 <AmountText
                   :cents="row.summary.totalBoughtCents"
@@ -669,7 +706,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="累计收益" align="right" width="140">
+            <el-table-column :label="t('holdings.colGain')" align="right" width="140">
               <template #default="{ row }">
                 <div class="gain-cell">
                   <AmountText
@@ -682,7 +719,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="仓位占比" width="130">
+            <el-table-column :label="t('holdings.colWeight')" width="130">
               <template #default="{ row }">
                 <div v-if="row.summary.status === 'active'" class="pos-cell">
                   <el-progress
@@ -693,31 +730,33 @@ onMounted(() => {
                   />
                   <span class="mono pos-pct">{{ holdingPositionPct(row as EnrichedHolding) }}</span>
                 </div>
-                <el-tag v-else size="small" type="info" effect="plain" round>已结清</el-tag>
+                <el-tag v-else size="small" type="info" effect="plain" round>
+                  {{ t('holdings.statusSettled') }}
+                </el-tag>
               </template>
             </el-table-column>
 
-            <el-table-column label="期限 / 市值更新" width="155">
+            <el-table-column :label="t('holdings.colTermUpdate')" width="165">
               <template #default="{ row }">
                 <div class="stack-xs">
                   <span v-if="row.summary.status === 'settled'" class="mono table-sub">
-                    结清 {{ row.summary.settledOn }}
+                    {{ t('holdings.settledOn', { date: row.summary.settledOn ?? '' }) }}
                   </span>
                   <span v-else-if="row.maturityOn" class="mono table-maturity">
-                    到期 {{ row.maturityOn }}
+                    {{ t('holdings.dueOn', { date: row.maturityOn }) }}
                   </span>
-                  <span v-else class="table-sub">灵活持有</span>
+                  <span v-else class="table-sub">{{ t('holdings.flexibleTerm') }}</span>
                   <span
                     class="mono table-sub"
                     :class="{ 'stale-text': row.summary.isValuationStale }"
                   >
-                    更新 {{ row.summary.lastValueUpdatedOn }}
+                    {{ t('holdings.updatedOn', { date: row.summary.lastValueUpdatedOn }) }}
                   </span>
                 </div>
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" align="center" width="195" fixed="right">
+            <el-table-column :label="t('common.actions')" align="center" width="195" fixed="right">
               <template #default="{ row }">
                 <div class="table-actions">
                   <template v-if="row.canEdit && row.summary.status === 'active'">
@@ -727,25 +766,25 @@ onMounted(() => {
                       type="primary"
                       @click="openQuickEvent(row as EnrichedHolding, 'buy_more')"
                     >
-                      加仓
+                      {{ t('holdings.actBuyMore') }}
                     </el-button>
                     <el-button
                       size="small"
                       link
                       @click="openQuickEvent(row as EnrichedHolding, 'valuation')"
                     >
-                      更新
+                      {{ t('holdings.actValuation') }}
                     </el-button>
                     <el-button
                       size="small"
                       link
                       @click="openQuickEvent(row as EnrichedHolding, 'redeem_part')"
                     >
-                      赎回
+                      {{ t('holdings.actRedeem') }}
                     </el-button>
                   </template>
                   <RouterLink :to="`/holdings/${row.id}`">
-                    <el-button size="small" link>详情</el-button>
+                    <el-button size="small" link>{{ t('holdings.actDetail') }}</el-button>
                   </RouterLink>
                 </div>
               </template>
@@ -758,12 +797,20 @@ onMounted(() => {
       <section class="mobile-only stack-md">
         <div class="row-between">
           <div class="row-wrap">
-            <h2 class="section-title">持仓分布</h2>
-            <span class="field-hint">共 {{ filteredHoldings.length }} 笔</span>
+            <h2 class="section-title">{{ t('holdings.h5ListTitle') }}</h2>
+            <span class="field-hint">
+              {{ t('holdings.h5ListCount', { count: filteredHoldings.length }) }}
+            </span>
           </div>
-          <el-button type="primary" size="small" round @click="modals.openHoldingCreate()">
+          <el-button
+            v-if="!isDemo"
+            type="primary"
+            size="small"
+            round
+            @click="modals.openHoldingCreate()"
+          >
             <Plus :size="14" :stroke-width="2.2" class="btn-ico" />
-            新增理财
+            {{ t('holdings.addHolding') }}
           </el-button>
         </div>
 
@@ -779,7 +826,7 @@ onMounted(() => {
         </div>
 
         <el-card v-if="filteredHoldings.length === 0" shadow="never">
-          <el-empty description="该分组下暂无产品" :image-size="56" />
+          <el-empty :description="t('holdings.emptyFilter')" :image-size="56" />
         </el-card>
 
         <div v-else class="stack-md">
@@ -787,23 +834,39 @@ onMounted(() => {
             <div class="h5-holding-card">
               <div class="row-between">
                 <RouterLink :to="`/holdings/${item.id}`" class="h5-holding-title">
-                  <strong>{{ item.name }}</strong>
-                  <el-tag size="small" effect="light" round>{{ typeLabels[item.type] }}</el-tag>
+                  <strong>{{ demoAwareLabel(item.name) }}</strong>
+                  <el-tag size="small" effect="light" round>
+                    {{ holdingTypeLabel(item.type) }}
+                  </el-tag>
                 </RouterLink>
-                <el-tag v-if="item.summary.status === 'active'" size="small" type="info" effect="plain" round class="mono">
-                  仓位 {{ holdingPositionPct(item) }}
+                <el-tag
+                  v-if="item.summary.status === 'active'"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                  round
+                  class="mono"
+                >
+                  {{ t('holdings.h5Weight', { pct: holdingPositionPct(item) }) }}
                 </el-tag>
-                <el-tag v-else size="small" type="info" effect="plain" round>已结清</el-tag>
+                <el-tag v-else size="small" type="info" effect="plain" round>
+                  {{ t('holdings.statusSettled') }}
+                </el-tag>
               </div>
 
               <div class="h5-holding-meta">
-                <span>{{ item.institutionName }} · {{ item.ownerNickname }}</span>
-                <span v-if="item.maturityOn" class="mono">到期 {{ item.maturityOn }}</span>
+                <span>
+                  {{ institutionLabel(item.institutionName) }} ·
+                  {{ demoAwareLabel(item.ownerNickname) }}
+                </span>
+                <span v-if="item.maturityOn" class="mono">
+                  {{ t('holdings.dueOn', { date: item.maturityOn }) }}
+                </span>
               </div>
 
               <div class="h5-metrics-strip">
                 <div class="stack-xs">
-                  <span class="strip-label">当前市值</span>
+                  <span class="strip-label">{{ t('holdings.colMarket') }}</span>
                   <AmountText
                     :cents="item.summary.currentMarketCents"
                     mode="plain"
@@ -811,7 +874,7 @@ onMounted(() => {
                   />
                 </div>
                 <div class="stack-xs">
-                  <span class="strip-label">累计买入</span>
+                  <span class="strip-label">{{ t('holdings.colBought') }}</span>
                   <AmountText
                     :cents="item.summary.totalBoughtCents"
                     mode="plain"
@@ -819,7 +882,7 @@ onMounted(() => {
                   />
                 </div>
                 <div class="stack-xs text-right">
-                  <span class="strip-label">累计收益</span>
+                  <span class="strip-label">{{ t('holdings.colGain') }}</span>
                   <AmountText
                     :cents="item.summary.cumulativeGainCents"
                     mode="holding-gain"
@@ -832,8 +895,8 @@ onMounted(() => {
                 <span class="field-hint mono">
                   {{
                     item.summary.status === 'settled'
-                      ? `结清于 ${item.summary.settledOn}`
-                      : `更新 ${item.summary.lastValueUpdatedOn}`
+                      ? t('holdings.settledOn', { date: item.summary.settledOn ?? '' })
+                      : t('holdings.updatedOn', { date: item.summary.lastValueUpdatedOn })
                   }}
                 </span>
                 <div class="row-wrap">
@@ -843,18 +906,18 @@ onMounted(() => {
                       plain
                       @click="openQuickEvent(item, 'redeem_part')"
                     >
-                      赎回
+                      {{ t('holdings.actRedeem') }}
                     </el-button>
                     <el-button
                       size="small"
                       type="primary"
                       @click="openQuickEvent(item, 'buy_more')"
                     >
-                      加仓
+                      {{ t('holdings.actBuyMore') }}
                     </el-button>
                   </template>
                   <RouterLink v-else :to="`/holdings/${item.id}`">
-                    <el-button size="small" plain>查看详情</el-button>
+                    <el-button size="small" plain>{{ t('holdings.h5ViewDetail') }}</el-button>
                   </RouterLink>
                 </div>
               </div>
@@ -874,9 +937,13 @@ onMounted(() => {
     >
       <template #header>
         <div v-if="eventTarget">
-          <h3 class="section-title">{{ eventTarget.name }}</h3>
+          <h3 class="section-title">{{ demoAwareLabel(eventTarget.name) }}</h3>
           <p class="field-hint">
-            当前市值 {{ formatMoney(eventTarget.summary.currentMarketCents) }}
+            {{
+              t('holdings.quickEventCurrent', {
+                amount: formatMoney(eventTarget.summary.currentMarketCents),
+              })
+            }}
           </p>
         </div>
       </template>
@@ -892,7 +959,7 @@ onMounted(() => {
         <FieldErrors :summary="eventError" />
 
         <el-form label-position="top" @submit.prevent="handleSaveQuickEvent">
-          <el-form-item label="发生日期" required>
+          <el-form-item :label="t('holdings.eventDate')" required>
             <el-date-picker
               v-model="eventForm.occurredOn"
               type="date"
@@ -915,10 +982,10 @@ onMounted(() => {
           <el-form-item
             :label="
               eventForm.type === 'valuation'
-                ? '最新市值（元，可填 0）'
+                ? t('holdings.valuationAmountLabel')
                 : eventForm.type === 'buy_more'
-                  ? '追加买入金额（元）'
-                  : '实际到账金额（元）'
+                  ? t('holdings.buyMoreAmountLabel')
+                  : t('holdings.redeemAmountLabel')
             "
             required
           >
@@ -942,12 +1009,12 @@ onMounted(() => {
             type="primary"
             @click="eventModalOpen = false; router.push(`/holdings/${eventTarget.id}`)"
           >
-            进入详情页
+            {{ t('holdings.goToDetail') }}
           </el-button>
           <div class="row-wrap">
-            <el-button @click="eventModalOpen = false">取消</el-button>
+            <el-button @click="eventModalOpen = false">{{ t('common.cancel') }}</el-button>
             <el-button type="primary" :loading="eventSubmitting" @click="handleSaveQuickEvent">
-              确认保存
+              {{ t('common.confirmSave') }}
             </el-button>
           </div>
         </div>

@@ -11,12 +11,15 @@ import {
   type InstitutionItem,
 } from '../../api/holdings';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
+import { institutionLabel } from '../../i18n/domain';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
 
 const router = useRouter();
 const dict = useDictionaryStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const newName = ref('');
 const submitting = ref(false);
@@ -30,7 +33,7 @@ async function handleCreate() {
   errorSummary.value = '';
   const parsed = institutionNameSchema.safeParse(newName.value);
   if (!parsed.success) {
-    errorSummary.value = parsed.error.issues[0]?.message ?? '机构名称格式无效';
+    errorSummary.value = parsed.error.issues[0]?.message ?? t('institutions.invalidName');
     return;
   }
 
@@ -39,9 +42,9 @@ async function handleCreate() {
     await createInstitution({ name: parsed.data });
     newName.value = '';
     await dict.loadInstitutions(true);
-    ui.showToast('理财机构已添加', 'success');
+    ui.showToast(t('institutions.createdToast'), 'success');
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '添加失败';
+    errorSummary.value = error instanceof ApiError ? error.message : t('common.operationFailed');
   } finally {
     submitting.value = false;
   }
@@ -56,7 +59,7 @@ function startRename(item: InstitutionItem) {
 async function confirmRename(item: InstitutionItem) {
   const parsed = institutionNameSchema.safeParse(editingName.value);
   if (!parsed.success) {
-    errorSummary.value = parsed.error.issues[0]?.message ?? '机构名称格式无效';
+    errorSummary.value = parsed.error.issues[0]?.message ?? t('institutions.invalidName');
     return;
   }
 
@@ -65,9 +68,9 @@ async function confirmRename(item: InstitutionItem) {
     await updateInstitution(item.id, { name: parsed.data });
     editingId.value = null;
     await dict.loadInstitutions(true);
-    ui.showToast('机构名称已更新', 'success');
+    ui.showToast(t('institutions.renamedToast'), 'success');
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '改名失败';
+    errorSummary.value = error instanceof ApiError ? error.message : t('common.operationFailed');
   } finally {
     renaming.value = false;
   }
@@ -75,9 +78,9 @@ async function confirmRename(item: InstitutionItem) {
 
 async function handleDelete(item: InstitutionItem) {
   const confirmed = await ui.confirm({
-    title: `删除机构「${item.name}」？`,
-    message: '该机构下没有任何理财产品，确认删除吗？',
-    confirmLabel: '删除',
+    title: t('institutions.deleteTitle', { name: institutionLabel(item.name) }),
+    message: t('institutions.deleteMsg'),
+    confirmLabel: t('common.delete'),
     danger: true,
   });
   if (!confirmed) return;
@@ -85,9 +88,9 @@ async function handleDelete(item: InstitutionItem) {
   try {
     await deleteInstitution(item.id);
     await dict.loadInstitutions(true);
-    ui.showToast('机构已删除', 'success');
+    ui.showToast(t('institutions.deletedToast'), 'success');
   } catch (error) {
-    ui.showToast(error instanceof ApiError ? error.message : '删除失败', 'error');
+    ui.showToast(error instanceof ApiError ? error.message : t('common.deleteFailed'), 'error');
   }
 }
 
@@ -102,30 +105,30 @@ onMounted(() => {
       <div class="row-wrap">
         <el-button text @click="router.push('/settings')">
           <ArrowLeft :size="16" :stroke-width="1.75" style="margin-right: 4px" />
-          <span>设置</span>
+          <span>{{ t('nav.settings') }}</span>
         </el-button>
         <div>
-          <p class="eyebrow">INSTITUTIONS</p>
-          <h1 class="page-title">理财机构管理</h1>
+          <p class="eyebrow">{{ t('institutions.eyebrow') }}</p>
+          <h1 class="page-title">{{ t('institutions.title') }}</h1>
         </div>
       </div>
     </header>
 
     <el-card shadow="never">
       <div class="stack-md">
-        <h2 class="section-title">新增理财机构</h2>
+        <h2 class="section-title">{{ t('institutions.addTitle') }}</h2>
         <FieldErrors :summary="errorSummary" />
         <form class="add-row" @submit.prevent="handleCreate">
           <el-input
             v-model="newName"
-            placeholder="输入 1–12 字机构名称（如：天天基金、微信零钱通）"
+            :placeholder="t('institutions.namePlaceholder')"
             maxlength="12"
             show-word-limit
             clearable
           />
           <el-button type="primary" native-type="submit" :loading="submitting">
             <Plus :size="15" :stroke-width="2" style="margin-right: 4px" />
-            <span>添加</span>
+            <span>{{ t('common.add') }}</span>
           </el-button>
         </form>
       </div>
@@ -134,15 +137,15 @@ onMounted(() => {
     <el-card shadow="never">
       <template #header>
         <div class="row-between">
-          <h2 class="section-title">全部理财机构</h2>
+          <h2 class="section-title">{{ t('institutions.listTitle') }}</h2>
           <el-tag type="info" effect="plain" size="small" class="mono">
-            {{ dict.institutions.length }} 家
+            {{ t('institutions.countUnit', { count: dict.institutions.length }) }}
           </el-tag>
         </div>
       </template>
 
       <el-table :data="dict.institutions" style="width: 100%">
-        <el-table-column label="机构名称" min-width="180">
+        <el-table-column :label="t('institutions.colName')" min-width="180">
           <template #default="{ row }">
             <el-input
               v-if="editingId === row.id"
@@ -152,23 +155,27 @@ onMounted(() => {
               @keyup.enter="confirmRename(row as InstitutionItem)"
               @keyup.escape="editingId = null"
             />
-            <strong v-else>{{ row.name }}</strong>
+            <strong v-else>{{ institutionLabel(row.name) }}</strong>
           </template>
         </el-table-column>
 
-        <el-table-column label="属性与状态" min-width="170">
+        <el-table-column :label="t('institutions.colAttr')" min-width="170">
           <template #default="{ row }">
             <div class="row-wrap">
-              <el-tag v-if="row.isPreset" type="info" effect="plain" size="small">预置</el-tag>
-              <el-tag v-else type="primary" effect="light" size="small">自定义</el-tag>
+              <el-tag v-if="row.isPreset" type="info" effect="plain" size="small">
+                {{ t('common.preset') }}
+              </el-tag>
+              <el-tag v-else type="primary" effect="light" size="small">
+                {{ t('common.custom') }}
+              </el-tag>
               <el-tag v-if="row.inUse" type="warning" effect="plain" size="small">
-                已有理财产品
+                {{ t('institutions.inUseTag') }}
               </el-tag>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" align="right" width="180">
+        <el-table-column :label="t('common.actions')" align="right" width="190">
           <template #default="{ row }">
             <div v-if="editingId === row.id" class="actions-cell">
               <el-button
@@ -178,7 +185,7 @@ onMounted(() => {
                 @click="confirmRename(row as InstitutionItem)"
               >
                 <Check :size="13" :stroke-width="2" style="margin-right: 4px" />
-                <span>保存</span>
+                <span>{{ t('common.save') }}</span>
               </el-button>
               <el-button size="small" text @click="editingId = null">
                 <X :size="14" :stroke-width="1.75" />
@@ -188,10 +195,12 @@ onMounted(() => {
             <div v-else class="actions-cell">
               <el-button size="small" plain @click="startRename(row as InstitutionItem)">
                 <Pencil :size="13" :stroke-width="1.75" style="margin-right: 4px" />
-                <span>改名</span>
+                <span>{{ t('institutions.rename') }}</span>
               </el-button>
               <el-tooltip
-                :content="row.inUse ? '该机构下还有产品，无法删除' : '删除机构'"
+                :content="
+                  row.inUse ? t('institutions.inUseTooltip') : t('institutions.deleteTooltip')
+                "
                 placement="top"
               >
                 <span class="tooltip-wrap">
@@ -203,7 +212,7 @@ onMounted(() => {
                     @click="handleDelete(row as InstitutionItem)"
                   >
                     <Trash2 :size="13" :stroke-width="1.75" style="margin-right: 4px" />
-                    <span>删除</span>
+                    <span>{{ t('common.delete') }}</span>
                   </el-button>
                 </span>
               </el-tooltip>

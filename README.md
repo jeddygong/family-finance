@@ -1,46 +1,58 @@
-# 日账 · 家庭版
+<p align="center">
+  <img src="./packages/web/public/logo.png" alt="Family Finance Logo" width="72" height="72" />
+</p>
 
-**简体中文** · [English](./README.en.md)　|　[在线体验](https://jeddygong.github.io/family-finance/) · [下载稳定版](https://github.com/jeddygong/family-finance/releases/latest) · [更新日志](./CHANGELOG.md) · [安全反馈](./SECURITY.md)
+<h1 align="center">Family Finance · 日账 · 家庭理财版</h1>
 
-和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。桌面和手机都可以用浏览器访问。
+<p align="center">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+  &nbsp;|&nbsp;
+  <a href="https://jeddygong.github.io/family-finance/">Live Demo</a> ·
+  <a href="https://github.com/jeddygong/family-finance/releases/latest">Releases</a> ·
+  <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./SECURITY.md">Security</a>
+</p>
 
-[![日账财务总览，展示收支结余、支出分类与理财配置](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. The web interface supports **English (default) and Simplified Chinese** with instant switching, and works seamlessly on desktop and mobile.
 
-**[试记一笔](https://jeddygong.github.io/family-finance/#/ledger)**，然后到[月报](https://jeddygong.github.io/family-finance/#/month)查看支出占比。演示和截图均使用虚构数据。试玩修改仅保留在当前页面，刷新后重置，请勿输入真实账单或密码。
+[![Family Finance dashboard showing income, expenses, savings and investment allocation](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
-[Docker 快速开始](#docker-快速开始) · [备份与恢复](#备份更新与恢复) · [本地开发](#本地开发) · [参与贡献](./CONTRIBUTING.md) · [MIT 许可](./LICENSE)
+**[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
-## 可以做什么
+[Docker Quick Start](#docker-quick-start) · [Backups & Recovery](#backups-and-recovery) · [Development](#development) · [Contributing](./CONTRIBUTING.md) · [MIT License](./LICENSE)
 
-- **日常记账**　按家庭时区查看每日收支、月历和分类占比，按成员筛选，删除后可在 5 秒内撤销。
-- **家庭协作**　管理员通过一次性链接邀请成员或帮助重置密码。移出成员后保留历史记录。
-- **理财持仓**　手动记录买入、加仓、市值更新和赎回，查看累计收益及到期提醒。理财变动与日常收支分开统计，应用不会连接银行账户。
-- **导入导出**　支持 7 列和 8 列收支 CSV，导入时校验并按记录编号去重。完整恢复家庭、成员和理财持仓请用数据库备份。
+## Features
+
+- **Daily transactions** — Record income and expenses, filter by category or member, and undo any deletion within five seconds. Dates follow the household time zone.
+- **Bilingual UI (EN / 中文)** — Defaults to English with one-click switching to Simplified Chinese across all screens, modals, charts, and Element Plus controls.
+- **Family accounts** — An administrator initializes the household and shares one-time invite links or password reset links. Removing a member preserves their full historical ledger.
+- **Investment holdings** — Track purchases, valuations, and redemptions separately from daily cashflow. Review cumulative gains, allocation charts, and 30-day maturity or stale-valuation alerts—with no bank connection required.
+- **Data portability** — Import 7- or 8-column transaction CSV files with atomic validation and automatic deduplication, or export the ledger to CSV. Use online SQLite backups for full disaster recovery.
 
 <details>
-<summary>查看更多截图 · 月度报表、理财持仓和手机记账</summary>
+<summary>More screenshots · Monthly report, investment dashboard, and mobile ledger</summary>
 
-### 月度报表
+### Monthly report
 
-![按家庭成员筛选月度收支，查看日历和分类占比](./docs/screenshots/month.png)
+![Monthly totals, member filters, transaction calendar and expense categories](./docs/screenshots/month.png)
 
-### 理财持仓
+### Investment dashboard
 
-![按机构与产品类型查看持仓，关注到期日和估值提醒](./docs/screenshots/holdings.png)
+![Holdings grouped by institution and product type with maturity alerts](./docs/screenshots/holdings.png)
 
-### 手机记账
+### Mobile ledger
 
-<img src="./docs/screenshots/mobile.png" alt="在手机上快速记账并查看当天明细" width="320">
+<img src="./docs/screenshots/mobile.png" alt="Mobile transaction list with category shortcuts" width="320">
 
 </details>
 
-## Docker 快速开始
+## Docker Quick Start
 
-以下命令适用于新实例。需要 Docker Engine 和支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更新版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
+For a fresh installation, use Docker Engine with a Compose plugin that supports `up --wait`. Docker Engine 28 or later is recommended. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
-### 使用预构建镜像
+### Use a prebuilt image
 
-在一个新目录下载 [v1.0.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+Download the [standalone v1.0.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
@@ -49,7 +61,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.0.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.0.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+The versioned image is `ghcr.io/jeddygong/family-finance:1.0.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.0.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
@@ -57,9 +69,9 @@ docker load -i family-finance-1.0.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
-### 从源码构建
+### Build from source
 
-如需修改源码，可改用仓库里的 [Compose 配置](./docker-compose.yml)。两种启动方式任选一种。
+If you plan to customize the code, use the [repository Compose file](./docker-compose.yml):
 
 ```bash
 git clone https://github.com/jeddygong/family-finance.git
@@ -67,126 +79,131 @@ cd family-finance
 docker compose up -d --build --wait
 ```
 
-### 创建家庭
+### Create your household
 
-打开 [http://localhost:3000](http://localhost:3000)，按照引导创建家庭和首位管理员。初次设置只开放一次。部署在远程主机时，先通过 SSH 本地端口转发完成初始化，再开放外部访问。
+Open [http://localhost:3000](http://localhost:3000) and complete the one-time setup to create your household and first administrator. On a remote server, finish setup over an SSH port forward before exposing the site publicly.
 
-[Compose](./docker-compose.yml) 只启动一个应用容器。Fastify 同时提供网页和 API，无需另装数据库、域名或隧道服务。默认仅发布到 `127.0.0.1:3000`。可用 `curl -fsS http://127.0.0.1:3000/api/health` 检查服务。
+A single Fastify process serves both the web UI and API. By default, the port binds only to `127.0.0.1:3000`. Verify health with `curl -fsS http://127.0.0.1:3000/api/health`.
 
-> **已有数据时先确认挂载。** 旧实例若使用宿主机目录，升级前请先备份，在根目录 `.env` 明确填写原来的 `DATA_DIR_HOST` 和 `BACKUP_DIR_HOST`，同时保留原有入口配置。如果意外出现初始化页，先停止操作并检查挂载和项目名，不要再次初始化。
+> **Existing installations:** Back up your database and confirm volume mappings before upgrading. If you use host directories, preserve your original `DATA_DIR_HOST`, `BACKUP_DIR_HOST`, and proxy configuration. If the setup screen opens unexpectedly, stop and check the Compose project name and mounts—do not initialize a second household.
 
-### 自定义配置
+### Configuration
 
-默认无需 `.env`。如需修改，首次配置时参考 [.env.example](./.env.example)，在 `docker-compose.yml` 同一目录创建 `.env`，编辑后运行 `docker compose up -d --wait`。不要覆盖已有配置。
+Defaults work without an `.env` file. To customize settings, create `.env` next to `docker-compose.yml` using [.env.example](./.env.example) as a reference, then apply changes with `docker compose up -d --wait`.
 
-| 变量 | 默认值 | 用途 |
+| Setting | Default | Purpose |
 | --- | --- | --- |
-| `APP_BIND_PORT` | `3000` | 本机端口。改成 `3080` 后使用 `http://localhost:3080` |
-| `APP_ORIGIN` | `http://localhost:<本机端口>` | 浏览器实际访问的协议、主机和端口，用于校验写请求来源 |
-| `COOKIE_SECURE` | `false` | 本机 HTTP 调试允许发送会话 Cookie，HTTPS 部署应设为 `true` |
-| `TRUST_PROXY` | `false` | 仅在请求都经过可信代理、代理会覆盖客户端转发头时开启 |
-| `DATA_DIR_HOST`、`BACKUP_DIR_HOST` | 各自独立的命名卷 | 可分别指定宿主机绝对路径。提前创建目录，确保容器用户 UID/GID 1000 可读写 |
-| `BACKUP_RETENTION_DAYS` | `30` | 每次成功备份时清理过期的脚本备份 |
-| `LOG_LEVEL` | `warn` | 调试时可临时改为 `info`，分享日志前清除敏感内容 |
+| `APP_BIND_PORT` | `3000` | Loopback port published on the host |
+| `APP_ORIGIN` | `http://localhost:<host port>` | Browser origin (scheme, host, and port) used for CSRF checks |
+| `COOKIE_SECURE` | `false` | Set to `true` when serving over HTTPS |
+| `TRUST_PROXY` | `false` | Enable only behind a trusted reverse proxy that sets forwarded headers |
+| `DATA_DIR_HOST`, `BACKUP_DIR_HOST` | Named volumes | Optional absolute host paths writable by UID/GID `1000` |
+| `BACKUP_RETENTION_DAYS` | `30` | Retention window for scheduled backup pruning |
+| `LOG_LEVEL` | `warn` | Temporarily set to `info` for troubleshooting |
 
-使用自有域名时，可在宿主机配置 HTTPS 反向代理，转发到 `http://127.0.0.1:3000`。将以下示例域名替换为实际地址。若登录或保存请求返回 403，先核对地址栏与 `APP_ORIGIN`，注意 `localhost` 和 `127.0.0.1` 是两个来源。
+For HTTPS, point a reverse proxy (or Cloudflare Tunnel) to `http://127.0.0.1:3000` and configure `APP_ORIGIN` to match the browser URL:
 
 ```dotenv
 APP_ORIGIN=https://ledger.example.org
 COOKIE_SECURE=true
 ```
 
-### 备份、更新与恢复
+## Backups and Recovery
 
-SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`。默认[数据卷](https://docs.docker.com/engine/storage/volumes/)随容器重建保留。请固定 [Compose 项目名](https://docs.docker.com/compose/how-tos/project-name/)，更换目录或项目名可能挂载新的空卷。**不要对账本实例执行 `docker compose down -v`**，该操作会删除项目命名卷。
+The SQLite database lives at `/data/family-finance.db` and backups live in `/backups`. Keep the [Compose project name](https://docs.docker.com/compose/how-tos/project-name/) consistent so recreated containers reuse the same volumes. **Never run `docker compose down -v` on a live ledger.**
 
-1. **在线备份**。在项目根目录执行下列命令，确认输出中 `ok` 为 `true`。将 `backupPath` 对应的文件复制到权限受限的目录并加密保存到其他设备。脚本使用 SQLite `VACUUM INTO` 并检查完整性。需要周期备份时请另行配置定时任务。
+### Back up
 
-   ```bash
-   docker compose exec -T app node dist/scripts/backup.js
-   ```
+Run the online SQLite backup (`VACUUM INTO` + integrity verification) from your Compose directory and confirm `ok: true`:
 
-   把下方示例文件名替换成刚生成的实际文件名。
+```bash
+docker compose exec -T app node dist/scripts/backup.js
+```
 
-   ```bash
-   mkdir -p "$HOME/ledger-backups"
-   chmod 700 "$HOME/ledger-backups"
-   docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
-   ```
+Copy the generated file off the host and store an encrypted copy on another device:
 
-2. **更新**。先完成并核验备份。启动时会自动执行数据库迁移。
+```bash
+mkdir -p "$HOME/ledger-backups"
+chmod 700 "$HOME/ledger-backups"
+docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
+```
 
-   - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
-   - 从源码构建的用户可在原仓库目录执行以下命令。
+### Upgrade
 
-   ```bash
-   git rev-parse HEAD
-   git pull --ff-only
-   docker compose up -d --build --wait
-   docker compose ps
-   ```
+Verify a backup first. Database migrations run automatically on startup.
 
-3. **恢复验证**。用与备份匹配的代码，在单独的项目和空数据卷中恢复。以下命令使用 Bash，要求输入一份由备份脚本生成的文件。它将原实例的目录挂载和访问配置排除在外。先核对家庭、收支和持仓，再决定是否切换。保留原数据卷，不要把备份直接写入运行中的 SQLite 目录。
+- **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
+- **Source build:**
 
-   ```bash
-   (
-     set -eu
-     backup="$HOME/ledger-backups/family-finance-YYYYMMDD-HHMMSS.db"
-     test -s "$backup"
-     unset APP_IMAGE DATA_DIR_HOST BACKUP_DIR_HOST APP_ORIGIN COOKIE_SECURE TRUST_PROXY
-     export APP_BIND_PORT=3080
-     project="ledger-restore-$(date +%s)"
-     echo "$project"
-     restore() { docker compose -p "$project" --env-file /dev/null -f docker-compose.yml "$@"; }
-     # 源码部署在这里构建，预构建镜像用户请事先拉取或加载对应版本
-     if [ -f Dockerfile ]; then restore build app; fi
-     restore run --rm --no-deps -T app sh -ec '
-       umask 077
-       test ! -e "$DATABASE_PATH"
-       cat > "$DATABASE_PATH"
-     ' < "$backup"
-     restore up -d --no-build --wait
-   )
-   ```
+```bash
+git rev-parse HEAD
+git pull --ff-only
+docker compose up -d --build --wait
+docker compose ps
+```
 
-   打开 [http://localhost:3080](http://localhost:3080) 检查恢复结果。核对完毕后，使用上面打印的项目名替换下方示例，停止验证实例。数据卷会保留。
+### Test a restore
 
-   ```bash
-   docker compose -p ledger-restore-1234567890 --env-file /dev/null -f docker-compose.yml stop
-   ```
+Verify a backup in an isolated Compose project on port `3080` without touching live volumes:
 
-## 本地开发
+```bash
+(
+  set -eu
+  backup="$HOME/ledger-backups/family-finance-YYYYMMDD-HHMMSS.db"
+  test -s "$backup"
+  unset APP_IMAGE DATA_DIR_HOST BACKUP_DIR_HOST APP_ORIGIN COOKIE_SECURE TRUST_PROXY
+  export APP_BIND_PORT=3080
+  project="ledger-restore-$(date +%s)"
+  echo "$project"
+  restore() { docker compose -p "$project" --env-file /dev/null -f docker-compose.yml "$@"; }
+  if [ -f Dockerfile ]; then restore build app; fi
+  restore run --rm --no-deps -T app sh -ec '
+    umask 077
+    test ! -e "$DATABASE_PATH"
+    cat > "$DATABASE_PATH"
+  ' < "$backup"
+  restore up -d --no-build --wait
+)
+```
 
-推荐 Node.js 22 LTS 与 pnpm 12.23.0。在仓库根目录安装依赖，然后分别启动两个终端。
+Inspect the restored household at [http://localhost:3080](http://localhost:3080), then stop the temporary project:
+
+```bash
+docker compose -p ledger-restore-1234567890 --env-file /dev/null -f docker-compose.yml stop
+```
+
+## Development
+
+Requires **Node.js 22 LTS** and **pnpm 12.23.0**. Install from the repository root and start the backend and frontend servers in separate terminals:
 
 ```bash
 npm install -g pnpm@12.23.0
 pnpm install --frozen-lockfile
 
-# 终端 1
+# Terminal 1
 pnpm dev:server
-# 终端 2
+# Terminal 2
 pnpm dev:web
 ```
 
-打开 [http://localhost:5173](http://localhost:5173)。Vite 将 `/api` 转发到本机 3000 端口，与默认 Docker 端口相同，请避免同时占用。开发数据库默认保存在 `packages/server/data/family-finance.db`。开发脚本读取进程环境变量，见[后端配置示例](./packages/server/.env.example)。根目录的 Compose 配置只供 Docker 使用。
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to port `3000`. The development database defaults to `packages/server/data/family-finance.db` (see [server settings](./packages/server/.env.example)).
 
-| 路径 | 技术与职责 |
+| Package | Responsibility |
 | --- | --- |
-| [packages/shared](./packages/shared) | TypeScript、Zod，统一金额分值、时区、校验、CSV 和持仓计算 |
-| [packages/server](./packages/server) | Fastify、Drizzle ORM、better-sqlite3，处理会话、权限、迁移及备份 |
-| [packages/web](./packages/web) | Vue 3、Vite、Pinia、Element Plus，提供桌面和移动端界面 |
+| [packages/shared](./packages/shared) | TypeScript & Zod single source of truth: cent math, household dates, validation, CSV, and holding calculations |
+| [packages/server](./packages/server) | Fastify, Drizzle ORM, better-sqlite3: sessions, permissions, migrations, and backups |
+| [packages/web](./packages/web) | Vue 3, Vite, Pinia, Element Plus: bilingual desktop & mobile UI |
 
 ```bash
 pnpm typecheck && pnpm test && pnpm build
 pnpm --filter @family-finance/web build:demo
 ```
 
-本地试玩运行 `pnpm --filter @family-finance/web dev --mode demo`，打开终端显示的 `/family-finance/` 地址。推送到 `main` 后，[CI](./.github/workflows/ci.yml) 验证应用和容器，[Pages](./.github/workflows/pages.yml) 发布静态 Demo。自托管实例由部署者自行更新。
+Preview the standalone browser demo locally with `pnpm --filter @family-finance/web dev --mode demo`. Pushes to `main` run [CI](./.github/workflows/ci.yml) and [publish the demo](./.github/workflows/pages.yml).
 
-### 直接运行 Node.js 构建产物
+### Run directly with Node.js
 
-完成 `pnpm build` 后，Fastify 可以直接托管 `packages/web/dist`。以下示例在本机 HTTP 环境运行，单独指定了数据文件，避免与开发账本混用。对外开放时同样需要先完成初始化，再配置 HTTPS 和安全 Cookie。
+After `pnpm build`, Fastify serves `packages/web/dist` directly:
 
 ```bash
 cd packages/server
@@ -194,8 +211,6 @@ NODE_ENV=production APP_ORIGIN=http://localhost:3000 COOKIE_SECURE=false \
   DATABASE_PATH=./data/self-hosted.db node dist/index.js
 ```
 
-也可以在 `packages/server` 下准备独立配置，使用 `node --env-file=.env dist/index.js` 显式加载。使用同一份配置执行 `node --env-file=.env dist/scripts/backup.js` 可备份该实例。
+## Contributing
 
-## 参与贡献
-
-欢迎按[贡献指南](./CONTRIBUTING.md)提交改进。可[反馈问题或建议](https://github.com/jeddygong/family-finance/issues/new/choose)，安全漏洞请[私下报告](./SECURITY.md)。请使用虚构数据复现问题，勿上传真实账单、数据库、访问令牌、邀请链接或密码重置链接。
+Read the [contribution guide](./CONTRIBUTING.md) or [open an issue](https://github.com/jeddygong/family-finance/issues/new/choose). Please use fictional data in bug reports and screenshots. [Report security vulnerabilities privately](./SECURITY.md).

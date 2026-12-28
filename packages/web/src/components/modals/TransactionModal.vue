@@ -21,6 +21,8 @@ import {
   fetchDayTransactions,
   updateTransaction,
 } from '../../api/transactions';
+import { useI18n } from '../../i18n';
+import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
 import FieldErrors from '../common/FieldErrors.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -31,6 +33,7 @@ const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const loading = ref(false);
 const submitting = ref(false);
@@ -45,10 +48,10 @@ const editingId = ref<string | null>(null);
 const originalCategoryId = ref<string | null>(null);
 const clientMutationId = ref(crypto.randomUUID());
 
-const typeOptions = [
-  { label: '支出', value: 'expense' },
-  { label: '收入', value: 'income' },
-];
+const typeOptions = computed(() => [
+  { label: txTypeLabel('expense'), value: 'expense' },
+  { label: txTypeLabel('income'), value: 'income' },
+]);
 
 const form = reactive<TransactionDraft>({
   type: 'expense',
@@ -131,7 +134,8 @@ async function hydrateModal() {
     }
     baseline.value = { ...form };
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '加载分类失败';
+    errorSummary.value =
+      error instanceof ApiError ? error.message : t('txModal.loadCategoriesFailed');
   } finally {
     loading.value = false;
   }
@@ -145,7 +149,7 @@ async function refreshEditingRecord() {
     const dayRes = await fetchDayTransactions({ date: form.date });
     const latest = dayRes.items.find((item) => item.id === editingId.value);
     if (!latest) {
-      errorSummary.value = '该记录已被删除';
+      errorSummary.value = t('txModal.deletedRecord');
       return;
     }
     currentVersion.value = latest.version;
@@ -156,9 +160,9 @@ async function refreshEditingRecord() {
     form.date = latest.occurredOn;
     form.note = latest.note;
     baseline.value = { ...form };
-    ui.showToast('已刷新为最新记录', 'info');
+    ui.showToast(t('txModal.refreshedToast'), 'info');
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '刷新失败';
+    errorSummary.value = error instanceof ApiError ? error.message : t('txModal.refreshFailed');
   } finally {
     loading.value = false;
   }
@@ -175,7 +179,7 @@ async function handleSubmit(addAnother = false) {
   if (localErrors.length > 0) {
     allFieldErrors.value = localErrors;
     fieldErrorMap.value = mapFieldErrors(localErrors);
-    errorSummary.value = localErrors[0]?.message ?? '请检查输入项';
+    errorSummary.value = localErrors[0]?.message ?? t('common.checkInput');
     return;
   }
 
@@ -239,9 +243,9 @@ async function handleSubmit(addAnother = false) {
 async function handleBeforeClose(done: () => void) {
   if (isTransactionDraftDirty(baseline.value, form)) {
     const confirmed = await ui.confirm({
-      title: '放弃未保存的输入？',
-      message: '当前填写的账目内容尚未保存，确认关闭吗？',
-      confirmLabel: '放弃并关闭',
+      title: t('txModal.discardTitle'),
+      message: t('txModal.discardMessage'),
+      confirmLabel: t('txModal.discardConfirm'),
       danger: true,
     });
     if (!confirmed) return;
@@ -274,9 +278,11 @@ watch(
           <ReceiptText :size="18" :stroke-width="1.75" />
         </span>
         <div>
-          <h3 class="section-title">{{ isEditMode ? '编辑收支记录' : '记一笔' }}</h3>
+          <h3 class="section-title">
+            {{ isEditMode ? t('txModal.editTitle') : t('txModal.createTitle') }}
+          </h3>
           <p class="field-hint">
-            {{ isEditMode ? '修改当前账目明细并同步刷新合计' : '快速录入家庭日常支出或收入' }}
+            {{ isEditMode ? t('txModal.editSub') : t('txModal.createSub') }}
           </p>
         </div>
       </div>
@@ -290,13 +296,13 @@ watch(
       <div v-if="versionConflict" class="row-wrap">
         <el-button size="small" plain type="primary" @click="refreshEditingRecord">
           <RefreshCw :size="14" :stroke-width="1.75" class="btn-ico" />
-          刷新最新数据
+          {{ t('common.refreshLatest') }}
         </el-button>
       </div>
 
       <div v-if="sessionExpired" class="row-wrap">
         <RouterLink to="/login" @click="modals.closeTransactionModal()">
-          <el-button size="small" type="primary">前往重新登录</el-button>
+          <el-button size="small" type="primary">{{ t('common.relogin') }}</el-button>
         </RouterLink>
       </div>
 
@@ -307,10 +313,14 @@ watch(
             :options="typeOptions"
             @change="handleTypeChange"
           />
-          <span class="field-hint mono">基准日 {{ auth.today }}</span>
+          <span class="field-hint mono">{{ t('txModal.baseDate', { date: auth.today }) }}</span>
         </div>
 
-        <el-form-item label="金额（元）" required :error="fieldErrorMap.amount">
+        <el-form-item
+          :label="t('common.amountYuan')"
+          required
+          :error="fieldErrorMap.amount ? localizeMessage(fieldErrorMap.amount) : undefined"
+        >
           <el-input
             v-model="form.amount"
             size="large"
@@ -324,7 +334,11 @@ watch(
           </el-input>
         </el-form-item>
 
-        <el-form-item label="收支分类" required :error="fieldErrorMap.category">
+        <el-form-item
+          :label="t('ledger.category')"
+          required
+          :error="fieldErrorMap.category ? localizeMessage(fieldErrorMap.category) : undefined"
+        >
           <div class="category-chips">
             <el-check-tag
               v-for="cat in availableCategories"
@@ -332,13 +346,19 @@ watch(
               :checked="form.categoryId === cat.id"
               @change="form.categoryId = cat.id"
             >
-              {{ cat.name }}{{ cat.disabled ? '（已停用）' : '' }}
+              {{ categoryLabel(cat.name) }}{{ cat.disabled ? t('common.disabledSuffix') : '' }}
             </el-check-tag>
           </div>
         </el-form-item>
 
         <div class="form-grid form-grid-2">
-          <el-form-item label="日期" required :error="fieldErrorMap['occurred-on']">
+          <el-form-item
+            :label="t('common.date')"
+            required
+            :error="
+              fieldErrorMap['occurred-on'] ? localizeMessage(fieldErrorMap['occurred-on']) : undefined
+            "
+          >
             <el-date-picker
               v-model="form.date"
               type="date"
@@ -346,20 +366,20 @@ watch(
               format="YYYY-MM-DD"
               :clearable="false"
               :disabled-date="disableOutOfRangeDate"
-              placeholder="选择日期"
+              :placeholder="t('txModal.selectDate')"
             />
           </el-form-item>
 
-          <el-form-item :error="fieldErrorMap.note">
+          <el-form-item :error="fieldErrorMap.note ? localizeMessage(fieldErrorMap.note) : undefined">
             <template #label>
               <div class="row-between label-full">
-                <span>备注（选填）</span>
+                <span>{{ t('common.optionalNote') }}</span>
                 <span class="field-hint mono">{{ noteCharCount }}/{{ MAX_NOTE_LENGTH }}</span>
               </div>
             </template>
             <el-input
               v-model="form.note"
-              placeholder="例如：午饭、买菜、交通"
+              :placeholder="t('ledger.notePlaceholder')"
               clearable
             />
           </el-form-item>
@@ -376,14 +396,16 @@ watch(
           :disabled="submitting"
           @click="handleSubmit(true)"
         >
-          保存并再记一笔
+          {{ t('txModal.saveAndAdd') }}
         </el-button>
         <span v-else />
 
         <div class="row-wrap">
-          <el-button @click="handleBeforeClose(() => modals.closeTransactionModal())">取消</el-button>
+          <el-button @click="handleBeforeClose(() => modals.closeTransactionModal())">
+            {{ t('common.cancel') }}
+          </el-button>
           <el-button type="primary" :loading="submitting" @click="handleSubmit(false)">
-            确认保存
+            {{ t('common.confirmSave') }}
           </el-button>
         </div>
       </div>

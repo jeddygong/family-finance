@@ -2,29 +2,31 @@
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { BarChart3, LayoutGrid, Plus, ReceiptText, TrendingUp } from 'lucide-vue-next';
+import { useI18n } from '../../i18n';
 import { useModalsStore } from '../../stores/modals';
 
 const route = useRoute();
 const modals = useModalsStore();
+const { t } = useI18n();
 const activeKey = computed(() => String(route.meta.navKey ?? 'overview'));
 </script>
 
 <template>
-  <nav class="tabbar" aria-label="底部导航">
+  <nav class="tabbar" :aria-label="t('nav.bottomNav')">
     <RouterLink to="/" class="tab-item" :class="{ active: activeKey === 'overview' }">
       <LayoutGrid :size="20" :stroke-width="1.75" />
-      <span>资产总览</span>
+      <span>{{ t('nav.overview') }}</span>
     </RouterLink>
 
     <RouterLink to="/ledger" class="tab-item" :class="{ active: activeKey === 'ledger' }">
       <ReceiptText :size="20" :stroke-width="1.75" />
-      <span>日常记账</span>
+      <span>{{ t('nav.ledgerShort') }}</span>
     </RouterLink>
 
     <button
       type="button"
       class="tab-add"
-      aria-label="记一笔"
+      :aria-label="t('nav.quickAdd')"
       @click="modals.openTransactionCreate()"
     >
       <Plus :size="22" :stroke-width="2.4" />
@@ -32,12 +34,12 @@ const activeKey = computed(() => String(route.meta.navKey ?? 'overview'));
 
     <RouterLink to="/holdings" class="tab-item" :class="{ active: activeKey === 'holdings' }">
       <TrendingUp :size="20" :stroke-width="1.75" />
-      <span>理财持仓</span>
+      <span>{{ t('nav.holdings') }}</span>
     </RouterLink>
 
     <RouterLink to="/month" class="tab-item" :class="{ active: activeKey === 'month' }">
       <BarChart3 :size="20" :stroke-width="1.75" />
-      <span>报表分析</span>
+      <span>{{ t('nav.monthShort') }}</span>
     </RouterLink>
   </nav>
 </template>

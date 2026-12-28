@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { RotateCcw } from 'lucide-vue-next';
+import { useI18n } from '../../i18n';
 import { useUndoStore } from '../../stores/undo';
 
 const undo = useUndoStore();
+const { t } = useI18n();
 </script>
 
 <template>
@@ -19,7 +21,7 @@ const undo = useUndoStore();
         @click="undo.triggerUndo()"
       >
         <RotateCcw :size="15" :stroke-width="1.75" />
-        <span>{{ undo.restoring ? '恢复中…' : '撤销' }}</span>
+        <span>{{ undo.restoring ? t('common.restoring') : t('common.undo') }}</span>
       </button>
     </div>
   </Transition>

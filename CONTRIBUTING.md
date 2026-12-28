@@ -1,6 +1,6 @@
 # Contributing to Family Finance
 
-感谢你关注 **Family Finance（日账 · 家庭版）**！欢迎通过 Issue 反馈问题、提出建议或提交 Pull Request。
+感谢你关注 **Family Finance（日账 · 家庭理财版）**！欢迎通过 Issue 反馈问题、提出建议或提交 Pull Request。
 
 普通问题和功能建议请使用[反馈表单](https://github.com/jeddygong/family-finance/issues/new/choose)。疑似安全漏洞请按 [SECURITY.md](./SECURITY.md) 私下报告。中英文文档分别位于 [README.md](./README.md) 和 [README.en.md](./README.en.md)，修改部署方式时请同步更新。产品截图请使用公开 Demo 中的虚构账本。
 

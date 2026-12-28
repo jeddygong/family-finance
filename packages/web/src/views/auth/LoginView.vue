@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { BookOpenCheck, Lock } from 'lucide-vue-next';
+import { Lock } from 'lucide-vue-next';
 import { MESSAGES } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
+import BrandLogo from '../../components/common/BrandLogo.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 
@@ -12,6 +14,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
+const { t } = useI18n();
 
 const form = reactive({
   email: '',
@@ -54,38 +57,36 @@ async function handleLogin() {
     <div class="stack-lg">
       <header class="stack-sm">
         <div class="brand-row">
-          <span class="brand-badge">
-            <BookOpenCheck :size="20" :stroke-width="1.75" />
-          </span>
+          <BrandLogo :size="42" :alt="t('brand.name')" />
           <div>
-            <p class="eyebrow">FAMILY FINANCE</p>
-            <h1 class="login-title">登录日账 · 家庭版</h1>
+            <p class="eyebrow">{{ t('auth.loginEyebrow') }}</p>
+            <h1 class="login-title">{{ t('auth.loginTitle') }}</h1>
           </div>
         </div>
-        <p class="login-sub">家庭私有账本，仅限受邀家庭成员登录使用。</p>
+        <p class="login-sub">{{ t('auth.loginSub') }}</p>
       </header>
 
       <FieldErrors :summary="errorSummary" />
 
       <el-form label-position="top" @submit.prevent="handleLogin">
-        <el-form-item label="邮箱">
+        <el-form-item :label="t('auth.email')">
           <el-input
             v-model="form.email"
             size="large"
             type="email"
             autocomplete="email"
-            placeholder="请输入登录邮箱"
+            :placeholder="t('auth.emailPlaceholder')"
           />
         </el-form-item>
 
-        <el-form-item label="密码">
+        <el-form-item :label="t('auth.password')">
           <el-input
             v-model="form.password"
             size="large"
             type="password"
             show-password
             autocomplete="current-password"
-            placeholder="请输入密码"
+            :placeholder="t('auth.passwordPlaceholder')"
           />
         </el-form-item>
 
@@ -97,12 +98,12 @@ async function handleLogin() {
           class="btn-block"
         >
           <Lock :size="15" :stroke-width="1.75" class="btn-ico" />
-          <span>登录</span>
+          <span>{{ t('auth.signIn') }}</span>
         </el-button>
       </el-form>
 
       <el-divider class="login-divider" />
-      <p class="login-footnote">忘记密码？请联系家庭管理员在成员列表中生成一次性重置链接。</p>
+      <p class="login-footnote">{{ t('auth.loginFootnote') }}</p>
     </div>
   </el-card>
 </template>
@@ -117,19 +118,6 @@ async function handleLogin() {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-}
-
-.brand-badge {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--color-accent) 0%, var(--color-ink) 100%);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow: 0 6px 14px -4px rgba(0, 81, 213, 0.4);
 }
 
 .login-title {

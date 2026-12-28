@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -13,7 +12,6 @@ import {
 import {
   addMonths,
   buildCalendar,
-  describeMonth,
   formatMoney,
   type ExpenseBreakdown,
   type TotalsSummary,
@@ -24,6 +22,9 @@ import { fetchMonthTransactions } from '../../api/transactions';
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import { calendarWeekdays, categoryLabel, localizeMessage, monthLabel } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
@@ -32,6 +33,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
+const { t } = useI18n();
 
 const currentMonth = ref(auth.today.slice(0, 7));
 const selectedMemberId = ref('');
@@ -42,13 +44,13 @@ const totals = ref<TotalsSummary>({ income: 0, expense: 0, balance: 0 });
 const breakdown = ref<ExpenseBreakdown>({ total: 0, rows: [] });
 const activeDates = ref<Set<string>>(new Set());
 
-const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+const weekdays = computed(() => calendarWeekdays());
 const chartColors = ['#0051d5', '#069669', '#0b1c30', '#316bf3', '#e11d48', '#64748b'];
 
 const calendarCells = computed(() => buildCalendar(currentMonth.value));
 const currentMonthLimit = computed(() => auth.today.slice(0, 7));
 const canGoNext = computed(() => currentMonth.value < currentMonthLimit.value);
-const monthTitle = computed(() => describeMonth(currentMonth.value, auth.today));
+const monthTitle = computed(() => monthLabel(currentMonth.value, auth.today));
 const hasAnyRecordsInMonth = computed(
   () => totals.value.income > 0 || totals.value.expense > 0 || activeDates.value.size > 0,
 );
@@ -64,7 +66,7 @@ const savingsRate = computed(() => {
 const breakdownSegments = computed<DonutSegment[]>(() =>
   breakdown.value.rows.slice(0, 6).map((row, index) => ({
     key: row.id,
-    label: row.name,
+    label: categoryLabel(row.name),
     cents: row.cents,
     percent: row.percent,
     color: chartColors[index % chartColors.length] ?? '#0051d5',
@@ -89,7 +91,7 @@ async function loadMonth() {
     breakdown.value = res.expenseBreakdown;
     activeDates.value = new Set(res.activeDates);
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '加载月概览失败';
+    loadError.value = error instanceof ApiError ? error.message : t('month.loadError');
   } finally {
     loading.value = false;
   }
@@ -126,13 +128,13 @@ onMounted(async () => {
   <section class="stack-lg">
     <header class="page-header">
       <div>
-        <p class="eyebrow">FAMILY FINANCIAL ANALYTICS · 月度报表</p>
+        <p class="eyebrow">{{ t('month.eyebrow') }}</p>
         <h1 class="page-title">{{ monthTitle }}</h1>
       </div>
 
       <div class="row-wrap">
         <div class="month-stepper">
-          <el-button size="small" plain aria-label="上一个月" @click="shiftMonth(-1)">
+          <el-button size="small" plain :aria-label="t('month.prevMonth')" @click="shiftMonth(-1)">
             <ChevronLeft :size="16" :stroke-width="2" />
           </el-button>
           <el-date-picker
@@ -149,7 +151,7 @@ onMounted(async () => {
             size="small"
             plain
             :disabled="!canGoNext"
-            aria-label="下一个月"
+            :aria-label="t('month.nextMonth')"
             @click="shiftMonth(1)"
           >
             <ChevronRight :size="16" :stroke-width="2" />
@@ -157,14 +159,14 @@ onMounted(async () => {
         </div>
 
         <el-button
-          type="primary"
           v-if="!isDemo"
+          type="primary"
           :disabled="!hasAnyRecordsInMonth"
-          :title="hasAnyRecordsInMonth ? '导出全家收支记录 CSV' : '当前月份没有记录'"
+          :title="hasAnyRecordsInMonth ? t('month.exportTooltip') : t('month.exportEmptyTooltip')"
           @click="triggerCsvExport"
         >
           <Download :size="15" :stroke-width="1.75" class="btn-ico" />
-          导出 CSV
+          {{ t('month.exportCsv') }}
         </el-button>
       </div>
     </header>
@@ -172,7 +174,7 @@ onMounted(async () => {
     <!-- ==================== MOBILE H5 HERO ==================== -->
     <div class="mobile-only hero-dark-card">
       <div class="row-between">
-        <span class="hero-kicker">月度收支储蓄率</span>
+        <span class="hero-kicker">{{ t('month.h5SavingsTitle') }}</span>
         <span class="hero-pill mono">{{ currentMonth }}</span>
       </div>
       <div class="h5-ring-row">
@@ -186,23 +188,23 @@ onMounted(async () => {
           <template #default>
             <div class="dark-ring-text">
               <strong class="mono">{{ savingsRate }}%</strong>
-              <span>储蓄率</span>
+              <span>{{ t('month.savingsLabel') }}</span>
             </div>
           </template>
         </el-progress>
 
         <div class="h5-ring-metrics">
           <div class="h5-ring-line">
-            <span>当月总流入</span>
+            <span>{{ t('month.inflow') }}</span>
             <strong class="mono hero-emerald">{{ formatMoney(totals.income) }}</strong>
           </div>
           <div class="h5-ring-line">
-            <span>当月总支出</span>
+            <span>{{ t('month.outflow') }}</span>
             <strong class="mono hero-expense">{{ formatMoney(totals.expense) }}</strong>
           </div>
           <div class="h5-ring-line">
-            <span>有账天数</span>
-            <strong class="mono">{{ activeDates.size }} 天</strong>
+            <span>{{ t('month.activeDays') }}</span>
+            <strong class="mono">{{ t('month.daysUnit', { count: activeDates.size }) }}</strong>
           </div>
         </div>
       </div>
@@ -224,46 +226,50 @@ onMounted(async () => {
             </template>
           </el-progress>
           <div class="stack-xs">
-            <span class="metric-label">月度储蓄率</span>
+            <span class="metric-label">{{ t('overview.monthlySavingsRate') }}</span>
             <strong class="ring-status">
-              {{ totals.balance >= 0 ? '现金流健康' : '本月入不敷出' }}
+              {{ totals.balance >= 0 ? t('month.healthyCashflow') : t('month.overspent') }}
             </strong>
-            <span class="field-hint">有账 {{ activeDates.size }} 天</span>
+            <span class="field-hint">
+              {{ t('month.activeDaysShort', { count: activeDates.size }) }}
+            </span>
           </div>
         </div>
       </div>
 
       <div class="metric-card">
         <div class="metric-top">
-          <span class="metric-label">当月总流入（收入）</span>
+          <span class="metric-label">{{ t('month.inflowLabel') }}</span>
           <span class="metric-icon metric-icon-emerald">
             <ArrowDownLeft :size="16" :stroke-width="2" />
           </span>
         </div>
         <AmountText :cents="totals.income" mode="income" class="metric-value" />
-        <span class="field-hint">本月家庭总入账</span>
+        <span class="field-hint">{{ t('month.inflowHint') }}</span>
       </div>
 
       <div class="metric-card">
         <div class="metric-top">
-          <span class="metric-label">当月实际支出</span>
+          <span class="metric-label">{{ t('month.outflowLabel') }}</span>
           <span class="metric-icon metric-icon-rose">
             <ArrowUpRight :size="16" :stroke-width="2" />
           </span>
         </div>
         <AmountText :cents="totals.expense" mode="plain" class="metric-value" />
-        <span class="field-hint">涉及 {{ breakdown.rows.length }} 个支出分类</span>
+        <span class="field-hint">
+          {{ t('month.outflowHint', { count: breakdown.rows.length }) }}
+        </span>
       </div>
 
       <div class="metric-card">
         <div class="metric-top">
-          <span class="metric-label">当月净留存结余</span>
+          <span class="metric-label">{{ t('month.balanceLabel') }}</span>
           <span class="metric-icon metric-icon-blue">
             <Wallet :size="16" :stroke-width="1.75" />
           </span>
         </div>
         <AmountText :cents="totals.balance" mode="balance" class="metric-value" />
-        <span class="field-hint">收入减去支出净额</span>
+        <span class="field-hint">{{ t('month.balanceHint') }}</span>
       </div>
     </div>
 
@@ -273,7 +279,13 @@ onMounted(async () => {
       :members="dict.members"
     />
 
-    <el-alert v-if="loadError" type="error" :title="loadError" show-icon :closable="false" />
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="localizeMessage(loadError)"
+      show-icon
+      :closable="false"
+    />
 
     <!-- ==================== CALENDAR + DONUT ANALYTICS ==================== -->
     <div class="month-grid">
@@ -281,10 +293,12 @@ onMounted(async () => {
         <div class="stack-md">
           <div class="row-between">
             <div>
-              <h2 class="section-title">记账月历</h2>
-              <p class="field-hint">点击蓝点日期快速进入该日流水</p>
+              <h2 class="section-title">{{ t('month.calendarTitle') }}</h2>
+              <p class="field-hint">{{ t('month.calendarHint') }}</p>
             </div>
-            <el-tag size="small" effect="light" round>{{ activeDates.size }} 天有记录</el-tag>
+            <el-tag size="small" effect="light" round>
+              {{ t('month.activeDaysTag', { count: activeDates.size }) }}
+            </el-tag>
           </div>
 
           <div class="calendar-weekdays">
@@ -318,19 +332,23 @@ onMounted(async () => {
         <div v-if="breakdown.total > 0" class="stack-md">
           <div class="row-between">
             <div>
-              <h2 class="section-title">支出构成分布</h2>
-              <p class="field-hint">按金额降序展示前 6 项核心支出结构</p>
+              <h2 class="section-title">{{ t('month.donutTitle') }}</h2>
+              <p class="field-hint">{{ t('month.donutHint') }}</p>
             </div>
             <AmountText :cents="breakdown.total" mode="plain" class="breakdown-total" />
           </div>
 
           <DonutChart
             :segments="breakdownSegments"
-            center-label="月支出"
-            :center-value="`${breakdown.rows.length}类`"
+            :center-label="t('month.donutCenter')"
+            :center-value="t('month.categoriesCount', { count: breakdown.rows.length })"
           />
         </div>
-        <el-empty v-else-if="!loading" description="本月暂无支出构成" :image-size="64" />
+        <el-empty
+          v-else-if="!loading"
+          :description="t('month.noExpenseBreakdown')"
+          :image-size="64"
+        />
         <el-skeleton v-else :rows="4" animated />
       </el-card>
     </div>
@@ -339,25 +357,25 @@ onMounted(async () => {
     <el-card v-if="breakdown.total > 0" shadow="never">
       <div class="stack-md">
         <div class="row-between">
-          <h2 class="section-title">支出分类占比明细</h2>
+          <h2 class="section-title">{{ t('month.detailTableTitle') }}</h2>
           <el-tag size="small" type="info" effect="plain" round>
-            {{ breakdown.rows.length }} 项科目
+            {{ t('month.itemsCount', { count: breakdown.rows.length }) }}
           </el-tag>
         </div>
 
         <el-table :data="breakdown.rows" style="width: 100%">
-          <el-table-column label="支出分类" min-width="140">
+          <el-table-column :label="t('month.colCategory')" min-width="140">
             <template #default="{ row, $index }">
               <div class="row-wrap">
                 <span
                   class="cat-dot"
                   :style="{ background: chartColors[$index % chartColors.length] }"
                 />
-                <strong>{{ row.name }}</strong>
+                <strong>{{ categoryLabel(row.name) }}</strong>
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="占比进度" min-width="200">
+          <el-table-column :label="t('month.colProgress')" min-width="200">
             <template #default="{ row, $index }">
               <el-progress
                 :percentage="Math.min(100, Math.max(2, row.percent))"
@@ -367,12 +385,12 @@ onMounted(async () => {
               />
             </template>
           </el-table-column>
-          <el-table-column label="占比" align="right" width="90">
+          <el-table-column :label="t('month.colShare')" align="right" width="90">
             <template #default="{ row }">
               <span class="mono muted-pct">{{ row.percent }}%</span>
             </template>
           </el-table-column>
-          <el-table-column label="支出金额" align="right" width="140">
+          <el-table-column :label="t('month.colAmount')" align="right" width="140">
             <template #default="{ row }">
               <AmountText :cents="row.cents" mode="plain" class="breakdown-amount" />
             </template>

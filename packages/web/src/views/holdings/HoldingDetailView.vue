@@ -27,6 +27,14 @@ import {
 } from '../../api/holdings';
 import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
+import {
+  demoAwareLabel,
+  holdingEventLabel,
+  holdingTypeLabel,
+  institutionLabel,
+  localizeMessage,
+} from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -38,6 +46,7 @@ const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
 const undo = useUndoStore();
+const { t } = useI18n();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -45,20 +54,6 @@ const loadError = ref('');
 const holding = ref<EnrichedHolding | null>(null);
 const summary = ref<HoldingComputedSummary | null>(null);
 const events = ref<EnrichedHoldingEvent[]>([]);
-
-const typeLabels: Record<HoldingType, string> = {
-  demand: '活期类',
-  fixed: '定期类',
-  fund: '基金',
-};
-
-const eventTypeLabels: Record<HoldingEventType, string> = {
-  buy_initial: '首次买入',
-  buy_more: '追加买入',
-  redeem_part: '部分赎回',
-  redeem_all: '全部赎回',
-  valuation: '更新市值',
-};
 
 const eventModalOpen = ref(false);
 const editingEvent = ref<EnrichedHoldingEvent | null>(null);
@@ -75,11 +70,12 @@ const eventForm = reactive({
 
 const backdatedHint = computed(() => {
   if (!eventModalOpen.value || !eventForm.occurredOn) return '';
-  return getBackdatedBeforeValuationHint(
+  const hint = getBackdatedBeforeValuationHint(
     eventForm.occurredOn,
     events.value.map((item) => ({ ...item, deletedAt: null })),
     editingEvent.value?.id,
   );
+  return hint ? localizeMessage(hint) : '';
 });
 
 const infoModalOpen = ref(false);
@@ -110,7 +106,7 @@ async function loadDetail() {
     summary.value = res.summary;
     events.value = res.events;
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '加载理财详情失败';
+    loadError.value = error instanceof ApiError ? error.message : t('holdingDetail.loadError');
   } finally {
     loading.value = false;
   }
@@ -164,7 +160,7 @@ async function handleSaveEvent() {
       });
 
   if (localErrors.length > 0) {
-    eventError.value = localErrors[0]?.message ?? '请检查输入';
+    eventError.value = localErrors[0]?.message ?? t('common.checkInput');
     return;
   }
 
@@ -204,10 +200,11 @@ async function handleSaveEvent() {
 
 async function handleDeleteEvent(item: EnrichedHoldingEvent) {
   if (!holding.value || item.type === 'buy_initial') return;
+  const label = holdingEventLabel(item.type);
   const confirmed = await ui.confirm({
-    title: '删除这条变动记录？',
-    message: `删除 ${item.occurredOn} 的「${eventTypeLabels[item.type]}」记录，可在 5 秒内撤销。`,
-    confirmLabel: '删除',
+    title: t('holdingDetail.deleteEventTitle'),
+    message: t('holdingDetail.deleteEventMsg', { date: item.occurredOn, type: label }),
+    confirmLabel: t('common.delete'),
     danger: true,
   });
   if (!confirmed) return;
@@ -217,14 +214,14 @@ async function handleDeleteEvent(item: EnrichedHoldingEvent) {
     await deleteHoldingEvent(targetHoldingId, item.id);
     await loadDetail();
     undo.show({
-      message: `已删除「${eventTypeLabels[item.type]}」`,
+      message: t('holdingDetail.deletedEventToast', { type: label }),
       onRestore: async () => {
         await restoreHoldingEvent(targetHoldingId, item.id);
         await loadDetail();
       },
     });
   } catch (error) {
-    ui.showToast(error instanceof ApiError ? error.message : '删除失败', 'error');
+    ui.showToast(error instanceof ApiError ? error.message : t('common.deleteFailed'), 'error');
   }
 }
 
@@ -275,10 +272,11 @@ async function handleSaveInfo() {
 async function handleDeleteHolding() {
   if (!holding.value) return;
   const target = holding.value;
+  const displayName = demoAwareLabel(target.name);
   const confirmed = await ui.confirm({
-    title: '删除理财产品',
-    message: `删除理财『${target.name}』？它的全部变动记录会一起删除`,
-    confirmLabel: '删除',
+    title: t('holdingDetail.deleteHoldingTitle'),
+    message: t('holdingDetail.deleteHoldingMsg', { name: displayName }),
+    confirmLabel: t('common.delete'),
     danger: true,
   });
   if (!confirmed) return;
@@ -286,7 +284,7 @@ async function handleDeleteHolding() {
   try {
     await deleteHolding(target.id);
     undo.show({
-      message: `已删除理财『${target.name}』`,
+      message: t('holdingDetail.deletedHoldingToast', { name: displayName }),
       onRestore: async () => {
         await restoreHolding(target.id);
         await router.replace(`/holdings/${target.id}`);
@@ -294,7 +292,7 @@ async function handleDeleteHolding() {
     });
     await router.replace('/holdings');
   } catch (error) {
-    ui.showToast(error instanceof ApiError ? error.message : '删除失败', 'error');
+    ui.showToast(error instanceof ApiError ? error.message : t('common.deleteFailed'), 'error');
   }
 }
 
@@ -310,20 +308,26 @@ onMounted(() => {
         <RouterLink to="/holdings">
           <el-button text>
             <ArrowLeft :size="16" :stroke-width="1.75" class="btn-ico" />
-            理财持仓
+            {{ t('nav.holdings') }}
           </el-button>
         </RouterLink>
         <div v-if="holding">
-          <p class="eyebrow">{{ holding.institutionName }} · {{ typeLabels[holding.type] }}</p>
+          <p class="eyebrow">
+            {{ institutionLabel(holding.institutionName) }} · {{ holdingTypeLabel(holding.type) }}
+          </p>
           <div class="row-wrap">
-            <h1 class="page-title">{{ holding.name }}</h1>
+            <h1 class="page-title">{{ demoAwareLabel(holding.name) }}</h1>
             <el-tag
               size="small"
               effect="light"
               round
               :type="summary?.status === 'settled' ? 'info' : 'primary'"
             >
-              {{ summary?.status === 'settled' ? '已结清' : '持有中' }}
+              {{
+                summary?.status === 'settled'
+                  ? t('holdings.statusSettled')
+                  : t('holdings.statusActive')
+              }}
             </el-tag>
           </div>
         </div>
@@ -332,16 +336,22 @@ onMounted(() => {
       <div v-if="holding && holding.canEdit" class="row-wrap">
         <el-button size="small" plain @click="openEditInfoModal">
           <Pencil :size="14" :stroke-width="1.75" class="btn-ico" />
-          编辑信息
+          {{ t('holdingDetail.editInfo') }}
         </el-button>
         <el-button size="small" type="danger" plain @click="handleDeleteHolding">
           <Trash2 :size="14" :stroke-width="1.75" class="btn-ico" />
-          删除产品
+          {{ t('holdingDetail.deleteProduct') }}
         </el-button>
       </div>
     </header>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" show-icon :closable="false" />
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="localizeMessage(loadError)"
+      show-icon
+      :closable="false"
+    />
 
     <el-card v-else-if="loading && !holding" shadow="never">
       <el-skeleton :rows="6" animated />
@@ -350,20 +360,24 @@ onMounted(() => {
     <template v-else-if="holding && summary">
       <div class="metrics-grid-4">
         <div class="metric-card">
-          <span class="metric-label">当前市值</span>
+          <span class="metric-label">{{ t('holdingDetail.kpiMarket') }}</span>
           <AmountText :cents="summary.currentMarketCents" mode="plain" class="metric-value" />
         </div>
         <div class="metric-card">
-          <span class="metric-label">累计买入</span>
+          <span class="metric-label">{{ t('holdingDetail.kpiBought') }}</span>
           <AmountText :cents="summary.totalBoughtCents" mode="plain" class="metric-value" />
         </div>
         <div class="metric-card">
-          <span class="metric-label">累计赎回</span>
+          <span class="metric-label">{{ t('holdingDetail.kpiRedeemed') }}</span>
           <AmountText :cents="summary.totalRedeemedCents" mode="plain" class="metric-value" />
         </div>
         <div class="metric-card">
-          <span class="metric-label">累计收益</span>
-          <AmountText :cents="summary.cumulativeGainCents" mode="holding-gain" class="metric-value" />
+          <span class="metric-label">{{ t('holdingDetail.kpiGain') }}</span>
+          <AmountText
+            :cents="summary.cumulativeGainCents"
+            mode="holding-gain"
+            class="metric-value"
+          />
         </div>
       </div>
 
@@ -372,14 +386,16 @@ onMounted(() => {
         <div class="row-wrap">
           <el-button type="primary" @click="openCreateEventModal('buy_more')">
             <Plus :size="15" :stroke-width="2" class="btn-ico" />
-            追加买入
+            {{ holdingEventLabel('buy_more') }}
           </el-button>
           <el-button plain type="primary" @click="openCreateEventModal('valuation')">
-            更新市值
+            {{ holdingEventLabel('valuation') }}
           </el-button>
-          <el-button plain @click="openCreateEventModal('redeem_part')">部分赎回</el-button>
+          <el-button plain @click="openCreateEventModal('redeem_part')">
+            {{ holdingEventLabel('redeem_part') }}
+          </el-button>
           <el-button plain type="warning" @click="openCreateEventModal('redeem_all')">
-            全部赎回
+            {{ holdingEventLabel('redeem_all') }}
           </el-button>
         </div>
       </el-card>
@@ -387,20 +403,21 @@ onMounted(() => {
       <!-- Basic Info via ElDescriptions -->
       <el-card shadow="never">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="持有人">
-            {{ holding.ownerNickname }}{{ holding.ownerStatus === 'removed' ? '（已移出）' : '' }}
+          <el-descriptions-item :label="t('holdingDetail.owner')">
+            {{ demoAwareLabel(holding.ownerNickname)
+            }}{{ holding.ownerStatus === 'removed' ? t('common.removedSuffix') : '' }}
           </el-descriptions-item>
-          <el-descriptions-item label="首次买入日期">
+          <el-descriptions-item :label="t('holdingDetail.firstBought')">
             <span class="mono">{{ holding.firstBoughtOn }}</span>
           </el-descriptions-item>
-          <el-descriptions-item label="最近市值更新">
+          <el-descriptions-item :label="t('holdingDetail.lastValuation')">
             <span class="mono">{{ summary.lastValueUpdatedOn }}</span>
           </el-descriptions-item>
-          <el-descriptions-item v-if="holding.maturityOn" label="到期日">
+          <el-descriptions-item v-if="holding.maturityOn" :label="t('holdingDetail.maturityDate')">
             <span class="mono">{{ holding.maturityOn }}</span>
           </el-descriptions-item>
-          <el-descriptions-item v-if="holding.note" label="备注" :span="2">
-            {{ holding.note }}
+          <el-descriptions-item v-if="holding.note" :label="t('holdingDetail.note')" :span="2">
+            {{ demoAwareLabel(holding.note) }}
           </el-descriptions-item>
         </el-descriptions>
       </el-card>
@@ -409,18 +426,20 @@ onMounted(() => {
       <el-card shadow="never">
         <div class="stack-md">
           <div class="row-between">
-            <h2 class="section-title">变动记录</h2>
-            <el-tag size="small" type="info" effect="plain" round>{{ events.length }} 条</el-tag>
+            <h2 class="section-title">{{ t('holdingDetail.eventsTitle') }}</h2>
+            <el-tag size="small" type="info" effect="plain" round>
+              {{ t('holdingDetail.eventsCount', { count: events.length }) }}
+            </el-tag>
           </div>
 
           <el-table :data="events" style="width: 100%">
-            <el-table-column label="日期" width="125">
+            <el-table-column :label="t('holdingDetail.colDate')" width="125">
               <template #default="{ row }">
                 <span class="mono">{{ row.occurredOn }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="变动类型" width="110">
+            <el-table-column :label="t('holdingDetail.colEventType')" width="130">
               <template #default="{ row }">
                 <el-tag
                   size="small"
@@ -434,24 +453,25 @@ onMounted(() => {
                         : 'info'
                   "
                 >
-                  {{ eventTypeLabels[row.type as HoldingEventType] }}
+                  {{ holdingEventLabel(row.type as HoldingEventType) }}
                 </el-tag>
               </template>
             </el-table-column>
 
-            <el-table-column label="记录人" min-width="110">
+            <el-table-column :label="t('holdingDetail.colRecorder')" min-width="110">
               <template #default="{ row }">
-                {{ row.createdByNickname }}{{ row.createdByStatus === 'removed' ? '（已移出）' : '' }}
+                {{ demoAwareLabel(row.createdByNickname)
+                }}{{ row.createdByStatus === 'removed' ? t('common.removedSuffix') : '' }}
               </template>
             </el-table-column>
 
-            <el-table-column label="金额" align="right" width="140">
+            <el-table-column :label="t('holdingDetail.colAmount')" align="right" width="140">
               <template #default="{ row }">
                 <AmountText :cents="row.amountCents" mode="plain" class="event-amt" />
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" align="center" width="105">
+            <el-table-column :label="t('common.actions')" align="center" width="105">
               <template #default="{ row }">
                 <div v-if="row.canEdit" class="event-actions">
                   <el-button
@@ -473,7 +493,7 @@ onMounted(() => {
                     <Trash2 :size="15" :stroke-width="1.75" />
                   </el-button>
                 </div>
-                <span v-else class="field-hint">只读</span>
+                <span v-else class="field-hint">{{ t('common.readOnly') }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -486,8 +506,8 @@ onMounted(() => {
       v-model="eventModalOpen"
       :title="
         editingEvent
-          ? `编辑${eventTypeLabels[editingEvent.type]}`
-          : eventTypeLabels[eventForm.type]
+          ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(editingEvent.type) })
+          : holdingEventLabel(eventForm.type)
       "
       width="460px"
       align-center
@@ -498,14 +518,19 @@ onMounted(() => {
         <FieldErrors :summary="eventError" />
 
         <div v-if="eventConflict">
-          <el-button size="small" plain type="primary" @click="eventModalOpen = false; loadDetail()">
+          <el-button
+            size="small"
+            plain
+            type="primary"
+            @click="eventModalOpen = false; loadDetail()"
+          >
             <RefreshCw :size="14" :stroke-width="1.75" class="btn-ico" />
-            刷新最新数据
+            {{ t('common.refreshLatest') }}
           </el-button>
         </div>
 
         <el-form label-position="top" @submit.prevent="handleSaveEvent">
-          <el-form-item label="日期" required>
+          <el-form-item :label="t('common.date')" required>
             <el-date-picker
               v-model="eventForm.occurredOn"
               type="date"
@@ -528,15 +553,20 @@ onMounted(() => {
           <el-form-item
             :label="
               (editingEvent?.type ?? eventForm.type) === 'valuation'
-                ? '最新市值（元，可填 0）'
+                ? t('holdings.valuationAmountLabel')
                 : (editingEvent?.type ?? eventForm.type) === 'redeem_part' ||
                     (editingEvent?.type ?? eventForm.type) === 'redeem_all'
-                  ? '到账金额（元）'
-                  : '金额（元）'
+                  ? t('holdings.redeemAmountLabel')
+                  : t('common.amountYuan')
             "
             required
           >
-            <el-input v-model="eventForm.amount" inputmode="decimal" placeholder="0.00" class="mono">
+            <el-input
+              v-model="eventForm.amount"
+              inputmode="decimal"
+              placeholder="0.00"
+              class="mono"
+            >
               <template #prefix><span class="mono">¥</span></template>
             </el-input>
           </el-form-item>
@@ -545,9 +575,9 @@ onMounted(() => {
 
       <template #footer>
         <div class="row-wrap justify-end">
-          <el-button @click="eventModalOpen = false">取消</el-button>
+          <el-button @click="eventModalOpen = false">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" :loading="eventSubmitting" @click="handleSaveEvent">
-            保存
+            {{ t('common.save') }}
           </el-button>
         </div>
       </template>
@@ -556,7 +586,7 @@ onMounted(() => {
     <!-- Edit Holding Info ElDialog -->
     <el-dialog
       v-model="infoModalOpen"
-      title="编辑理财产品信息"
+      :title="t('holdingDetail.editInfoTitle')"
       width="500px"
       align-center
       destroy-on-close
@@ -566,51 +596,60 @@ onMounted(() => {
         <FieldErrors :summary="infoError" />
 
         <div v-if="infoConflict">
-          <el-button size="small" plain type="primary" @click="infoModalOpen = false; loadDetail()">
+          <el-button
+            size="small"
+            plain
+            type="primary"
+            @click="infoModalOpen = false; loadDetail()"
+          >
             <RefreshCw :size="14" :stroke-width="1.75" class="btn-ico" />
-            刷新最新数据
+            {{ t('common.refreshLatest') }}
           </el-button>
         </div>
 
         <el-form label-position="top" @submit.prevent="handleSaveInfo">
-          <el-form-item label="产品名称" required>
+          <el-form-item :label="t('holdingCreate.nameLabel')" required>
             <el-input v-model="infoForm.name" maxlength="20" />
           </el-form-item>
 
           <div class="form-grid form-grid-2">
-            <el-form-item label="所属机构" required>
+            <el-form-item :label="t('holdingCreate.instLabel')" required>
               <el-select v-model="infoForm.institutionId" style="width: 100%">
                 <el-option
                   v-for="inst in dict.institutions"
                   :key="inst.id"
-                  :label="inst.name"
+                  :label="institutionLabel(inst.name)"
                   :value="inst.id"
                 />
               </el-select>
             </el-form-item>
 
-            <el-form-item label="产品类型" required>
+            <el-form-item :label="t('holdingCreate.typeLabel')" required>
               <el-select v-model="infoForm.type" style="width: 100%">
-                <el-option label="活期类" value="demand" />
-                <el-option label="定期类" value="fixed" />
-                <el-option label="基金" value="fund" />
+                <el-option :label="holdingTypeLabel('demand')" value="demand" />
+                <el-option :label="holdingTypeLabel('fixed')" value="fixed" />
+                <el-option :label="holdingTypeLabel('fund')" value="fund" />
               </el-select>
             </el-form-item>
           </div>
 
-          <el-form-item label="持有人" required>
+          <el-form-item :label="t('holdingCreate.ownerLabel')" required>
             <el-select v-model="infoForm.ownerUserId" style="width: 100%">
               <el-option
                 v-for="member in dict.members"
                 :key="member.id"
-                :label="`${member.nickname}${member.status === 'removed' ? '（已移出）' : ''}`"
+                :label="`${demoAwareLabel(member.nickname)}${member.status === 'removed' ? t('common.removedSuffix') : ''}`"
                 :value="member.id"
                 :disabled="member.status === 'removed' && member.id !== holding?.ownerUserId"
               />
             </el-select>
           </el-form-item>
 
-          <el-form-item v-if="infoForm.type === 'fixed'" label="到期日" required>
+          <el-form-item
+            v-if="infoForm.type === 'fixed'"
+            :label="t('holdingDetail.maturityDate')"
+            required
+          >
             <el-date-picker
               v-model="infoForm.maturityOn"
               type="date"
@@ -619,7 +658,7 @@ onMounted(() => {
             />
           </el-form-item>
 
-          <el-form-item label="备注">
+          <el-form-item :label="t('holdingDetail.note')">
             <el-input v-model="infoForm.note" maxlength="50" clearable />
           </el-form-item>
         </el-form>
@@ -627,9 +666,9 @@ onMounted(() => {
 
       <template #footer>
         <div class="row-wrap justify-end">
-          <el-button @click="infoModalOpen = false">取消</el-button>
+          <el-button @click="infoModalOpen = false">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" :loading="infoSubmitting" @click="handleSaveInfo">
-            保存
+            {{ t('common.save') }}
           </el-button>
         </div>
       </template>

@@ -15,6 +15,13 @@ import {
 import { ApiError, mapFieldErrors } from '../../api/client';
 import { createHolding } from '../../api/holdings';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
+import {
+  demoAwareLabel,
+  holdingTypeLabel,
+  institutionLabel,
+  localizeMessage,
+} from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -23,6 +30,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const loading = ref(true);
 const submitting = ref(false);
@@ -30,11 +38,11 @@ const errorSummary = ref('');
 const allErrors = ref<FieldError[]>([]);
 const fieldErrorMap = ref<Record<string, string>>({});
 
-const typeOptions = [
-  { label: '活期类', value: 'demand' },
-  { label: '定期类', value: 'fixed' },
-  { label: '基金', value: 'fund' },
-];
+const typeOptions = computed(() => [
+  { label: holdingTypeLabel('demand'), value: 'demand' },
+  { label: holdingTypeLabel('fixed'), value: 'fixed' },
+  { label: holdingTypeLabel('fund'), value: 'fund' },
+]);
 
 const form = reactive<HoldingDraft>({
   name: '',
@@ -64,7 +72,8 @@ onMounted(async () => {
     form.ownerUserId = auth.user?.id ?? dict.activeMembers[0]?.id ?? '';
     form.firstBoughtOn = auth.today;
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '加载机构与成员失败';
+    errorSummary.value =
+      error instanceof ApiError ? error.message : t('holdingCreate.loadDepsFailed');
   } finally {
     loading.value = false;
   }
@@ -84,7 +93,7 @@ async function handleSubmit() {
   if (localErrors.length > 0) {
     allErrors.value = localErrors;
     fieldErrorMap.value = mapFieldErrors(localErrors);
-    errorSummary.value = localErrors[0]?.message ?? '请检查表单输入';
+    errorSummary.value = localErrors[0]?.message ?? t('common.checkInput');
     return;
   }
 
@@ -124,11 +133,11 @@ async function handleSubmit() {
       <div class="row-wrap">
         <el-button text @click="router.back()">
           <ArrowLeft :size="16" :stroke-width="1.75" class="btn-ico" />
-          返回
+          {{ t('common.back') }}
         </el-button>
         <div>
-          <p class="eyebrow">NEW HOLDING ENTRY</p>
-          <h1 class="page-title">新增理财产品</h1>
+          <p class="eyebrow">{{ t('holdingCreate.pageEyebrow') }}</p>
+          <h1 class="page-title">{{ t('holdingCreate.pageTitle') }}</h1>
         </div>
       </div>
     </header>
@@ -140,7 +149,7 @@ async function handleSubmit() {
         <FieldErrors :summary="errorSummary" :errors="allErrors" />
 
         <el-form label-position="top" @submit.prevent="handleSubmit">
-          <el-form-item label="产品类型">
+          <el-form-item :label="t('holdingCreate.typeLabel')">
             <el-segmented
               v-model="form.type"
               :options="typeOptions"
@@ -149,7 +158,15 @@ async function handleSubmit() {
             />
           </el-form-item>
 
-          <el-form-item label="首次买入本金（CNY）" required :error="fieldErrorMap['initial-amount']">
+          <el-form-item
+            :label="t('holdingCreate.initialAmountLabel')"
+            required
+            :error="
+              fieldErrorMap['initial-amount']
+                ? localizeMessage(fieldErrorMap['initial-amount'])
+                : undefined
+            "
+          >
             <el-input
               v-model="form.initialAmount"
               size="large"
@@ -162,24 +179,37 @@ async function handleSubmit() {
           </el-form-item>
 
           <div class="form-grid form-grid-2">
-            <el-form-item required :error="fieldErrorMap.name">
+            <el-form-item
+              required
+              :error="fieldErrorMap.name ? localizeMessage(fieldErrorMap.name) : undefined"
+            >
               <template #label>
                 <div class="row-between label-full">
-                  <span>产品名称</span>
+                  <span>{{ t('holdingCreate.nameLabel') }}</span>
                   <span class="field-hint mono">
                     {{ countChars(form.name.trim()) }}/{{ MAX_HOLDING_NAME_LENGTH }}
                   </span>
                 </div>
               </template>
-              <el-input v-model="form.name" placeholder="例如：招银理财·日日盈添益3号" clearable />
+              <el-input
+                v-model="form.name"
+                :placeholder="t('holdingCreate.namePlaceholder')"
+                clearable
+              />
             </el-form-item>
 
-            <el-form-item label="发行 / 持有机构" required :error="fieldErrorMap.institution">
+            <el-form-item
+              :label="t('holdingCreate.instLabel')"
+              required
+              :error="
+                fieldErrorMap.institution ? localizeMessage(fieldErrorMap.institution) : undefined
+              "
+            >
               <el-select v-model="form.institutionId" style="width: 100%">
                 <el-option
                   v-for="inst in dict.institutions"
                   :key="inst.id"
-                  :label="inst.name"
+                  :label="institutionLabel(inst.name)"
                   :value="inst.id"
                 />
               </el-select>
@@ -187,18 +217,30 @@ async function handleSubmit() {
           </div>
 
           <div class="form-grid form-grid-2">
-            <el-form-item label="家庭持有人" required :error="fieldErrorMap.owner">
+            <el-form-item
+              :label="t('holdingCreate.ownerLabel')"
+              required
+              :error="fieldErrorMap.owner ? localizeMessage(fieldErrorMap.owner) : undefined"
+            >
               <el-select v-model="form.ownerUserId" style="width: 100%">
                 <el-option
                   v-for="member in dict.activeMembers"
                   :key="member.id"
-                  :label="member.nickname"
+                  :label="demoAwareLabel(member.nickname)"
                   :value="member.id"
                 />
               </el-select>
             </el-form-item>
 
-            <el-form-item label="首次买入日期" required :error="fieldErrorMap['first-bought-on']">
+            <el-form-item
+              :label="t('holdingCreate.buyDateLabel')"
+              required
+              :error="
+                fieldErrorMap['first-bought-on']
+                  ? localizeMessage(fieldErrorMap['first-bought-on'])
+                  : undefined
+              "
+            >
               <el-date-picker
                 v-model="form.firstBoughtOn"
                 type="date"
@@ -213,9 +255,13 @@ async function handleSubmit() {
           <div class="form-grid form-grid-2">
             <el-form-item
               v-if="form.type === 'fixed'"
-              label="到期日（定期必填）"
+              :label="t('holdingCreate.maturityLabel')"
               required
-              :error="fieldErrorMap['maturity-on']"
+              :error="
+                fieldErrorMap['maturity-on']
+                  ? localizeMessage(fieldErrorMap['maturity-on'])
+                  : undefined
+              "
             >
               <el-date-picker
                 v-model="form.maturityOn"
@@ -226,13 +272,17 @@ async function handleSubmit() {
             </el-form-item>
 
             <el-form-item
-              label="当前市值（选填，补录已有产品）"
-              :error="fieldErrorMap['initial-valuation']"
+              :label="t('holdingCreate.initialValLabel')"
+              :error="
+                fieldErrorMap['initial-valuation']
+                  ? localizeMessage(fieldErrorMap['initial-valuation'])
+                  : undefined
+              "
             >
               <el-input
                 v-model="form.initialValuation"
                 inputmode="decimal"
-                placeholder="不填则默认等于买入本金"
+                :placeholder="t('holdingCreate.initialValPlaceholder')"
                 class="mono"
               >
                 <template #prefix><span class="mono">¥</span></template>
@@ -240,14 +290,20 @@ async function handleSubmit() {
             </el-form-item>
           </div>
 
-          <el-form-item :error="fieldErrorMap.note">
+          <el-form-item
+            :error="fieldErrorMap.note ? localizeMessage(fieldErrorMap.note) : undefined"
+          >
             <template #label>
               <div class="row-between label-full">
-                <span>备注（选填）</span>
+                <span>{{ t('common.optionalNote') }}</span>
                 <span class="field-hint mono">{{ noteCount }}/{{ MAX_NOTE_LENGTH }}</span>
               </div>
             </template>
-            <el-input v-model="form.note" placeholder="例如：产品代码、预期年化等" clearable />
+            <el-input
+              v-model="form.note"
+              :placeholder="t('holdingCreate.notePlaceholder')"
+              clearable
+            />
           </el-form-item>
 
           <el-button
@@ -258,7 +314,7 @@ async function handleSubmit() {
             class="btn-block"
           >
             <CheckCircle2 :size="16" :stroke-width="2" class="btn-ico" />
-            立即确认买入并建仓
+            {{ t('holdingCreate.confirmCreatePage') }}
           </el-button>
         </el-form>
       </div>

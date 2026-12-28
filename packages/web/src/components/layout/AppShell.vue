@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
 import BottomTabBar from './BottomTabBar.vue';
 import DesktopSidebar from './DesktopSidebar.vue';
 import TopHeader from './TopHeader.vue';
+
+const { t } = useI18n();
 </script>
 
 <template>
@@ -15,8 +18,8 @@ import TopHeader from './TopHeader.vue';
           <el-alert
             v-if="isDemo"
             class="demo-notice"
-            title="公开演示 · 全部数据为虚构样例"
-            description="可试记一笔并查看月报与持仓。试玩改动在刷新后重置。"
+            :title="t('demo.title')"
+            :description="t('demo.description')"
             type="info"
             :closable="false"
             show-icon

@@ -1,6 +1,8 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { t } from '../i18n';
+import { localizeMessage } from '../i18n/domain';
 
 export type ToastVariant = 'info' | 'success' | 'error';
 
@@ -32,7 +34,7 @@ export const useUiStore = defineStore('ui', () => {
 
     if (typeof document !== 'undefined') {
       ElMessage({
-        message,
+        message: localizeMessage(message),
         type: variant,
         duration: durationMs,
         plain: true,
@@ -54,8 +56,8 @@ export const useUiStore = defineStore('ui', () => {
     }
     try {
       await ElMessageBox.confirm(options.message, options.title, {
-        confirmButtonText: options.confirmLabel ?? '确认',
-        cancelButtonText: options.cancelLabel ?? '取消',
+        confirmButtonText: options.confirmLabel ?? t('common.confirm'),
+        cancelButtonText: options.cancelLabel ?? t('common.cancel'),
         type: options.danger ? 'warning' : 'info',
         confirmButtonClass: options.danger ? 'el-button--danger' : '',
         closeOnClickModal: false,

@@ -1,16 +1,21 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed } from 'vue';
-import { Bell, Calendar, Plus, User, Wallet } from 'lucide-vue-next';
-import { describeMonth } from '@family-finance/shared';
+import { Bell, Calendar, Plus, User } from 'lucide-vue-next';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import { demoAwareLabel, monthLabel } from '../../i18n/domain';
+import BrandLogo from '../common/BrandLogo.vue';
+import LanguageToggle from '../common/LanguageToggle.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useModalsStore } from '../../stores/modals';
 
 const auth = useAuthStore();
 const modals = useModalsStore();
+const { t } = useI18n();
 
-const currentMonthLabel = computed(() => describeMonth(auth.today.slice(0, 7), auth.today));
-const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
+const currentMonthLabel = computed(() => monthLabel(auth.today.slice(0, 7), auth.today));
+const displayNickname = computed(() => demoAwareLabel(auth.user?.nickname, ''));
+const userInitial = computed(() => displayNickname.value.trim()?.[0]?.toUpperCase() ?? 'F');
 </script>
 
 <template>
@@ -24,24 +29,28 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
           <span class="mono period-day">{{ auth.today }}</span>
         </RouterLink>
 
-        <el-tag effect="plain" round type="info">{{ auth.family?.name ?? '家庭账本' }}</el-tag>
+        <el-tag effect="plain" round type="info">
+          {{ demoAwareLabel(auth.family?.name, t('brand.defaultFamily')) }}
+        </el-tag>
       </div>
 
       <div class="topbar-right">
+        <LanguageToggle />
+
         <el-button type="primary" round @click="modals.openTransactionCreate()">
           <Plus :size="16" :stroke-width="2.2" class="btn-ico" />
-          <span>记一笔</span>
+          <span>{{ t('nav.quickAdd') }}</span>
         </el-button>
 
-        <el-tooltip content="理财持仓与到期提醒" placement="bottom">
-          <RouterLink to="/holdings" class="bell-btn" aria-label="提醒">
+        <el-tooltip :content="t('nav.holdingsReminder')" placement="bottom">
+          <RouterLink to="/holdings" class="bell-btn" :aria-label="t('nav.holdingsReminder')">
             <Bell :size="18" :stroke-width="1.75" />
           </RouterLink>
         </el-tooltip>
 
         <RouterLink v-if="!isDemo" to="/settings" class="user-chip">
           <el-avatar :size="30" class="user-avatar">{{ userInitial }}</el-avatar>
-          <span class="user-nickname">{{ auth.user?.nickname }}</span>
+          <span class="user-nickname">{{ displayNickname }}</span>
         </RouterLink>
       </div>
     </div>
@@ -49,17 +58,16 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
     <!-- H5 Sticky Mobile Header -->
     <div class="topbar-mobile">
       <RouterLink to="/" class="mobile-brand">
-        <span class="mobile-brand-mark">
-          <Wallet :size="16" :stroke-width="2" />
-        </span>
-        <span class="mobile-brand-name">家庭理财</span>
+        <BrandLogo :size="30" :alt="t('brand.name')" />
+        <span class="mobile-brand-name">{{ t('brand.short') }}</span>
       </RouterLink>
 
       <div class="mobile-actions">
-        <RouterLink to="/holdings" class="bell-btn" aria-label="理财提醒">
+        <LanguageToggle />
+        <RouterLink to="/holdings" class="bell-btn" :aria-label="t('nav.holdingsReminder')">
           <Bell :size="19" :stroke-width="1.75" />
         </RouterLink>
-        <RouterLink v-if="!isDemo" to="/settings" class="mobile-avatar" aria-label="账户与设置">
+        <RouterLink v-if="!isDemo" to="/settings" class="mobile-avatar" :aria-label="t('nav.settings')">
           <User :size="17" :stroke-width="2" />
         </RouterLink>
       </div>
@@ -95,17 +103,6 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
   gap: 0.55rem;
 }
 
-.mobile-brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--color-ink);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .mobile-brand-name {
   font-size: 16px;
   font-weight: 700;
@@ -115,7 +112,7 @@ const userInitial = computed(() => auth.user?.nickname?.trim()?.[0] ?? '家');
 .mobile-actions {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .mobile-avatar {

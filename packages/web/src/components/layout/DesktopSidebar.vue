@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -9,8 +8,11 @@ import {
   ReceiptText,
   Settings,
   TrendingUp,
-  Wallet,
 } from 'lucide-vue-next';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import { demoAwareLabel } from '../../i18n/domain';
+import BrandLogo from '../common/BrandLogo.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 
@@ -18,6 +20,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
+const { t } = useI18n();
 
 const activePath = computed(() => {
   const key = String(route.meta.navKey ?? 'overview');
@@ -39,33 +42,33 @@ async function handleLogout() {
   <aside class="sidebar">
     <div class="sidebar-top">
       <RouterLink to="/" class="brand">
-        <span class="brand-mark">
-          <Wallet :size="17" :stroke-width="2" />
-        </span>
+        <BrandLogo :size="34" :alt="t('brand.name')" />
         <div class="brand-text">
-          <span class="brand-title">家庭理财</span>
-          <span class="brand-family">{{ auth.family?.name ?? '日账 · 家庭版' }}</span>
+          <span class="brand-title">{{ t('brand.short') }}</span>
+          <span class="brand-family">
+            {{ demoAwareLabel(auth.family?.name, t('brand.defaultFamily')) }}
+          </span>
         </div>
       </RouterLink>
 
       <div class="nav-group">
-        <span class="nav-group-label">核心业务</span>
+        <span class="nav-group-label">{{ t('nav.core') }}</span>
         <el-menu router :default-active="activePath" class="sidebar-menu">
           <el-menu-item index="/">
             <LayoutGrid :size="18" :stroke-width="1.75" class="menu-icon" />
-            <span>财务总览</span>
+            <span>{{ t('nav.overview') }}</span>
           </el-menu-item>
           <el-menu-item index="/ledger">
             <ReceiptText :size="18" :stroke-width="1.75" class="menu-icon" />
-            <span>日常记账</span>
+            <span>{{ t('nav.ledger') }}</span>
           </el-menu-item>
           <el-menu-item index="/holdings">
             <TrendingUp :size="18" :stroke-width="1.75" class="menu-icon" />
-            <span>理财持仓</span>
+            <span>{{ t('nav.holdings') }}</span>
           </el-menu-item>
           <el-menu-item index="/month">
             <BarChart3 :size="18" :stroke-width="1.75" class="menu-icon" />
-            <span>报表分析</span>
+            <span>{{ t('nav.month') }}</span>
           </el-menu-item>
         </el-menu>
       </div>
@@ -73,22 +76,22 @@ async function handleLogout() {
 
     <div class="sidebar-bottom">
       <div v-if="!isDemo" class="nav-group">
-        <span class="nav-group-label">支撑服务</span>
+        <span class="nav-group-label">{{ t('nav.support') }}</span>
         <el-menu router :default-active="activePath" class="sidebar-menu">
           <el-menu-item index="/settings">
             <Settings :size="18" :stroke-width="1.75" class="menu-icon" />
-            <span>账户设置</span>
+            <span>{{ t('nav.settings') }}</span>
           </el-menu-item>
         </el-menu>
         <el-button text class="logout-btn" @click="handleLogout">
           <LogOut :size="17" :stroke-width="1.75" class="menu-icon" />
-          <span>退出登录</span>
+          <span>{{ t('nav.logout') }}</span>
         </el-button>
       </div>
 
       <div class="sidebar-status">
         <span class="status-text mono">{{ auth.family?.timezone ?? 'Asia/Shanghai' }}</span>
-        <span class="status-dot" title="服务正常" />
+        <span class="status-dot" :title="t('common.serviceHealthy')" />
       </div>
     </div>
   </aside>
@@ -115,18 +118,6 @@ async function handleLogout() {
   align-items: center;
   gap: 0.65rem;
   padding: 0.25rem 0.45rem;
-}
-
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--color-ink);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
 }
 
 .brand-text {

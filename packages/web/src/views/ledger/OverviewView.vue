@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isDemo } from '../../demo-mode';
 import { computed, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
@@ -38,6 +37,15 @@ import {
 } from '../../api/transactions';
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
+import { isDemo } from '../../demo-mode';
+import { useI18n } from '../../i18n';
+import {
+  categoryLabel,
+  demoAwareLabel,
+  holdingTypeLabel,
+  institutionLabel,
+  localizeMessage,
+} from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
@@ -45,6 +53,7 @@ import { useModalsStore } from '../../stores/modals';
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
+const { t } = useI18n();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -71,9 +80,9 @@ const savingsRatePct = computed(() => {
 const holdingDonutSegments = computed<DonutSegment[]>(() => {
   const total = holdingsTotals.value.totalMarketCents;
   const buckets: Array<{ key: HoldingType; label: string; color: string }> = [
-    { key: 'demand', label: '活期类', color: '#0051d5' },
-    { key: 'fixed', label: '定期类', color: '#069669' },
-    { key: 'fund', label: '基金', color: '#0b1c30' },
+    { key: 'demand', label: holdingTypeLabel('demand'), color: '#0051d5' },
+    { key: 'fixed', label: holdingTypeLabel('fixed'), color: '#069669' },
+    { key: 'fund', label: holdingTypeLabel('fund'), color: '#0b1c30' },
   ];
   return buckets.map((bucket) => {
     const cents = activeHoldings.value
@@ -97,9 +106,9 @@ function maskOrFormat(cents: number, signed = false): string {
 function maturityText(item: EnrichedHolding): string {
   const days = item.summary.daysUntilMaturity;
   if (days === null) return '';
-  if (days < 0) return `逾期 ${Math.abs(days)} 天`;
-  if (days === 0) return '今日到期';
-  return `剩余 ${days} 天`;
+  if (days < 0) return t('overview.overdueDays', { days: Math.abs(days) });
+  if (days === 0) return t('overview.dueToday');
+  return t('overview.dueInDays', { days });
 }
 
 async function loadDashboard() {
@@ -121,7 +130,7 @@ async function loadDashboard() {
     maturingAlerts.value = holdingsRes.attention.maturingOrOverdue;
     staleAlerts.value = holdingsRes.attention.staleValuation;
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : '加载财务总览失败';
+    loadError.value = error instanceof ApiError ? error.message : t('overview.loadError');
   } finally {
     loading.value = false;
   }
@@ -147,11 +156,11 @@ onMounted(() => {
       <div class="row-between">
         <div class="row-wrap">
           <el-avatar :size="36" class="h5-greeting-avatar">
-            {{ auth.user?.nickname?.[0] ?? '家' }}
+            {{ demoAwareLabel(auth.user?.nickname, 'F')[0] }}
           </el-avatar>
           <div>
-            <strong class="h5-greeting-name">{{ auth.user?.nickname }}</strong>
-            <span class="h5-greeting-sub">{{ auth.family?.name }}</span>
+            <strong class="h5-greeting-name">{{ demoAwareLabel(auth.user?.nickname) }}</strong>
+            <span class="h5-greeting-sub">{{ demoAwareLabel(auth.family?.name) }}</span>
           </div>
         </div>
         <el-button
@@ -159,7 +168,7 @@ onMounted(() => {
           plain
           type="primary"
           size="small"
-          aria-label="隐藏或显示金额"
+          :aria-label="t('common.toggleAmounts')"
           @click="hideAmounts = !hideAmounts"
         >
           <EyeOff v-if="hideAmounts" :size="15" :stroke-width="1.75" />
@@ -169,25 +178,25 @@ onMounted(() => {
 
       <div class="hero-dark-card">
         <div class="row-between">
-          <span class="hero-kicker">本月家庭净结余（CNY）</span>
-          <span class="hero-pill">储蓄率 {{ savingsRatePct }}%</span>
+          <span class="hero-kicker">{{ t('overview.h5NetBalance') }}</span>
+          <span class="hero-pill">{{ t('overview.savingsRate', { rate: savingsRatePct }) }}</span>
         </div>
 
         <div class="hero-balance mono">{{ maskOrFormat(monthTotals.balance) }}</div>
 
         <div class="hero-three-cols hero-dark-subpanel">
           <div>
-            <span class="hero-col-label">本月入账</span>
+            <span class="hero-col-label">{{ t('overview.h5Inflow') }}</span>
             <strong class="hero-col-val mono">{{ maskOrFormat(monthTotals.income) }}</strong>
           </div>
           <div>
-            <span class="hero-col-label">本月支出</span>
+            <span class="hero-col-label">{{ t('overview.h5Outflow') }}</span>
             <strong class="hero-col-val hero-expense mono">
               {{ maskOrFormat(monthTotals.expense) }}
             </strong>
           </div>
           <div>
-            <span class="hero-col-label">理财市值</span>
+            <span class="hero-col-label">{{ t('overview.h5Holdings') }}</span>
             <strong class="hero-col-val hero-emerald mono">
               {{ maskOrFormat(holdingsTotals.totalMarketCents) }}
             </strong>
@@ -198,24 +207,24 @@ onMounted(() => {
       <div class="h5-quick-strip">
         <el-button type="primary" round size="small" @click="modals.openTransactionCreate()">
           <Plus :size="14" :stroke-width="2.2" class="btn-ico" />
-          <span>记一笔</span>
+          <span>{{ t('nav.quickAdd') }}</span>
         </el-button>
         <RouterLink to="/ledger">
           <el-button plain round size="small">
             <ReceiptText :size="14" :stroke-width="1.75" class="btn-ico" />
-            日常流水
+            {{ t('nav.ledger') }}
           </el-button>
         </RouterLink>
         <RouterLink to="/holdings">
           <el-button plain round size="small">
             <TrendingUp :size="14" :stroke-width="1.75" class="btn-ico" />
-            理财持仓
+            {{ t('nav.holdings') }}
           </el-button>
         </RouterLink>
         <RouterLink to="/month">
           <el-button plain round size="small">
             <BarChart3 :size="14" :stroke-width="1.75" class="btn-ico" />
-            报表分析
+            {{ t('nav.month') }}
           </el-button>
         </RouterLink>
       </div>
@@ -229,14 +238,15 @@ onMounted(() => {
             <Sparkles :size="16" :stroke-width="1.75" />
           </span>
           <span class="banner-text">
-            <strong>家庭财务工作台</strong> / {{ auth.family?.name }} ·
-            {{ dict.activeMembers.length }} 位家庭成员共同管理
+            <strong>{{ t('overview.bannerTitle') }}</strong> /
+            {{ demoAwareLabel(auth.family?.name) }} ·
+            {{ t('overview.membersCount', { count: dict.activeMembers.length }) }}
           </span>
         </div>
         <div class="row-wrap">
-          <span class="field-hint mono">家庭基准日：{{ auth.today }}</span>
+          <span class="field-hint mono">{{ t('overview.baseDate', { date: auth.today }) }}</span>
           <el-button v-if="!isDemo" link type="primary" @click="exportCsv">
-            <span>导出收支对账单</span>
+            <span>{{ t('overview.exportStatement') }}</span>
             <Download :size="14" :stroke-width="1.75" class="btn-ico-right" />
           </el-button>
         </div>
@@ -245,35 +255,37 @@ onMounted(() => {
       <div class="metrics-grid-4">
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">本月累计收入 (INFLOW)</span>
+            <span class="metric-label">{{ t('overview.monthlyInflow') }}</span>
             <span class="metric-icon metric-icon-emerald">
               <ArrowDownLeft :size="16" :stroke-width="2" />
             </span>
           </div>
           <AmountText :cents="monthTotals.income" mode="income" class="metric-value" />
           <div class="metric-foot">
-            <el-tag size="small" type="success" effect="light" round>家庭当月入账</el-tag>
-            <RouterLink to="/ledger" class="mini-link">记账明细</RouterLink>
+            <el-tag size="small" type="success" effect="light" round>
+              {{ t('overview.inflowTag') }}
+            </el-tag>
+            <RouterLink to="/ledger" class="mini-link">{{ t('overview.viewLedger') }}</RouterLink>
           </div>
         </div>
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">本月累计支出 (OUTFLOW)</span>
+            <span class="metric-label">{{ t('overview.monthlyOutflow') }}</span>
             <span class="metric-icon metric-icon-rose">
               <ArrowUpRight :size="16" :stroke-width="2" />
             </span>
           </div>
           <AmountText :cents="monthTotals.expense" mode="plain" class="metric-value" />
           <div class="metric-foot">
-            <span>覆盖 {{ monthBreakdown.rows.length }} 个支出分类</span>
-            <RouterLink to="/month" class="mini-link">支出构成</RouterLink>
+            <span>{{ t('overview.categoriesCovered', { count: monthBreakdown.rows.length }) }}</span>
+            <RouterLink to="/month" class="mini-link">{{ t('overview.viewBreakdown') }}</RouterLink>
           </div>
         </div>
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">本月净结余 (BALANCE)</span>
+            <span class="metric-label">{{ t('overview.monthlyBalance') }}</span>
             <span class="metric-icon metric-icon-blue">
               <Wallet :size="16" :stroke-width="1.75" />
             </span>
@@ -281,7 +293,7 @@ onMounted(() => {
           <AmountText :cents="monthTotals.balance" mode="balance" class="metric-value" />
           <div class="stack-xs">
             <div class="metric-foot">
-              <span>月度储蓄率</span>
+              <span>{{ t('overview.monthlySavingsRate') }}</span>
               <span class="mono">{{ savingsRatePct }}%</span>
             </div>
             <el-progress :percentage="savingsRatePct" :show-text="false" :stroke-width="5" />
@@ -290,7 +302,7 @@ onMounted(() => {
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">持有中理财市值 (HOLDINGS)</span>
+            <span class="metric-label">{{ t('overview.activeHoldings') }}</span>
             <span class="metric-icon">
               <TrendingUp :size="16" :stroke-width="1.75" />
             </span>
@@ -302,13 +314,21 @@ onMounted(() => {
               mode="holding-gain"
               class="gain-inline"
             />
-            <el-tag size="small" type="info" effect="plain" round>独立于收支账本</el-tag>
+            <el-tag size="small" type="info" effect="plain" round>
+              {{ t('overview.separateFromLedger') }}
+            </el-tag>
           </div>
         </div>
       </div>
     </div>
 
-    <el-alert v-if="loadError" type="error" :title="loadError" show-icon :closable="false" />
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="localizeMessage(loadError)"
+      show-icon
+      :closable="false"
+    />
 
     <!-- ==================== MIDDLE ANALYTICS GRID ==================== -->
     <div class="overview-mid-grid">
@@ -316,25 +336,29 @@ onMounted(() => {
         <div class="stack-md">
           <div class="row-between">
             <div>
-              <h2 class="section-title">本月支出分类占比</h2>
-              <p class="field-hint">基于本月未删除支出实时聚合，按金额从高到低排列</p>
+              <h2 class="section-title">{{ t('overview.expenseShareTitle') }}</h2>
+              <p class="field-hint">{{ t('overview.expenseShareSub') }}</p>
             </div>
             <RouterLink to="/month" class="mini-link row-wrap">
-              <span>完整月报</span>
+              <span>{{ t('overview.fullReport') }}</span>
               <ArrowRight :size="14" :stroke-width="1.75" />
             </RouterLink>
           </div>
 
           <el-skeleton v-if="loading && monthBreakdown.rows.length === 0" :rows="4" animated />
-          <el-empty v-else-if="monthBreakdown.rows.length === 0" description="本月还没有支出记录" :image-size="64">
+          <el-empty
+            v-else-if="monthBreakdown.rows.length === 0"
+            :description="t('overview.noMonthExpense')"
+            :image-size="64"
+          >
             <el-button type="primary" size="small" @click="modals.openTransactionCreate()">
-              记一笔
+              {{ t('nav.quickAdd') }}
             </el-button>
           </el-empty>
           <div v-else class="stack-sm">
             <div v-for="row in monthBreakdown.rows.slice(0, 6)" :key="row.id" class="cat-bar-item">
               <div class="row-between">
-                <span class="cat-bar-name">{{ row.name }}</span>
+                <span class="cat-bar-name">{{ categoryLabel(row.name) }}</span>
                 <div class="row-wrap">
                   <AmountText :cents="row.cents" mode="plain" class="cat-bar-amt" />
                   <span class="mono cat-bar-pct">{{ row.percent }}%</span>
@@ -354,22 +378,32 @@ onMounted(() => {
         <div class="stack-md">
           <div class="row-between">
             <div>
-              <h2 class="section-title">理财配置分布</h2>
-              <p class="field-hint">持有中产品按类型占比</p>
+              <h2 class="section-title">{{ t('overview.allocationTitle') }}</h2>
+              <p class="field-hint">{{ t('overview.allocationSub') }}</p>
             </div>
-            <RouterLink to="/holdings" class="mini-link">持仓明细</RouterLink>
+            <RouterLink to="/holdings" class="mini-link">{{ t('overview.holdingsDetail') }}</RouterLink>
           </div>
 
-          <el-empty v-if="activeHoldings.length === 0" description="还没有持有中的理财产品" :image-size="64">
-            <el-button v-if="!isDemo" type="primary" plain size="small" @click="modals.openHoldingCreate()">
-              新增理财
+          <el-empty
+            v-if="activeHoldings.length === 0"
+            :description="t('overview.noActiveHoldings')"
+            :image-size="64"
+          >
+            <el-button
+              v-if="!isDemo"
+              type="primary"
+              plain
+              size="small"
+              @click="modals.openHoldingCreate()"
+            >
+              {{ t('overview.addHolding') }}
             </el-button>
           </el-empty>
           <DonutChart
             v-else
             :segments="holdingDonutSegments"
-            center-label="持有中"
-            :center-value="`${activeHoldings.length}只`"
+            :center-label="t('overview.activeCenterLabel')"
+            :center-value="t('overview.activeCountUnit', { count: activeHoldings.length })"
           />
         </div>
       </el-card>
@@ -381,19 +415,23 @@ onMounted(() => {
         <div class="stack-md">
           <div class="row-between">
             <div class="row-wrap">
-              <h2 class="section-title">今日收支动态</h2>
-              <el-tag size="small" effect="light" round>实时流水</el-tag>
+              <h2 class="section-title">{{ t('overview.todayActivityTitle') }}</h2>
+              <el-tag size="small" effect="light" round>{{ t('overview.liveFeedTag') }}</el-tag>
             </div>
             <RouterLink to="/ledger" class="mini-link row-wrap">
-              <span>查看全部</span>
+              <span>{{ t('overview.viewAll') }}</span>
               <ArrowRight :size="14" :stroke-width="1.75" />
             </RouterLink>
           </div>
 
-          <el-empty v-if="todayItems.length === 0" description="今天还没有记账记录" :image-size="60">
+          <el-empty
+            v-if="todayItems.length === 0"
+            :description="t('overview.noTodayEntries')"
+            :image-size="60"
+          >
             <el-button type="primary" size="small" @click="modals.openTransactionCreate()">
               <Plus :size="14" :stroke-width="2" class="btn-ico" />
-              记一笔
+              {{ t('nav.quickAdd') }}
             </el-button>
           </el-empty>
 
@@ -413,10 +451,10 @@ onMounted(() => {
                   <ArrowUpRight v-else :size="16" :stroke-width="2" />
                 </span>
                 <div class="stack-xs">
-                  <strong class="feed-title">{{ item.categoryName }}</strong>
+                  <strong class="feed-title">{{ categoryLabel(item.categoryName) }}</strong>
                   <span class="field-hint">
-                    {{ item.createdByNickname }}
-                    <template v-if="item.note"> · {{ item.note }}</template>
+                    {{ demoAwareLabel(item.createdByNickname) }}
+                    <template v-if="item.note"> · {{ demoAwareLabel(item.note) }}</template>
                   </span>
                 </div>
               </div>
@@ -427,7 +465,9 @@ onMounted(() => {
                   :mode="item.type === 'income' ? 'income' : 'expense'"
                   class="feed-amt"
                 />
-                <span class="field-hint mono">今日 {{ item.occurredAt.slice(11, 16) }}</span>
+                <span class="field-hint mono">
+                  {{ t('overview.todayAt', { time: item.occurredAt.slice(11, 16) }) }}
+                </span>
               </div>
             </RouterLink>
           </div>
@@ -437,26 +477,30 @@ onMounted(() => {
       <el-card shadow="never">
         <div class="stack-md">
           <div class="row-between">
-            <h2 class="section-title">理财前瞻与到期提醒</h2>
-            <RouterLink to="/holdings" class="mini-link">管理持仓</RouterLink>
+            <h2 class="section-title">{{ t('overview.alertsTitle') }}</h2>
+            <RouterLink to="/holdings" class="mini-link">
+              {{ t('overview.manageHoldings') }}
+            </RouterLink>
           </div>
 
           <div class="holdings-summary-banner">
             <div class="row-between">
-              <span class="field-hint">持有中累计收益</span>
-              <el-tag size="small" type="info" effect="plain" round>独立核算</el-tag>
+              <span class="field-hint">{{ t('overview.cumulativeGainLabel') }}</span>
+              <el-tag size="small" type="info" effect="plain" round>
+                {{ t('overview.independentTag') }}
+              </el-tag>
             </div>
             <AmountText
               :cents="holdingsTotals.totalGainCents"
               mode="holding-gain"
               class="summary-banner-val"
             />
-            <span class="field-hint">买入和赎回不计入日常收支合计</span>
+            <span class="field-hint">{{ t('overview.holdingsDisclaimerShort') }}</span>
           </div>
 
           <el-empty
             v-if="maturingAlerts.length === 0 && staleAlerts.length === 0"
-            description="近 30 天内无到期产品，所有市值均已及时更新"
+            :description="t('overview.noAlerts')"
             :image-size="56"
           />
 
@@ -469,14 +513,15 @@ onMounted(() => {
             >
               <div class="stack-xs">
                 <div class="row-wrap">
-                  <strong>{{ item.name }}</strong>
+                  <strong>{{ demoAwareLabel(item.name) }}</strong>
                   <el-tag size="small" type="warning" effect="light" round>
                     <AlertTriangle :size="11" :stroke-width="1.75" class="tag-ico" />
                     {{ maturityText(item) }}
                   </el-tag>
                 </div>
                 <span class="field-hint mono">
-                  {{ item.institutionName }} · 到期 {{ item.maturityOn }}
+                  {{ institutionLabel(item.institutionName) }} ·
+                  {{ t('overview.dueDate', { date: item.maturityOn ?? '' }) }}
                 </span>
               </div>
               <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="feed-amt" />
@@ -490,14 +535,15 @@ onMounted(() => {
             >
               <div class="stack-xs">
                 <div class="row-wrap">
-                  <strong>{{ item.name }}</strong>
+                  <strong>{{ demoAwareLabel(item.name) }}</strong>
                   <el-tag size="small" type="info" effect="light" round>
                     <Clock :size="11" :stroke-width="1.75" class="tag-ico" />
-                    超30天未更新
+                    {{ t('overview.staleBadge') }}
                   </el-tag>
                 </div>
                 <span class="field-hint mono">
-                  {{ item.institutionName }} · 上次更新 {{ item.summary.lastValueUpdatedOn }}
+                  {{ institutionLabel(item.institutionName) }} ·
+                  {{ t('overview.lastUpdated', { date: item.summary.lastValueUpdatedOn }) }}
                 </span>
               </div>
               <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="feed-amt" />

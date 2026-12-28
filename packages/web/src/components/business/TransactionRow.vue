@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Pencil, Trash2 } from 'lucide-vue-next';
-import { typeLabel } from '@family-finance/shared';
 import type { EnrichedTransaction } from '../../api/transactions';
+import { useI18n } from '../../i18n';
+import { categoryLabel, demoAwareLabel, txTypeLabel } from '../../i18n/domain';
 import AmountText from '../common/AmountText.vue';
 
 defineProps<{
@@ -12,6 +13,8 @@ const emit = defineEmits<{
   edit: [item: EnrichedTransaction];
   delete: [item: EnrichedTransaction];
 }>();
+
+const { t } = useI18n();
 </script>
 
 <template>
@@ -24,17 +27,19 @@ const emit = defineEmits<{
           round
           :type="item.type === 'income' ? 'success' : 'danger'"
         >
-          {{ typeLabel(item.type) }}
+          {{ txTypeLabel(item.type) }}
         </el-tag>
-        <span class="tx-category">{{ item.categoryName }}</span>
+        <span class="tx-category">{{ categoryLabel(item.categoryName) }}</span>
         <span class="tx-time mono">{{ item.occurredAt.slice(11, 16) }}</span>
       </div>
       <div class="tx-sub">
         <span class="tx-recorder">
-          {{ item.createdByNickname }}
-          <span v-if="item.createdByStatus === 'removed'" class="removed-label">（已移出）</span>
+          {{ demoAwareLabel(item.createdByNickname) }}
+          <span v-if="item.createdByStatus === 'removed'" class="removed-label">
+            {{ t('common.removedSuffix') }}
+          </span>
         </span>
-        <span v-if="item.note" class="tx-note">· {{ item.note }}</span>
+        <span v-if="item.note" class="tx-note">· {{ demoAwareLabel(item.note) }}</span>
       </div>
     </div>
 
@@ -45,7 +50,13 @@ const emit = defineEmits<{
         class="tx-amount"
       />
       <div v-if="item.canEdit" class="tx-actions">
-        <el-button text circle size="small" aria-label="编辑记录" @click="emit('edit', item)">
+        <el-button
+          text
+          circle
+          size="small"
+          :aria-label="t('ledger.editEntryAria')"
+          @click="emit('edit', item)"
+        >
           <Pencil :size="15" :stroke-width="1.75" />
         </el-button>
         <el-button
@@ -53,7 +64,7 @@ const emit = defineEmits<{
           circle
           size="small"
           type="danger"
-          aria-label="删除记录"
+          :aria-label="t('ledger.deleteEntryAria')"
           @click="emit('delete', item)"
         >
           <Trash2 :size="15" :stroke-width="1.75" />

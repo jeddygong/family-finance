@@ -24,6 +24,8 @@ import {
   updateTransaction,
 } from '../../api/transactions';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
+import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -33,6 +35,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
+const { t } = useI18n();
 
 const editingId = computed(() =>
   typeof route.params.id === 'string' && route.params.id.length > 0 ? route.params.id : null,
@@ -51,10 +54,10 @@ const currentVersion = ref(1);
 const originalCategoryId = ref<string | null>(null);
 const clientMutationId = ref(crypto.randomUUID());
 
-const typeOptions = [
-  { label: '支出', value: 'expense' },
-  { label: '收入', value: 'income' },
-];
+const typeOptions = computed(() => [
+  { label: txTypeLabel('expense'), value: 'expense' },
+  { label: txTypeLabel('income'), value: 'income' },
+]);
 
 const form = reactive<TransactionDraft>({
   type: route.query.type === 'income' ? 'income' : 'expense',
@@ -113,7 +116,7 @@ async function loadInitialState() {
       auth.setToday(dayRes.today);
       const found = dayRes.items.find((item) => item.id === editingId.value);
       if (!found) {
-        errorSummary.value = '找不到这条记录，可能已被删除';
+        errorSummary.value = t('txForm.notFound');
         return;
       }
       form.type = found.type;
@@ -133,7 +136,7 @@ async function loadInitialState() {
     }
     baseline.value = { ...form };
   } catch (error) {
-    errorSummary.value = error instanceof ApiError ? error.message : '加载表单失败';
+    errorSummary.value = error instanceof ApiError ? error.message : t('txForm.loadFailed');
   } finally {
     loading.value = false;
   }
@@ -155,7 +158,7 @@ async function handleSubmit(addAnother = false) {
   if (localErrors.length > 0) {
     allFieldErrors.value = localErrors;
     fieldErrorMap.value = mapFieldErrors(localErrors);
-    errorSummary.value = localErrors[0]?.message ?? '请检查输入项';
+    errorSummary.value = localErrors[0]?.message ?? t('common.checkInput');
     return;
   }
 
@@ -229,9 +232,9 @@ async function handleSubmit(addAnother = false) {
 async function handleBack() {
   if (isTransactionDraftDirty(baseline.value, form)) {
     const leave = await ui.confirm({
-      title: '放弃当前修改？',
-      message: '已填写的内容尚未保存，确认离开吗？',
-      confirmLabel: '放弃并返回',
+      title: t('txModal.discardTitle'),
+      message: t('txModal.discardMessage'),
+      confirmLabel: t('txForm.discardBack'),
       danger: true,
     });
     if (!leave) return;
@@ -250,11 +253,15 @@ onMounted(() => {
       <div class="row-wrap">
         <el-button text @click="handleBack">
           <ArrowLeft :size="16" :stroke-width="1.75" class="btn-ico" />
-          返回
+          {{ t('common.back') }}
         </el-button>
         <div>
-          <p class="eyebrow">{{ isEditMode ? 'EDIT ENTRY' : 'NEW ENTRY' }}</p>
-          <h1 class="page-title">{{ isEditMode ? '编辑记录' : '记一笔' }}</h1>
+          <p class="eyebrow">
+            {{ isEditMode ? t('txForm.editEyebrow') : t('txForm.newEyebrow') }}
+          </p>
+          <h1 class="page-title">
+            {{ isEditMode ? t('txModal.editTitle') : t('txModal.createTitle') }}
+          </h1>
         </div>
       </div>
     </header>
@@ -268,18 +275,18 @@ onMounted(() => {
         <div v-if="versionConflict" class="row-wrap">
           <el-button size="small" plain type="primary" @click="loadInitialState">
             <RefreshCw :size="14" :stroke-width="1.75" class="btn-ico" />
-            刷新最新数据
+            {{ t('common.refreshLatest') }}
           </el-button>
         </div>
 
         <div v-if="sessionExpired" class="row-wrap">
           <RouterLink to="/login">
-            <el-button size="small" type="primary">前往重新登录</el-button>
+            <el-button size="small" type="primary">{{ t('common.relogin') }}</el-button>
           </RouterLink>
         </div>
 
         <el-form label-position="top" @submit.prevent="handleSubmit(false)">
-          <el-form-item label="收支类型">
+          <el-form-item :label="t('txForm.typeLabel')">
             <el-segmented
               :model-value="form.type"
               :options="typeOptions"
@@ -287,7 +294,11 @@ onMounted(() => {
             />
           </el-form-item>
 
-          <el-form-item label="金额（元）" required :error="fieldErrorMap.amount">
+          <el-form-item
+            :label="t('common.amountYuan')"
+            required
+            :error="fieldErrorMap.amount ? localizeMessage(fieldErrorMap.amount) : undefined"
+          >
             <el-input
               v-model="form.amount"
               size="large"
@@ -299,7 +310,11 @@ onMounted(() => {
             </el-input>
           </el-form-item>
 
-          <el-form-item label="分类" required :error="fieldErrorMap.category">
+          <el-form-item
+            :label="t('ledger.category')"
+            required
+            :error="fieldErrorMap.category ? localizeMessage(fieldErrorMap.category) : undefined"
+          >
             <div class="category-chips">
               <el-check-tag
                 v-for="cat in availableCategories"
@@ -307,13 +322,21 @@ onMounted(() => {
                 :checked="form.categoryId === cat.id"
                 @change="form.categoryId = cat.id"
               >
-                {{ cat.name }}{{ cat.disabled ? '（已停用）' : '' }}
+                {{ categoryLabel(cat.name) }}{{ cat.disabled ? t('common.disabledSuffix') : '' }}
               </el-check-tag>
             </div>
           </el-form-item>
 
           <div class="form-grid form-grid-2">
-            <el-form-item label="日期" required :error="fieldErrorMap['occurred-on']">
+            <el-form-item
+              :label="t('common.date')"
+              required
+              :error="
+                fieldErrorMap['occurred-on']
+                  ? localizeMessage(fieldErrorMap['occurred-on'])
+                  : undefined
+              "
+            >
               <el-date-picker
                 v-model="form.date"
                 type="date"
@@ -324,19 +347,27 @@ onMounted(() => {
               />
             </el-form-item>
 
-            <el-form-item :error="fieldErrorMap.note">
+            <el-form-item
+              :error="fieldErrorMap.note ? localizeMessage(fieldErrorMap.note) : undefined"
+            >
               <template #label>
                 <div class="row-between label-full">
-                  <span>备注（选填）</span>
+                  <span>{{ t('common.optionalNote') }}</span>
                   <span class="field-hint mono">{{ noteCharCount }}/{{ MAX_NOTE_LENGTH }}</span>
                 </div>
               </template>
-              <el-input v-model="form.note" placeholder="例如：午饭、地铁、买菜" clearable />
+              <el-input
+                v-model="form.note"
+                :placeholder="t('ledger.notePlaceholder')"
+                clearable
+              />
             </el-form-item>
           </div>
 
           <div class="row-wrap form-actions">
-            <el-button type="primary" native-type="submit" :loading="submitting">保存</el-button>
+            <el-button type="primary" native-type="submit" :loading="submitting">
+              {{ t('common.save') }}
+            </el-button>
             <el-button
               v-if="!isEditMode"
               plain
@@ -344,9 +375,9 @@ onMounted(() => {
               :disabled="submitting"
               @click="handleSubmit(true)"
             >
-              保存并再记一笔
+              {{ t('txModal.saveAndAdd') }}
             </el-button>
-            <el-button @click="handleBack">取消</el-button>
+            <el-button @click="handleBack">{{ t('common.cancel') }}</el-button>
           </div>
         </el-form>
       </div>

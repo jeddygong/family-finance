@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   genFileId,
@@ -18,16 +18,18 @@ import {
   type CsvImportResult,
 } from '../../api/csv';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
 import { useDictionaryStore } from '../../stores/dictionary';
 
 const router = useRouter();
 const dict = useDictionaryStore();
+const { t } = useI18n();
 
 const mode = ref<'file' | 'text'>('file');
-const modeOptions = [
-  { label: '上传文件', value: 'file' },
-  { label: '粘贴文本', value: 'text' },
-];
+const modeOptions = computed(() => [
+  { label: t('csv.modeFile'), value: 'file' },
+  { label: t('csv.modeText'), value: 'text' },
+]);
 
 const uploadRef = ref<UploadInstance>();
 const selectedFile = ref<File | null>(null);
@@ -43,7 +45,7 @@ const handleUploadChange: UploadProps['onChange'] = (uploadFile: UploadFile) => 
   result.value = null;
   const raw = uploadFile.raw ?? null;
   if (raw && raw.size > MAX_CSV_UPLOAD_BYTES) {
-    errorSummary.value = 'CSV 文件不能超过 5MB';
+    errorSummary.value = t('csv.fileTooLarge');
     selectedFile.value = null;
     uploadRef.value?.clearFiles();
     return;
@@ -70,11 +72,11 @@ async function handleImport() {
   result.value = null;
 
   if (mode.value === 'file' && !selectedFile.value) {
-    errorSummary.value = '请先选择要导入的 CSV 文件';
+    errorSummary.value = t('csv.selectFileFirst');
     return;
   }
   if (mode.value === 'text' && !pastedCsv.value.trim()) {
-    errorSummary.value = '请先粘贴 CSV 内容';
+    errorSummary.value = t('csv.pasteFirst');
     return;
   }
 
@@ -91,7 +93,7 @@ async function handleImport() {
       errorSummary.value = error.message;
       rowErrors.value = error.fieldErrors;
     } else {
-      errorSummary.value = '导入失败，请稍后重试';
+      errorSummary.value = t('csv.importFailed');
     }
   } finally {
     importing.value = false;
@@ -105,11 +107,11 @@ async function handleImport() {
       <div class="row-wrap">
         <el-button text @click="router.push('/settings')">
           <ArrowLeft :size="16" :stroke-width="1.75" style="margin-right: 4px" />
-          <span>设置</span>
+          <span>{{ t('nav.settings') }}</span>
         </el-button>
         <div>
-          <p class="eyebrow">CSV MIGRATION</p>
-          <h1 class="page-title">导入 CSV 旧账</h1>
+          <p class="eyebrow">{{ t('csv.eyebrow') }}</p>
+          <h1 class="page-title">{{ t('csv.title') }}</h1>
         </div>
       </div>
 
@@ -118,16 +120,20 @@ async function handleImport() {
 
     <el-card shadow="never">
       <div class="stack-md">
-        <el-alert type="info" title="导入说明" :closable="false" show-icon>
+        <el-alert type="info" :title="t('csv.guideTitle')" :closable="false" show-icon>
           <template #default>
-            支持 UTF-8（有/无 BOM），兼容 v1 7 列（日期,时间,类型,分类,金额,备注,记录编号）和家庭版 8 列（含「记账人」）。按记录编号自动去重，单文件上限 5MB；若任一行有误将整批回滚并列出前 20 条错误。
+            {{ t('csv.guideDesc') }}
           </template>
         </el-alert>
 
         <el-alert v-if="result" type="success" :closable="false" show-icon>
           <template #title>
-            已导入 <strong class="mono">{{ result.importedCount }}</strong> 笔，跳过重复
-            <strong class="mono">{{ result.skippedDuplicateCount }}</strong> 笔。
+            {{
+              t('csv.resultSummary', {
+                imported: result.importedCount,
+                skipped: result.skippedDuplicateCount,
+              })
+            }}
           </template>
         </el-alert>
 
@@ -147,14 +153,19 @@ async function handleImport() {
             <div class="upload-inner">
               <FileSpreadsheet :size="30" :stroke-width="1.5" class="upload-icon" />
               <div class="el-upload__text">
-                将 CSV 文件拖拽到此处，或 <em>点击选择文件</em>
+                {{ t('csv.dropText') }}<em>{{ t('csv.dropClick') }}</em>
               </div>
             </div>
             <template #tip>
               <div class="el-upload__tip">
-                仅支持 .csv 文件，单文件大小不超过 5MB
+                {{ t('csv.tip') }}
                 <span v-if="selectedFile" class="mono">
-                  （已选：{{ selectedFile.name }} · {{ (selectedFile.size / 1024).toFixed(1) }} KB）
+                  {{
+                    t('csv.selectedFile', {
+                      name: selectedFile.name,
+                      size: (selectedFile.size / 1024).toFixed(1),
+                    })
+                  }}
                 </span>
               </div>
             </template>
@@ -162,7 +173,7 @@ async function handleImport() {
         </div>
 
         <el-form v-else label-position="top">
-          <el-form-item label="粘贴 CSV 文本">
+          <el-form-item :label="t('csv.pasteLabel')">
             <el-input
               v-model="pastedCsv"
               type="textarea"
@@ -176,7 +187,7 @@ async function handleImport() {
         <div>
           <el-button type="primary" :loading="importing" @click="handleImport">
             <Upload :size="15" :stroke-width="1.75" style="margin-right: 6px" />
-            <span>{{ importing ? '校验并导入中…' : '开始导入' }}</span>
+            <span>{{ importing ? t('csv.importing') : t('csv.startImport') }}</span>
           </el-button>
         </div>
       </div>
