@@ -1,27 +1,25 @@
-# 安全漏洞报告 · Security policy
+# Security Policy
 
-## 私下报告漏洞
+## Reporting a Vulnerability Privately
 
-请登录 GitHub，使用[私密漏洞报告表单](https://github.com/jeddygong/family-finance/security/advisories/new)。也可以从仓库的 **Security → Advisories → Report a vulnerability** 进入。请勿在公开 Issue、Pull Request 或讨论中披露漏洞细节。
+Sign in to GitHub and use the [private vulnerability reporting form](https://github.com/jeddygong/family-finance/security/advisories/new), or navigate to **Security → Advisories → Report a vulnerability** in this repository. Please keep vulnerability details out of public issues, pull requests, and discussions.
 
-如果表单不可用，请在[安全公告页](https://github.com/jeddygong/family-finance/security/advisories)确认入口。仍无法访问时，可在普通 Issue 中只说明私密报告入口不可用，等待维护者回复后再私下提交。
+If the reporting form is unavailable, check the [security advisories page](https://github.com/jeddygong/family-finance/security/advisories) to confirm access. If it still cannot be reached, you may open a public issue stating only that the private reporting channel is unavailable and wait for the maintainer to follow up privately.
 
-请在自有的隔离测试实例上使用虚构数据，提供以下信息。
+## What to Include
 
-- 受影响的版本、镜像标签或提交号，部署方式及运行环境。
-- 触发条件、最少复现步骤、预期和实际结果。
-- 可能受影响的数据、用户角色及权限边界。可附脱敏后的错误提示或修复建议。
+Please reproduce the issue using synthetic data on an isolated instance you own and include:
 
-请勿提交真实账单、数据库或备份、Cookie、令牌、密码、邀请或密码重置链接。若凭据已经泄露，请先将其撤销或轮换。请勿测试他人的实例。
+- Affected version, container image tag, or commit SHA, along with your deployment method and runtime environment.
+- Trigger conditions, minimal reproduction steps, expected behavior, and observed behavior.
+- Potential impact, affected data, user roles, and permission boundaries. Redacted error logs or suggested fixes are welcome.
 
-请优先在[最新稳定版本](https://github.com/jeddygong/family-finance/releases/latest)上确认问题。旧版报告请注明具体版本。维护者会通过私密报告与提交者沟通复现和修复情况，公开前请先协调披露时间。
+## Safety Guidelines
 
-## Report a vulnerability privately
+- Never attach real financial records, databases, backups, cookies, tokens, passwords, invitation links, or password reset links.
+- If any credentials have been exposed, revoke or rotate them immediately.
+- Do not test against instances owned by other people.
 
-Sign in to GitHub and use the [private reporting form](https://github.com/jeddygong/family-finance/security/advisories/new) or open **Security → Advisories → Report a vulnerability**. Keep vulnerability details out of public issues, pull requests and discussions. If the form is missing, check [security advisories](https://github.com/jeddygong/family-finance/security/advisories). If necessary, open an issue mentioning only that the private channel is unavailable.
+## Supported Versions & Coordination
 
-Use fictional data on an isolated instance you own. Include the version or commit, deployment method, relevant roles, minimal reproduction steps, expected and observed behavior, and potential impact. Redacted errors and suggested fixes are welcome.
-
-Never attach real financial records, databases, backups, cookies, tokens, passwords, invitations or password reset links. Revoke exposed credentials promptly. Do not test other people's instances.
-
-If possible, verify the issue on the [latest stable release](https://github.com/jeddygong/family-finance/releases/latest). Identify the affected version if it is older. Use the private report to coordinate reproduction, fixes and disclosure with the maintainer.
+Whenever possible, verify the issue against the [latest stable release](https://github.com/jeddygong/family-finance/releases/latest). If the issue affects an older version, please specify which version you tested. The maintainer will coordinate reproduction, fixes, and disclosure timelines with you through the private advisory before public disclosure.
