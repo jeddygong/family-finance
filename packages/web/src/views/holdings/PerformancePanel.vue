@@ -39,7 +39,13 @@ async function load() {
     if (token === request) loading.value = false;
   }
 }
-watch(() => props.holdings, (items) => {
+watch(() => props.today, (next, previous) => {
+  if (selectedDate.value === previous) selectedDate.value = next;
+});
+watch(() => props.holdings, (items, previous) => {
+  // A price check can update its timestamp without changing any holding events.
+  if (!failed.value && previous?.length === items.length &&
+    items.every((item, i) => item.id === previous[i]?.id && item.version === previous[i]?.version)) return;
   if (selectedId.value !== 'all' && !items.some(({ id }) => id === selectedId.value)) {
     selectedId.value = 'all';
   }
@@ -64,6 +70,16 @@ const series = computed(() => {
   };
 });
 const current = computed(() => series.value.byDate.get(props.today));
+// A market close often arrives the next day in the household's time zone.
+// Keep today's coverage unchanged and link to the actual date of that close.
+const recent = computed(() => {
+  if (current.value?.dailyCount || current.value?.intervalCount) return undefined;
+  const point = series.value.trend.findLast((entry) => entry.dailyCount > 0);
+  if (point && holdings.value.some((item) =>
+    item.market?.quoteDate === point.date && item.summary.lastValuationOn === point.date,
+  )) return point;
+  return undefined;
+});
 const selected = computed(() => series.value.byDate.get(selectedDate.value));
 const month = computed(() => selectedDate.value.slice(0, 7));
 const minMonth = computed(() => series.value.trend[0]?.date.slice(0, 7) ?? props.today.slice(0, 7));
@@ -174,7 +190,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
       </div>
 
       <template v-else>
-        <div v-loading="loading" class="today row-wrap">
+        <div :aria-busy="loading" class="today row-wrap">
           <span>{{ t('performance.today') }}</span>
           <strong :class="gainClass(current?.dailyGainCents)">
             {{ current?.intervalCount && current.dailyGainCents == null ? '—' : summary(current) }}
@@ -190,6 +206,20 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
           <el-tag v-if="current?.intervalCount" size="small" type="warning" disable-transitions>
             {{ t('performance.interval') }} · {{ current.intervalCount }}
           </el-tag>
+          <button
+            v-if="recent"
+            type="button"
+            class="recent"
+            @click="selectedDate = recent.date; expanded = true"
+          >
+            <span>{{ t('quotes.recent', { date: recent.date }) }}</span>
+            <span :class="gainClass(recent.dailyGainCents)" class="mono">
+              {{ summary(recent) }}
+              <template v-if="recent.dailyReturnPct != null"> · {{ pct(recent.dailyReturnPct) }}</template>
+            </span>
+            <span v-if="partial(recent)">{{ t('performance.partial') }}</span>
+            <ChevronRight :size="14" aria-hidden="true" />
+          </button>
         </div>
 
         <div v-if="expanded" class="panel-grid">
@@ -327,6 +357,18 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
 }
 
 .today strong { font-size: 18px; }
+.recent {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem 0.45rem;
+  flex-wrap: wrap;
+  border: 0;
+  color: var(--color-accent);
+  background: transparent;
+  padding: 0;
+  font-size: 13px;
+}
+.recent:hover { text-decoration: underline; }
 .positive { color: var(--color-holding-gain-up); }
 .negative { color: var(--color-holding-gain-down); }
 .interval { color: var(--color-amber); }

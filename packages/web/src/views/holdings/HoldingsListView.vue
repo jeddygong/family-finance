@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Building2,
@@ -26,6 +26,8 @@ import {
   type HoldingInstitutionGroup,
 } from '../../api/holdings';
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
+import MarketLabel from './MarketLabel.vue';
+import MarketSummary from './MarketSummary.vue';
 import PerformancePanel from './PerformancePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
 import AmountText from '../../components/common/AmountText.vue';
@@ -66,6 +68,10 @@ type FilterKey = 'all' | HoldingType | 'settled';
 const activeFilter = ref<FilterKey>('all');
 
 const activeItems = computed(() => groups.value.flatMap((group) => group.items));
+const linkedMarket = computed(() => activeItems.value.find((item) => item.market?.mode === 'ready')?.market);
+const pricingMode = computed(() =>
+  t(!linkedMarket.value ? 'holdings.liveCalc' : linkedMarket.value.autoSync ? 'market.daily' : 'quotes.market'),
+);
 
 const allHoldings = computed(() => [...activeItems.value, ...settled.value]);
 const canBatch = computed(() => activeItems.value.some((item) => item.canEdit));
@@ -159,13 +165,18 @@ function openQuickEvent(item: EnrichedHolding, type: QuickEvent) {
 }
 
 let request = 0;
-async function loadOverview() {
+const canPoll = computed(() =>
+  !isDemo && linkedMarket.value?.autoSync === true &&
+  !eventModalOpen.value && !batchOpen.value && !modals.holdingCreateOpen && !modals.transactionOpen,
+);
+async function loadOverview(background = false) {
   const token = ++request;
   loading.value = true;
-  loadError.value = '';
+  if (!background) loadError.value = '';
   try {
     const res = await fetchHoldingsOverview();
-    if (token !== request) return;
+    if (token !== request || (background && (!canPoll.value || document.hidden))) return;
+    loadError.value = '';
     auth.setToday(res.today);
     totals.value = res.totals;
     maturingOrOverdue.value = res.attention.maturingOrOverdue;
@@ -176,12 +187,22 @@ async function loadOverview() {
       activeFilter.value = 'all';
     }
   } catch (error) {
-    if (token !== request) return;
+    if (token !== request || background) return;
     loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
   } finally {
     if (token === request) loading.value = false;
   }
 }
+
+// Only read the local ledger. The server owns provider requests and their quotas.
+watch(canPoll, (enabled, _previous, onCleanup) => {
+  if (!enabled) return;
+  const timer = window.setInterval(() => {
+    if (!document.hidden && !loading.value) void loadOverview(true);
+  }, 75_000);
+  onCleanup(() => window.clearInterval(timer));
+});
+onBeforeUnmount(() => { request++; });
 
 watch(
   () => modals.holdingsVersion,
@@ -213,7 +234,7 @@ onMounted(() => {
               <Eye v-else :size="15" :stroke-width="1.75" />
             </button>
           </div>
-          <span class="hero-pill">{{ t('holdings.liveCalc') }}</span>
+          <span class="hero-pill">{{ pricingMode }}</span>
         </div>
 
         <div class="hero-main-row">
@@ -284,7 +305,9 @@ onMounted(() => {
           </p>
           <div class="pc-title-row">
             <h1 class="page-title">{{ t('holdings.title') }}</h1>
-            <span class="pc-date-hint mono">{{ t('holdings.dateHint', { date: auth.today }) }}</span>
+            <span class="pc-date-hint mono">
+              {{ linkedMarket ? auth.today + ' · ' + pricingMode : t('holdings.dateHint', { date: auth.today }) }}
+            </span>
           </div>
         </div>
 
@@ -390,6 +413,13 @@ onMounted(() => {
       :title="localizeMessage(loadError)"
       show-icon
       :closable="false"
+    />
+
+    <MarketSummary
+      v-if="!isDemo"
+      :holdings="activeItems"
+      :loading="loading"
+      @synced="loadOverview"
     />
 
     <!-- ==================== ATTENTION BANNER ==================== -->
@@ -665,6 +695,11 @@ onMounted(() => {
                   >
                     {{ t('holdings.updatedOn', { date: row.summary.lastValueUpdatedOn }) }}
                   </span>
+                  <MarketLabel
+                    v-if="row.market && (row.symbol || linkedMarket) && row.summary.status === 'active'"
+                    :market="row.market"
+                    :valuation-date="row.summary.lastValuationOn"
+                  />
                 </div>
               </template>
             </el-table-column>
@@ -777,6 +812,12 @@ onMounted(() => {
                   {{ t('holdings.dueOn', { date: item.maturityOn }) }}
                 </span>
               </div>
+
+              <MarketLabel
+                v-if="item.market && (item.symbol || linkedMarket) && item.summary.status === 'active'"
+                :market="item.market"
+                :valuation-date="item.summary.lastValuationOn"
+              />
 
               <div class="mobile-amounts h5-metrics-strip">
                 <div class="stack-xs">

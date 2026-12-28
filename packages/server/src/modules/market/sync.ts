@@ -1,0 +1,256 @@
+import {
+  addDays, canMemberEditHolding, computeHoldingSummary, nowStampInTimeZone, quoteToValuation, replayHoldingEvents,
+  todayInTimeZone, type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult,
+  type QuoteRequest,
+} from '@family-finance/shared';
+import { eq } from 'drizzle-orm';
+import type { DatabaseClient, DbExecutor } from '../../db/client';
+import {
+  holdingEvents, marketSettings, marketStatus, type FamilyRow, type HoldingRow,
+} from '../../db/schema';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../http/errors';
+import type { AuthenticatedUser } from '../../security/auth-hook';
+import { findPrimaryFamily, findUserById } from '../auth/repository';
+import { findFamilyHolding, listFamilyUsers, touchHoldingHistory, updateHoldingEventWithOptimisticLock } from '../holdings/repository';
+import { appendHoldingEvent, familyHoldingHistories } from '../holdings/service';
+import { MarketPreferences, eligibility, instrument, quoteIdentity, readConfig, type Config, type StatusRow } from './settings';
+import { QuoteClient } from './quotes';
+import { ProviderError } from './providers';
+
+type Actor = Pick<AuthenticatedUser, 'id' | 'role' | 'familyId'>;
+type Target = {
+  holding: HoldingRow;
+  provider: MarketProviderId;
+  key: string;
+  previous?: StatusRow;
+};
+
+function editable(actor: Actor, holding: HoldingRow) {
+  return actor.familyId === holding.familyId &&
+    canMemberEditHolding({ actorUserId: actor.id, actorRole: actor.role, holding });
+}
+
+function due(previous: StatusRow | undefined, now: Date, timezone: string) {
+  if (!previous) return true;
+  const attempted = new Date(previous.lastAttemptAt);
+  const elapsed = now.getTime() - attempted.getTime();
+  // First use and catch-up after downtime do not require an open browser.
+  const local = nowStampInTimeZone(timezone, now);
+  const last = nowStampInTimeZone(timezone, attempted);
+  const date = local.slice(0, 10);
+  const slot = (local.slice(11, 16) >= '21:00' ? date : addDays(date, -1)) + 'T21:00:00';
+  if (last < slot) return true;
+  if (previous.error === 'quota') return elapsed >= 60_000;
+  if (previous.error && ['unavailable', 'no_data', 'conflict'].includes(previous.error)) {
+    return elapsed >= 60 * 60_000;
+  }
+  return false;
+}
+
+function writeStatus(db: DbExecutor, target: Target, result: MarketSyncItem, now: Date) {
+  const lastAttemptAt = now.toISOString();
+  const data = {
+    holdingId: target.holding.id, instrument: target.key, lastAttemptAt,
+    lastSuccessAt: result.error ? target.previous?.lastSuccessAt ?? null : lastAttemptAt,
+    quoteDate: result.date ?? target.previous?.quoteDate ?? null,
+    error: result.error ?? null,
+  };
+  db.insert(marketStatus).values(data).onConflictDoUpdate({ target: marketStatus.holdingId, set: data }).run();
+}
+
+function applyQuotes(
+  db: DbExecutor, family: FamilyRow, actor: Actor, target: Target,
+  request: QuoteRequest, quotes: MarketQuote[], now: Date,
+): MarketSyncItem {
+  const { holding, provider, previous } = target;
+  const holdingId = holding.id;
+  const latest = quotes.at(-1)!;
+  if (previous?.quoteDate && latest.date < previous.quoteDate) throw new ProviderError('stale');
+  const history = db.select().from(holdingEvents).where(eq(holdingEvents.holdingId, holdingId)).all();
+  const activeEvents = history.filter((row) => !row.deletedAt);
+  // Deliberately deleted observations are also respected on subsequent refreshes.
+  const marks = history.filter((row) => row.type === 'valuation');
+  const protectedDates = new Set(marks.filter((row) => !row.provider || row.deletedAt).map((row) => row.occurredOn));
+  const automatic = new Map(marks.filter((row) => row.provider && !row.deletedAt).map((row) => [row.occurredOn, row]));
+  const points = replayHoldingEvents(activeEvents, family.currency).points;
+  const firstUnits = points.find((point) => point.quantity !== null)?.date;
+  if (!firstUnits || latest.date < firstUnits) throw new ProviderError('no_data');
+  let updated = false;
+  for (const data of quotes) {
+    if (data.date < firstUnits || protectedDates.has(data.date)) continue;
+    const valuation = quoteToValuation({ ...request, date: data.date }, data);
+    if (data.provider !== provider || !valuation || data.date > request.date || Number(data.unitPrice) <= 0) {
+      throw new ProviderError('invalid_data');
+    }
+    const existing = automatic.get(data.date);
+    if (existing) {
+      if (existing.provider === provider && existing.unitPrice === valuation.unitPrice) continue;
+      // A corrected symbol or revised close may change an automatic mark. Reprice
+      // in its original sequence, with the units held at that point in time.
+      existing.unitPrice = valuation.unitPrice;
+      const replay = replayHoldingEvents(activeEvents, family.currency);
+      const adjusted = replay.events.find((row) => row.id === existing.id);
+      if (!adjusted || replay.errors.length) throw new ProviderError('invalid_data');
+      existing.amountCents = adjusted.amountCents;
+      const changed = updateHoldingEventWithOptimisticLock(db, {
+        ...existing, expectedVersion: existing.version, provider, updatedAt: now.toISOString(),
+      });
+      if (!changed) throw new ProviderError('conflict');
+      touchHoldingHistory(db, holding, actor.id, now.toISOString());
+      updated = true;
+      continue;
+    }
+    const created = appendHoldingEvent(db, {
+      holding, activeEvents, provider, actorId: actor.id, nowIso: now.toISOString(),
+      currency: family.currency, today: request.date, draft: { ...valuation, amount: '' },
+    });
+    activeEvents.push(created);
+    updated = true;
+  }
+  const manual = protectedDates.has(latest.date);
+  return { holdingId, status: updated ? 'updated' : manual ? 'manual' : 'unchanged', date: latest.date };
+}
+
+export class MarketSync {
+  readonly quotes: QuoteClient;
+  readonly settings: MarketPreferences;
+  private timer?: ReturnType<typeof setInterval>;
+  private scheduled?: Promise<void>;
+  private stopped = false;
+
+  constructor(private readonly client: DatabaseClient, private readonly clock: () => Date,
+    customUrl?: string, fetcher: typeof fetch = fetch) {
+    this.settings = new MarketPreferences(client, customUrl);
+    this.quotes = new QuoteClient(client, this.settings, fetcher);
+  }
+
+  start(reportError: () => void) {
+    const tick = () => { void this.runScheduled().catch(reportError); };
+    this.timer = setInterval(tick, 60_000);
+    this.timer.unref();
+    tick();
+  }
+
+  async stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    await this.quotes.close();
+    await this.scheduled?.catch(() => undefined);
+  }
+
+  runScheduled(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.scheduled) return this.scheduled;
+    this.scheduled = this.schedule().finally(() => { this.scheduled = undefined; });
+    return this.scheduled;
+  }
+
+  private async schedule() {
+    const { db } = this.client;
+    const family = findPrimaryFamily(db);
+    if (!family) return;
+    const config = readConfig(db, family.id);
+    if (!config.autoSync || (!config.chinaEnabled && config.globalProvider === 'off')) return;
+    const admin = listFamilyUsers(db, family.id).find((u) => u.role === 'admin' && u.status === 'active');
+    if (admin) await this.sync(family, admin, undefined, true);
+  }
+
+  async sync(family: FamilyRow, actor: Actor, holdingId?: string, automatic = false): Promise<MarketSyncResult> {
+    const { db } = this.client;
+    const config = readConfig(db, family.id);
+    const now = this.clock();
+    const today = todayInTimeZone(family.timezone, now);
+    const statuses = new Map(db.select().from(marketStatus).all().map((row) => [row.holdingId, row]));
+    if (holdingId) {
+      const row = findFamilyHolding(db, family.id, holdingId);
+      if (!row) throw new NotFoundError('理财产品不存在');
+      if (!editable(actor, row)) throw new ForbiddenError();
+    }
+    // A minute tick should not load years of events for instruments already synced.
+    const candidates = new Map<string, Target>();
+    const histories = familyHoldingHistories(db, family.id, (holding) => {
+      if ((holdingId && holdingId !== holding.id) || !editable(actor, holding)) return false;
+      const { provider } = eligibility(config, holding, family);
+      if (!provider) return false;
+      const key = instrument(provider, quoteIdentity(provider, holding), family);
+      const row = statuses.get(holding.id);
+      const previous = row?.instrument === key ? row : undefined;
+      if (automatic && !due(previous, now, family.timezone)) return false;
+      candidates.set(holding.id, { holding, provider, key, previous });
+      return true;
+    });
+    const targets: Target[] = [];
+    for (const { holding, events } of histories) {
+      const summary = computeHoldingSummary(holding, events, today, family.currency);
+      if (summary.quantity && summary.status === 'active') targets.push(candidates.get(holding.id)!);
+    }
+    if (!targets.length) return { items: [] };
+    // Give skipped instruments the first slots when a rolling budget opens up.
+    if (automatic) targets.sort((a, b) =>
+      (a.previous?.lastSuccessAt ?? '').localeCompare(b.previous?.lastSuccessAt ?? ''));
+    const items: MarketSyncItem[] = [];
+    // One fetch per instrument, including failed requests. Limit simultaneous connections.
+    const groups = new Map<string, Target[]>();
+    for (const target of targets) {
+      const group = groups.get(target.key) ?? [];
+      group.push(target);
+      groups.set(target.key, group);
+    }
+    const queue = groups.values();
+    const worker = async () => {
+      for (const group of queue) {
+        if (this.stopped) break;
+        items.push(...await this.refreshGroup(group, family, config, actor, today));
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (!this.stopped && readConfig(db, family.id).version === config.version) {
+      db.update(marketSettings).set({ lastSyncAt: this.clock().toISOString() })
+        .where(eq(marketSettings.familyId, family.id)).run();
+    }
+    return { items };
+  }
+
+  private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string) {
+    const { holding, provider } = group[0]!;
+    const request = { ...quoteIdentity(provider, holding), currency: family.currency, date: today };
+    const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
+    const current = (db: DbExecutor, target: Target) => {
+      const row = findFamilyHolding(db, family.id, target.holding.id);
+      const user = findUserById(db, actor.id);
+      return readConfig(db, family.id).version === config.version && row && row.version === target.holding.version &&
+        user?.status === 'active' && editable(user, row);
+    };
+    let data: Awaited<ReturnType<QuoteClient['get']>> | undefined;
+    let failure: MarketSyncItem['error'];
+    try {
+      if (group.some((target) => current(this.client.db, target))) {
+        data = await this.quotes.get(family, config, provider, request, this.clock());
+      }
+    } catch (e) {
+      failure = e instanceof ProviderError ? e.code : 'unavailable';
+    }
+    return group.map((target): MarketSyncItem => {
+      const id = target.holding.id;
+      if (this.stopped || !current(this.client.db, target)) return conflict(id);
+      const now = this.clock();
+      if (data) {
+        try {
+          // Never hold a database lock across a network request. Commit prices
+          // and status together only if ownership, settings and version still match.
+          return this.client.transactionImmediate((tx) => {
+            if (!current(tx, target)) return conflict(id);
+            const result = applyQuotes(tx, family, actor, target, request, data.quotes, now);
+            writeStatus(tx, target, result, now);
+            return { ...result, cached: data.cached };
+          });
+        } catch (e) {
+          failure = e instanceof ProviderError ? e.code : e instanceof ValidationError ? 'invalid_data' : 'conflict';
+        }
+      }
+      const result: MarketSyncItem = { holdingId: id, status: 'failed', error: failure ?? 'conflict' };
+      writeStatus(this.client.db, target, result, now);
+      return result;
+    });
+  }
+}

@@ -22,11 +22,13 @@ import { ApiError } from '../../api/client';
 import { updateFamilyInfo } from '../../api/family';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import LanguageToggle from '../../components/common/LanguageToggle.vue';
+import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
 import { currencyLabel, timeZoneOptions } from '../../i18n/preferences';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
+import MarketSettingsPanel from './MarketSettingsPanel.vue';
 
 const router = useRouter();
 const auth = useAuthStore();
@@ -202,6 +204,8 @@ async function handleLogout() {
         </RouterLink>
       </div>
     </section>
+
+    <MarketSettingsPanel v-if="auth.isAdmin && !isDemo" />
 
     <div class="settings-grid">
       <!-- Family Info -->

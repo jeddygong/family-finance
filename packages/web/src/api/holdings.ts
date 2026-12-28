@@ -2,8 +2,10 @@ import type {
   HoldingComputedSummary,
   HoldingReturnPoint,
   HoldingEventType,
+  HoldingMarketStatus,
   HoldingType,
   InstitutionRecord,
+  MarketProviderId,
   MemberStatus,
 } from '@family-finance/shared';
 import { apiRequest } from './client';
@@ -13,6 +15,7 @@ export interface InstitutionItem extends InstitutionRecord {
 }
 
 export interface EnrichedHolding {
+  market?: HoldingMarketStatus;
   symbol: string;
   exchange: string;
   id: string;
@@ -36,6 +39,7 @@ export interface EnrichedHolding {
 }
 
 export interface EnrichedHoldingEvent {
+  provider?: MarketProviderId | null;
   quantity: string | null;
   unitPrice: string | null;
   deletedAt?: string | null;

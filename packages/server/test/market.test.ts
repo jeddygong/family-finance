@@ -1,0 +1,338 @@
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+import { marketSettings } from '../src/db/schema';
+import { createTestApp } from './helpers/create-test-app';
+import { createSessionClient, setupAdminAndMember, type SessionClient } from './helpers/api-client';
+
+const settings = '/api/market/settings';
+const probe = '/api/market/test';
+const sync = '/api/market/sync';
+const endpoint = 'https://example.org/quotes';
+const enabled = { version: 0, globalProvider: 'custom', chinaEnabled: false, autoSync: true };
+const apps: FastifyInstance[] = [];
+const dirs: string[] = [];
+
+function save(client: SessionClient, payload: object) {
+  return client.request({ method: 'PUT', url: settings, payload });
+}
+
+async function fixture(databasePath = ':memory:', customUrl = endpoint) {
+  const clock = { now: new Date('2026-05-08T12:30:00.000Z') };
+  const calls: { url: URL; headers: Headers }[] = [];
+  const scenario = {
+    respond: async (url: URL) => Response.json(['07', '08'].map((day) => ({
+      ...Object.fromEntries(url.searchParams), date: '2026-05-' + day, kind: 'close',
+      unitPrice: day === '07' ? '10.50' : '11.00',
+    }))),
+  };
+  const app = await createTestApp({
+    now: () => clock.now,
+    env: { MARKET_CUSTOM_URL: customUrl, DATABASE_PATH: databasePath },
+    marketFetch: async (input, init) => {
+      const url = new URL(input.toString());
+      calls.push({ url, headers: new Headers(init?.headers) });
+      return scenario.respond(url);
+    },
+  });
+  apps.push(app);
+  return { app, clock, calls, scenario };
+}
+
+async function household() {
+  const data = await fixture();
+  const { admin, member, institutions } = await setupAdminAndMember(data.app);
+  async function create(extra: object = {}) {
+    const res = await admin.post('/api/holdings', {
+      institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-06',
+      type: 'stock', name: 'Private name', symbol: 'TEST', initialQuantity: '100',
+      initialAmount: '1000', note: 'Private note', ...extra,
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json().holding.id as string;
+  }
+  const detail = async (id: string) => (await admin.get('/api/holdings/' + id)).json();
+  return { ...data, admin, member, create, detail };
+}
+
+afterEach(async () => {
+  while (apps.length) await apps.pop()!.close();
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe('market connections', () => {
+  it('keeps setup offline, restricts configuration to admins and enforces permissions on held assets', async () => {
+    const { admin, member, calls, app, create, detail } = await household();
+    const holdingId = await create();
+    expect((await admin.get(settings)).json()).toMatchObject({
+      globalProvider: 'off', chinaEnabled: false, version: 0, keys: { custom: false, twelve: false, alpha: false },
+    });
+    expect((await member.get(settings)).statusCode).toBe(403);
+    expect((await save(member, enabled)).statusCode).toBe(403);
+    expect((await member.post(probe, { provider: 'custom' })).statusCode).toBe(403);
+    expect((await createSessionClient(app).post(sync, {})).statusCode).toBe(401);
+    expect((await admin.post(sync, {})).json()).toEqual({ items: [] });
+    await app.market.runScheduled();
+    expect((await detail(holdingId)).holding.market.mode).toBe('off');
+    expect((await save(admin, { ...enabled, customUrl: 'https://other.example.org' })).statusCode).toBe(400);
+    expect((await save(admin, { ...enabled, globalProvider: 'yahoo' })).statusCode).toBe(400);
+    expect((await admin.post(probe, { provider: 'yahoo' })).statusCode).toBe(400);
+    expect((await save(admin, { ...enabled, globalProvider: 'twelve' })).statusCode).toBe(400);
+    expect((await save(admin, { ...enabled, globalProvider: 'alpha' })).statusCode).toBe(400);
+    expect((await save(admin, enabled)).statusCode).toBe(200);
+    expect((await save(admin, enabled)).statusCode).toBe(409);
+    expect((await member.post(sync, { holdingId })).statusCode).toBe(403);
+    expect((await member.post(sync, {})).json()).toEqual({ items: [] });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('stores API keys encrypted across restarts, supports testing drafts, clearing and initial gain colors', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ff-market-'));
+    dirs.push(dir);
+    const path = join(dir, 'local.db');
+    const { app, calls } = await fixture(path);
+    const admin = createSessionClient(app);
+    const setup = await admin.post('/api/setup', {
+      familyName: 'Ledger', nickname: 'Alex', email: 'me@example.org', password: 'Test1234!',
+      currency: 'USD', gainColor: 'green-up',
+    });
+    expect(setup.json().preferences.gainColor).toBe('green-up');
+    expect((await save(admin, { ...enabled, chinaEnabled: true })).statusCode).toBe(400);
+    const key = 'fixture-secret-value';
+    const response = await save(admin, { ...enabled, keys: { custom: key } });
+    expect(response.json()).toMatchObject({ version: 1, keys: { custom: true } });
+    expect(response.body).not.toContain(key);
+    expect(app.dbClient.db.select().from(marketSettings).get()?.credentials.custom).not.toContain(key);
+    expect(statSync(path + '.market.key').mode & 0o777).toBe(0o600);
+    const test = await admin.post(probe, { provider: 'custom', apiKey: 'unsaved' });
+    expect(test.json()).toMatchObject({ ok: true, date: '2026-05-08' });
+    expect(calls[0]?.headers.get('authorization')).toBe('Bearer unsaved');
+    expect(app.dbClient.sqlite.prepare('SELECT id FROM holding_events').all()).toHaveLength(0);
+    await apps.pop()!.close();
+    const next = await fixture(path);
+    const again = createSessionClient(next.app, admin.cookieHeader);
+    expect((await again.post(probe, { provider: 'custom' })).json().ok).toBe(true);
+    expect(next.calls[0]?.headers.get('authorization')).toBe('Bearer ' + key);
+    expect((await again.get(settings)).json().quotas.custom.used).toBe(2);
+    expect((await save(again, { ...enabled, version: 1, keys: { custom: null } })).json().keys.custom).toBe(false);
+    await again.post(probe, { provider: 'custom' });
+    expect(next.calls[1]?.headers.has('authorization')).toBe(false);
+  });
+
+  it('counts failures and tests against a shared minute and rolling daily budget', async () => {
+    const { admin, calls, clock, scenario } = await household();
+    scenario.respond = async () => { throw new Error('do-not-echo'); };
+    const attempt = async () => (await admin.post(probe, { provider: 'alpha', apiKey: 'example' })).json();
+    for (let batch = 0; batch < 5; batch++) {
+      for (let i = 0; i < 5; i++) expect(await attempt()).toEqual({ ok: false, error: 'unavailable' });
+      expect(await attempt()).toEqual({ ok: false, error: 'quota' });
+      clock.now = new Date(clock.now.getTime() + 61000);
+    }
+    expect(await attempt()).toEqual({ ok: false, error: 'quota' });
+    expect(calls).toHaveLength(25);
+    clock.now = new Date(clock.now.getTime() + 86400000);
+    expect(await attempt()).toEqual({ ok: false, error: 'unavailable' });
+  });
+});
+
+describe('confirmed market valuations', () => {
+  it('distinguishes a Shenzhen stock and a mutual fund with identical numeric symbols', async () => {
+    const { admin, create, detail, calls, scenario } = await household();
+    const stock = await create({ type: 'stock', symbol: '000001' });
+    const fund = await create({ type: 'fund', symbol: '000001' });
+    await save(admin, { ...enabled, chinaEnabled: true, globalProvider: 'off' });
+    scenario.respond = async (url) => url.hostname === 'fund.eastmoney.com'
+      ? new Response('var fS_code="000001";var fS_name="基金";var Data_netWorthTrend=' +
+        JSON.stringify([{ x: Date.parse('2026-05-08T00:00:00+08:00'), y: 1.09 }]) + ';')
+      : Response.json({ data: { code: '000001', market: 0, klines: ['2026-05-08,10.32,10.40'] } });
+    await admin.post(sync, {});
+    await admin.post(sync, {});
+    expect(calls).toHaveLength(2);
+    expect((await detail(stock)).summary.currentMarketCents).toBe(104000);
+    expect((await detail(fund)).summary.currentMarketCents).toBe(10900);
+  });
+
+  it('coalesces symbols, uses historical units, protects manual values, and keeps cached prices on failure', async () => {
+    const { admin, create, detail, clock, scenario, calls } = await household();
+    const first = await create();
+    const second = await create({ initialQuantity: '200' });
+    const manual = await create({ symbol: '' });
+    const missing = await create({ initialQuantity: undefined });
+    const settled = await create();
+    await admin.post('/api/holdings/' + settled + '/events', { type: 'redeem_all', amount: '1000' });
+    await admin.post('/api/holdings/' + first + '/events', { type: 'buy_more', amount: '200', quantity: '20' });
+    await admin.post('/api/holdings/' + second + '/events', { type: 'valuation', amount: '2001' });
+    expect((await save(admin, enabled)).statusCode).toBe(200);
+    expect((await detail(manual)).holding.market.mode).toBe('manual');
+    expect((await detail(missing)).holding.market.mode).toBe('missing_units');
+    const run = (await admin.post(sync, {})).json();
+    expect(run.items).toHaveLength(2);
+    expect(calls).toHaveLength(1);
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({
+      symbol: 'TEST', exchange: '', currency: 'CNY', date: '2026-05-08',
+    });
+    const after = await detail(first);
+    expect(after.holding.market).toMatchObject({ provider: 'custom', quoteDate: '2026-05-08', error: null });
+    expect(after.summary).toMatchObject({ currentMarketCents: 132000, dailyGainCents: 7000, quantity: '120' });
+    expect(after.events[0]).toMatchObject({ provider: 'custom', unitPrice: '11.00' });
+    expect((await detail(second)).summary.currentMarketCents).toBe(200100);
+    const again = (await admin.post(sync, { holdingId: first })).json();
+    expect(again.items[0]).toMatchObject({ status: 'unchanged', cached: true });
+    expect((await detail(first)).events).toEqual(after.events);
+    expect(calls).toHaveLength(1);
+    clock.now = new Date('2026-05-08T13:00:00Z');
+    scenario.respond = async () => new Response('error', { status: 503 });
+    const failed = await admin.post(sync, { holdingId: first });
+    expect(failed.json().items[0].error).toBe('unavailable');
+    const state = await detail(first);
+    expect(state.events).toEqual(after.events);
+    expect(state.holding.market).toMatchObject({
+      error: 'unavailable', lastSuccessAt: '2026-05-08T12:30:00.000Z', quoteDate: '2026-05-08',
+    });
+    const mark = state.events[0];
+    await admin.patch('/api/holdings/' + first + '/events/' + mark.id, { amount: '1299', version: mark.version });
+    expect((await detail(first)).events[0]).toMatchObject({ provider: null, amountCents: 129900 });
+  });
+
+  it('runs initial and daily checks in household time, skips manual-only accounts and supports opt-out', async () => {
+    const { admin, create, detail, app, calls, clock, scenario } = await household();
+    const holdingId = await create({ type: 'fund', symbol: '000001' });
+    const input = { ...enabled, globalProvider: 'off', chinaEnabled: true };
+    await save(admin, input);
+    scenario.respond = async () => new Response('var fS_code="000001";var fS_name="基金";var Data_netWorthTrend=' +
+      JSON.stringify([{ x: Date.parse('2026-05-07T00:00:00+08:00'), y: 10.12 }]) + ';');
+    await Promise.all([app.market.runScheduled(), app.market.runScheduled()]);
+    expect((await detail(holdingId)).summary).toMatchObject({ currentMarketCents: 101200, dailyGainCents: null });
+    expect(calls[0]?.url.hostname).toBe('fund.eastmoney.com');
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(1);
+    clock.now = new Date('2026-05-08T13:00:00Z');
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(2);
+    expect((await detail(holdingId)).events).toHaveLength(2);
+    await save(admin, { ...input, version: 1, autoSync: false });
+    clock.now = new Date('2026-05-09T13:00:00Z');
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(2);
+    await admin.post(sync, {});
+    expect(calls).toHaveLength(3);
+  });
+
+  it('catches up after a missed evening without rerunning a completed slot', async () => {
+    const { admin, create, app, calls, clock } = await household();
+    await create();
+    await save(admin, enabled);
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(1);
+    // Last check was 20:30 in Shanghai. Restart at 08:30 the next morning.
+    clock.now = new Date('2026-05-09T00:30:00Z');
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(2);
+    clock.now = new Date('2026-05-09T02:30:00Z');
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('gives unserved instruments priority when the previous minute exhausted the budget', async () => {
+    const { admin, create, app, calls, clock, scenario } = await household();
+    for (let i = 0; i < 11; i++) await create({ type: 'fund', symbol: String(100000 + i) });
+    scenario.respond = async (url) => {
+      const symbol = url.pathname.split('/').at(-1)!.slice(0, 6);
+      return new Response('var fS_code="' + symbol + '";var fS_name="基金";var Data_netWorthTrend=' +
+        JSON.stringify([{ x: Date.parse('2026-05-08T00:00:00+08:00'), y: 1.09 }]) + ';');
+    };
+    await save(admin, { ...enabled, globalProvider: 'off', chinaEnabled: true });
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(10);
+    const previous = new Set(calls.map(({ url }) => url.href));
+    clock.now = new Date('2026-05-08T13:00:00Z');
+    await app.market.runScheduled();
+    expect(previous.has(calls[10]!.url.href)).toBe(false);
+    expect(new Set(calls.map(({ url }) => url.href)).size).toBe(11);
+  });
+
+  it('rejects stale, mismatched and unsafe quotes without producing a partial ledger update', async () => {
+    const { admin, create, scenario, detail } = await household();
+    const holdingId = await create();
+    await save(admin, enabled);
+    const base = { symbol: 'TEST', exchange: '', date: '2026-05-08', currency: 'CNY', kind: 'nav', unitPrice: '1' };
+    for (const [override, error] of [
+      [{ currency: 'EUR' }, 'currency'], [{ date: '2026-04-20' }, 'stale'],
+      [{ kind: 'estimate' }, 'invalid_data'], [{ unitPrice: '99999999999' }, 'invalid_data'],
+    ] as const) {
+      scenario.respond = async () => Response.json([{ ...base, date: '2026-05-07' }, { ...base, ...override }]
+        .filter((row) => error !== 'stale' || row.date === '2026-04-20'));
+      const result = await admin.post(sync, { holdingId });
+      expect(result.json().items[0].error).toBe(error);
+      expect((await detail(holdingId)).events).toHaveLength(1);
+    }
+  });
+
+  it('refreshes corrected symbols in place and never re-creates deleted price events', async () => {
+    const { admin, create, detail, scenario } = await household();
+    const holdingId = await create();
+    await save(admin, enabled);
+    await admin.post(sync, {});
+    const before = await detail(holdingId);
+    const base = '/api/holdings/' + holdingId;
+    const patch = await admin.patch(base, { version: before.holding.version, symbol: 'ABC' });
+    expect(patch.statusCode).toBe(200);
+    scenario.respond = async (url) => Response.json({
+      ...Object.fromEntries(url.searchParams), unitPrice: '15.50', kind: 'close',
+    });
+    expect((await admin.post(sync, {})).json().items[0].status).toBe('updated');
+    const updated = await detail(holdingId);
+    expect(updated.events[0]).toMatchObject({ id: before.events[0].id, amountCents: 155000, provider: 'custom' });
+    expect(updated.holding.version).toBeGreaterThan(before.holding.version);
+    await admin.delete(base + '/events/' + updated.events[0].id);
+    await admin.post(sync, {});
+    expect((await detail(holdingId)).events).toHaveLength(before.events.length - 1);
+  });
+
+  it('does not recycle a custom endpoint credential or cache after the host changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ff-market-'));
+    dirs.push(dir);
+    const path = join(dir, 'local.db');
+    const { app } = await fixture(path);
+    const { admin, institutions } = await setupAdminAndMember(app);
+    const holding = await admin.post('/api/holdings', {
+      name: 'Sample', institutionId: institutions[0]!.id, initialAmount: '100',
+      symbol: 'ABC', initialQuantity: '10', type: 'stock', firstBoughtOn: '2026-05-01',
+    });
+    await save(admin, { ...enabled, keys: { custom: 'test-secret' } });
+    const payload = { holdingId: holding.json().holding.id };
+    expect((await admin.post(sync, payload)).json().items[0].status).toBe('updated');
+    await apps.pop()!.close();
+    const next = await fixture(path, 'https://different.example.org');
+    const again = createSessionClient(next.app, admin.cookieHeader);
+    expect((await again.post(sync, payload)).json().items[0].error).toBe('invalid_key');
+    expect(next.calls).toHaveLength(0);
+    expect((await save(again, { ...enabled, version: 1, keys: { custom: null } })).statusCode).toBe(200);
+    await again.post(sync, payload);
+    expect(next.calls[0]?.url.hostname).toBe('different.example.org');
+    expect(next.calls[0]?.headers.has('authorization')).toBe(false);
+  });
+
+  it('does not post a stale response after a concurrent edit or settings change', async () => {
+    const { admin, create, scenario, detail } = await household();
+    const holdingId = await create();
+    await save(admin, enabled);
+    const original = scenario.respond;
+    scenario.respond = async (url) => {
+      const { holding } = await detail(holdingId);
+      await admin.patch('/api/holdings/' + holdingId, { version: holding.version, symbol: 'CHANGED' });
+      return original(url);
+    };
+    const run = () => admin.post(sync, { holdingId });
+    expect((await run()).json().items[0].error).toBe('conflict');
+    expect((await detail(holdingId)).events).toHaveLength(1);
+    scenario.respond = async (url) => {
+      await save(admin, { ...enabled, version: 1, globalProvider: 'off' });
+      return original(url);
+    };
+    expect((await run()).json().items[0].error).toBe('conflict');
+    expect((await detail(holdingId)).events).toHaveLength(1);
+  });
+});

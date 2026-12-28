@@ -51,6 +51,7 @@ export function fetchBootstrap(): Promise<BootstrapResponse> {
 }
 
 export interface FamilySetupInput {
+  gainColor?: GainColor;
   familyName: string;
   timezone: string;
   currency: CurrencyCode;

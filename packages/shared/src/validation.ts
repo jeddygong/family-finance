@@ -249,6 +249,7 @@ export const currencySchema = zod.enum(CURRENCY_CODES);
 export const gainColorSchema = zod.enum(GAIN_COLORS);
 
 export const familyInitInputSchema = zod.object({
+  gainColor: gainColorSchema.optional(),
   currency: currencySchema.optional(),
   institutionPreset: zod.enum(INSTITUTION_PRESET_KEYS).optional(),
   familyName: zod

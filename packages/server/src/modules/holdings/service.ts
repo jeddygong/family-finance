@@ -46,6 +46,7 @@ import {
   isWithinRestoreGrace,
 } from '../common';
 import * as holdingsRepo from './repository';
+import { statusReader } from '../market/settings';
 
 const amountInputSchema = zod.union([zod.string(), zod.number()]).transform((value) =>
   typeof value === 'number' ? String(value) : value,
@@ -195,6 +196,7 @@ function enrichHoldingEvent(
     amountCents: event.amountCents,
     quantity: event.quantity ?? null,
     unitPrice: event.unitPrice ?? null,
+    provider: event.provider ?? null,
     occurredOn: event.occurredOn,
     seq: event.seq,
     createdBy: event.createdBy,
@@ -364,8 +366,9 @@ export function deleteInstitution(
   return { ok: true };
 }
 
-function familyHoldingHistories(db: DbExecutor, familyId: string) {
-  const activeHoldings = holdingsRepo.listActiveFamilyHoldings(db, familyId);
+export function familyHoldingHistories(db: DbExecutor, familyId: string, include?: (row: HoldingRow) => boolean) {
+  const all = holdingsRepo.listActiveFamilyHoldings(db, familyId);
+  const activeHoldings = include ? all.filter(include) : all;
   const allEvents = holdingsRepo.listActiveEventsForHoldings(
     db,
     activeHoldings.map((item) => item.id),
@@ -411,9 +414,13 @@ export function listHoldingsOverview(
   );
 
   const histories = familyHoldingHistories(dbClient.db, family.id);
+  const readMarket = statusReader(dbClient.db, family);
   const enrichedAll = histories.map(({ holding, events }) => {
     const summary = computeHoldingSummary(holding, events, today, family.currency);
-    return enrichHolding(holding, summary, institutionsById, usersById, authContext.user);
+    return {
+      ...enrichHolding(holding, summary, institutionsById, usersById, authContext.user),
+      market: readMarket(holding, summary),
+    };
   });
 
   const totals = sumActiveHoldingsOverview(enrichedAll.map((item) => item.summary));
@@ -521,7 +528,10 @@ export function getHoldingDetail(
 
   return {
     today,
-    holding: enrichHolding(holding, summary, institutionsById, usersById, authContext.user),
+    holding: {
+      ...enrichHolding(holding, summary, institutionsById, usersById, authContext.user),
+      market: statusReader(dbClient.db, family)(holding, summary),
+    },
     summary,
     events: orderedEvents,
   };
@@ -867,7 +877,7 @@ function repriceHistory(
   return amounts;
 }
 
-function appendHoldingEvent(
+export function appendHoldingEvent(
   tx: DbExecutor,
   options: {
     id?: string;
@@ -879,6 +889,7 @@ function appendHoldingEvent(
     actorId: string;
     nowIso: string;
     initial?: boolean;
+    provider?: HoldingEventRow['provider'];
   },
 ) {
   const { holding, activeEvents, draft, currency, today, actorId, nowIso } = options;
@@ -896,6 +907,7 @@ function appendHoldingEvent(
     amountCents: draft.unitPrice ? 0 : toCents(normalizeAmountText(draft.amount)),
     quantity: draft.quantity ?? null,
     unitPrice: draft.unitPrice ?? null,
+    provider: options.provider ?? null,
     occurredOn: draft.occurredOn,
     seq: holdingsRepo.getMaxEventSeqForHolding(tx, holding.id) + 1,
     createdBy: actorId,
@@ -1101,6 +1113,8 @@ export function updateHoldingEvent(
       amountCents: amounts.get(eventId)!,
       quantity,
       unitPrice,
+      // A member has taken responsibility for the value, including after a date edit.
+      provider: null,
       updatedAt: nowIso,
     });
     if (!updated) throw new ConflictError();

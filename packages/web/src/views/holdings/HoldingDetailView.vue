@@ -11,6 +11,8 @@ import {
   type HoldingType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
+import { isDemo } from '../../demo-mode';
+import MarketSummary from './MarketSummary.vue';
 import {
   deleteHolding,
   deleteHoldingEvent,
@@ -67,9 +69,22 @@ const pointsByDay = computed(() => {
   return new Map(points.map((point) => [point.date, point]));
 });
 const todayPoint = computed(() => pointsByDay.value.get(auth.today));
-const interval = computed(() => todayPoint.value?.kind === 'interval' ? todayPoint.value : null);
-const todayGain = computed(() => interval.value?.gainCents ?? summary.value?.dailyGainCents);
-const todayRate = computed(() => interval.value?.returnPct ?? summary.value?.dailyReturnPct);
+const gainPoint = computed(() => {
+  if (todayPoint.value?.gainCents != null) return todayPoint.value;
+  const date = holding.value?.market?.quoteDate;
+  if (date && date === summary.value?.lastValuationOn && summary.value.status === 'active') {
+    return pointsByDay.value.get(date);
+  }
+  return undefined;
+});
+const interval = computed(() => gainPoint.value?.kind === 'interval');
+const gainLabel = computed(() => {
+  if (interval.value) return t('performance.interval');
+  const point = gainPoint.value;
+  return point?.kind === 'daily' && point.date < auth.today
+    ? t('quotes.recent', { date: point.date })
+    : t('performance.today');
+});
 const pctFormat = computed(() => new Intl.NumberFormat(locale.value, {
   style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2,
 }));
@@ -302,18 +317,16 @@ onMounted(() => {
           <span class="field-hint mono">{{ summary.settledOn ?? summary.lastValueUpdatedOn }}</span>
         </div>
         <div class="metric-card">
-          <span class="metric-label">
-            {{ t(interval ? 'performance.interval' : 'performance.today') }}
-          </span>
-          <template v-if="todayGain != null">
-            <AmountText :cents="todayGain" mode="holding-gain" class="metric-value" />
+          <span class="metric-label">{{ gainLabel }}</span>
+          <template v-if="gainPoint?.gainCents != null">
+            <AmountText :cents="gainPoint.gainCents" mode="holding-gain" class="metric-value" />
             <div class="row-wrap field-hint">
-              <span v-if="todayRate != null">
+              <span v-if="gainPoint.returnPct != null">
                 {{ t(interval ? 'position.intervalRate' : 'performance.rate') }}
-                <span class="mono">{{ formatRate(todayRate) }}</span>
+                <span class="mono">{{ formatRate(gainPoint.returnPct) }}</span>
               </span>
               <span v-if="interval" class="field-hint">
-                {{ interval.fromDate }} – {{ interval.date }}
+                {{ gainPoint.fromDate }} – {{ gainPoint.date }}
               </span>
             </div>
           </template>
@@ -339,6 +352,14 @@ onMounted(() => {
           <span class="field-hint">{{ t('position.inGain') }}</span>
         </div>
       </div>
+
+      <MarketSummary
+        v-if="!isDemo && summary.status === 'active'"
+        :holdings="[holding]"
+        :loading="loading"
+        detail
+        @synced="loadDetail"
+      />
 
       <!-- Quick Action Bar -->
       <el-card v-if="holding.canEdit && summary.status === 'active'" shadow="never">
@@ -430,7 +451,10 @@ onMounted(() => {
               <tr v-for="{ event, point } in history" :key="event.id">
                 <td class="event-date">
                   <span class="mono">{{ event.occurredOn }}</span>
-                  <span class="field-hint">
+                  <span v-if="event.provider" class="field-hint">
+                    {{ t('quotes.autoHistory', { provider: t(`market.provider.${event.provider}`) }) }}
+                  </span>
+                  <span v-else class="field-hint">
                     {{ demoAwareLabel(event.createdByNickname)
                     }}{{ event.createdByStatus === 'removed' ? t('common.removedSuffix') : '' }}
                   </span>
@@ -562,7 +586,11 @@ onMounted(() => {
             </el-form-item>
           </div>
 
-          <HoldingInstrumentFields v-model:symbol="infoForm.symbol" v-model:exchange="infoForm.exchange" />
+          <HoldingInstrumentFields
+            v-model:symbol="infoForm.symbol"
+            v-model:exchange="infoForm.exchange"
+            :type="infoForm.type"
+          />
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>
             <el-select v-model="infoForm.ownerUserId" style="width: 100%">

@@ -3,7 +3,9 @@ import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   CURRENCY_CODES,
+  DEFAULT_GAIN_COLOR,
   DEFAULT_TIMEZONE,
+  GAIN_COLORS,
   INSTITUTION_PRESET_KEYS,
   INSTITUTION_PRESETS,
   MAX_PASSWORD_LENGTH,
@@ -30,6 +32,7 @@ const form = reactive({
   familyName: '',
   timezone: browserTimeZone,
   currency: '',
+  gainColor: DEFAULT_GAIN_COLOR,
   institutionPreset: 'none' as InstitutionPreset,
   nickname: '',
   email: '',
@@ -66,6 +69,7 @@ async function handleSubmit() {
     familyName: form.familyName,
     timezone: form.timezone,
     currency: form.currency,
+    gainColor: form.gainColor,
     institutionPreset: form.institutionPreset,
     nickname: form.nickname,
     email: form.email,
@@ -168,8 +172,25 @@ async function handleSubmit() {
             <p class="field-hint">{{ t('preferences.fixedCurrency') }}</p>
           </el-form-item>
 
-          <el-form-item :label="t('preferences.preset')" :error="fieldErrors.institutionPreset">
-            <el-select v-model="form.institutionPreset">
+          <el-form-item :label="t('preferences.gainColor')">
+            <el-select v-model="form.gainColor">
+              <el-option
+                v-for="option in GAIN_COLORS"
+                :key="option"
+                :value="option"
+                :label="t(option === 'red-up' ? 'preferences.redUp' : 'preferences.greenUp')"
+              />
+            </el-select>
+            <p class="field-hint">{{ t('preferences.gainHint') }}</p>
+          </el-form-item>
+        </div>
+
+        <details class="setup-presets">
+          <summary>
+            {{ t('preferences.preset') }} · {{ presets.find((p) => p.value === form.institutionPreset)?.label }}
+          </summary>
+          <el-form-item :error="fieldErrors.institutionPreset">
+            <el-select v-model="form.institutionPreset" :aria-label="t('preferences.preset')">
               <el-option
                 v-for="option in presets"
                 :key="option.value"
@@ -179,7 +200,7 @@ async function handleSubmit() {
             </el-select>
             <p class="field-hint" aria-live="polite">{{ presetHint }}</p>
           </el-form-item>
-        </div>
+        </details>
 
         <div class="form-grid form-grid-2">
           <el-form-item :label="t('auth.adminNickname')" required :error="fieldErrors.nickname">
@@ -253,6 +274,20 @@ async function handleSubmit() {
 .auth-card .field-hint {
   margin: 0.35rem 0 0;
   line-height: 1.45;
+}
+
+.setup-presets {
+  margin-bottom: 1.2rem;
+}
+
+.setup-presets summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--color-accent);
+}
+
+.setup-presets[open] summary {
+  margin-bottom: 0.6rem;
 }
 
 @media (max-width: 800px) {

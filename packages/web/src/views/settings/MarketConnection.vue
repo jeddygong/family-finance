@@ -1,0 +1,43 @@
+<script setup lang="ts">
+import type { MarketQuota, MarketTestResult } from '@family-finance/shared';
+import { PlugZap } from 'lucide-vue-next';
+import { useI18n } from '../../i18n';
+
+defineProps<{
+  quota: MarketQuota;
+  disabled: boolean;
+  testing: boolean;
+  result?: MarketTestResult;
+}>();
+defineEmits<{ test: [] }>();
+const { t } = useI18n();
+</script>
+
+<template>
+  <div class="stack-xs">
+    <div class="row-wrap">
+      <el-button plain :disabled="disabled" :loading="testing" @click="$emit('test')">
+        <PlugZap v-if="!testing" :size="15" style="margin-right: 5px" />
+        {{ t('market.test') }}
+      </el-button>
+      <span class="field-hint" :class="{ exhausted: quota.used >= quota.limit }">
+        {{ t('market.quota', { used: quota.used, limit: quota.limit, perMinute: quota.perMinute }) }}
+      </span>
+    </div>
+    <div v-if="result" role="status" class="result" :class="{ success: result.ok }">
+      <template v-if="result.ok">
+        {{ t('market.testOk') }}
+        <span v-if="result.symbol" class="mono">
+          · {{ result.symbol }} {{ result.unitPrice }} {{ result.currency }} · {{ result.date }}
+        </span>
+      </template>
+      <template v-else>{{ t(`market.error.${result.error ?? 'unavailable'}`) }}</template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.exhausted { color: var(--color-amber); }
+.result { font-size: 13px; color: var(--color-rose-deep); }
+.success { color: var(--color-emerald); }
+</style>

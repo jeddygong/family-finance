@@ -286,6 +286,17 @@ async function save() {
           </el-input>
         </el-form-item>
 
+        <p v-if="type === 'valuation' && holding.market?.mode === 'ready'" class="field-hint">
+          {{ t('quotes.priority') }}
+        </p>
+        <el-button
+          v-if="type === 'valuation' && !editing && !byUnit && !amount.trim() && holding.market?.mode === 'missing_units'"
+          link
+          type="primary"
+          @click="unitsMode = true"
+        >
+          {{ t('quotes.unitPrompt') }}
+        </el-button>
         <p v-if="type === 'dividend'" class="field-hint">{{ t('position.dividendNote') }}</p>
         <p v-if="type === 'redeem_all'" class="field-hint">{{ t('position.fullRedemption') }}</p>
         <el-alert

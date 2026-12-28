@@ -37,3 +37,66 @@ export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | nul
     unitPrice: quote.unitPrice.trim(),
   };
 }
+
+export const MARKET_PROVIDERS = ['eastmoney', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
+export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
+export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney'> | 'off';
+export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'no_data' | 'currency'
+  | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict';
+export type MarketKeyProvider = 'twelve' | 'alpha' | 'custom';
+export interface MarketQuota {
+  used: number;
+  limit: number;
+  perMinute: number;
+}
+export interface MarketSettings {
+  chinaEnabled: boolean;
+  globalProvider: GlobalProvider;
+  autoSync: boolean;
+  customAvailable: boolean;
+  keys: Record<MarketKeyProvider, boolean>;
+  quotas: Record<MarketProviderId, MarketQuota>;
+  lastSyncAt: string | null;
+  version: number;
+}
+export interface MarketSettingsInput {
+  yahooAuthorized?: boolean;
+  version: number;
+  chinaEnabled: boolean;
+  globalProvider: GlobalProvider;
+  autoSync: boolean;
+  // Omit to keep an existing key, null to explicitly remove it.
+  keys?: Partial<Record<MarketKeyProvider, string | null>>;
+}
+export interface MarketTestInput {
+  yahooAuthorized?: boolean;
+  provider: MarketProviderId;
+  apiKey?: string | null;
+}
+export interface MarketTestResult {
+  ok: boolean;
+  error?: MarketFailure;
+  date?: string;
+  symbol?: string;
+  unitPrice?: string;
+  currency?: CurrencyCode;
+}
+export interface HoldingMarketStatus {
+  provider: MarketProviderId | null;
+  mode: 'manual' | 'missing_units' | 'off' | 'unsupported' | 'ready' | 'settled';
+  autoSync: boolean;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  quoteDate: string | null;
+  error: MarketFailure | null;
+}
+export interface MarketSyncItem {
+  holdingId: string;
+  status: 'updated' | 'unchanged' | 'failed' | 'manual';
+  error?: MarketFailure;
+  date?: string;
+  cached?: boolean;
+}
+export interface MarketSyncResult {
+  items: MarketSyncItem[];
+}

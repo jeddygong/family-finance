@@ -51,7 +51,7 @@
 - **界面语言与时区**　可随时切换英文（默认）和简体中文，切换语言不影响币种。创建家庭时默认使用浏览器时区，管理员可在设置中修改家庭时区。
 - **CSV 导入导出**　表头和收支类型按当前界面语言导出，导入兼容中英文 7 列或 8 列文件。分类名、备注和成员昵称保留原文。
 - **理财机构**　默认不预设，也可选用中国大陆、美国、英国、香港或台湾的机构列表。管理员可在「设置 → 理财机构管理」中添加银行或券商。
-- **理财持仓**　支持现金及储蓄、定期存款、货币基金、基金、股票、ETF、债券和其他共 8 类。手动更新市值，不接入行情服务。每位成员可在「设置 → 显示偏好」中选择红涨绿跌或绿涨红跌。
+- **理财持仓**　支持现金及储蓄、定期存款、货币基金、基金、股票、ETF、债券和其他共 8 类。可手动更新市值，也可选配行情源。每位成员可在「设置 → 显示偏好」中选择红涨绿跌或绿涨红跌。
 
 ## 估值与收益
 
@@ -68,7 +68,33 @@
 
 例如，昨天市值 1,000，今天加仓 200，日末市值 1,212，当日收益为 12，收益率为 1%。估值日期不连续时显示区间收益。组合标记为「部分更新」时，只合计能算出当日收益的产品。全部持仓均有当日收益且计算基数都大于零时，才显示组合收益率。
 
-产品代码和市场均选填。[行情接口](./packages/shared/src/market-data.ts)预留给后续适配，只接受产品、市场、币种、日期均匹配的已确认净值或收盘价。当前版本不会向外部请求行情，也不会自动换汇。
+## 每日行情
+
+所有行情源默认关闭，升级时也不会自动开启。初始化无需 API Key，公开演示站使用示例数据，不会对外查询行情。
+
+1. 管理员进入「设置 → 行情设置」，选择数据源并测试连接。请确认使用权限覆盖家庭成员查看行情的场景。连接测试会用示例代码消耗一次请求，测试成功后仍需确认具体产品在授权范围内。
+2. 在「理财持仓」填写产品代码和持有份额，按需填写交易市场。开启行情前请核对已有持仓的代码。代码留空可保留纯手动模式。服务器按产品标识和币种查询价格，份额、成本、备注和家庭信息留在本地。系统不自动换汇。
+3. 在持仓页点「刷新行情」，也可以在详情页只刷新一只产品。成员仅能刷新有编辑权限的持仓。开启每日自动同步后，服务器每分钟检查新关联的持仓，每天按家庭时区在 21:00 起同步，浏览器关闭后也能执行。关闭两个市场的行情源即可停止对外查询。
+
+| 数据源 | 支持范围与凭据 | 本地请求上限（每分钟 / 过去 24 小时） |
+|---|---|---|
+| [天天基金 / 东方财富](https://about.eastmoney.com/home/protocol) | 人民币场外基金、沪深 A 股和常见 ETF。选对产品类型，填六位代码，市场留空或填 `CN`。非官方接口，免 Key。 | 10 / 200 |
+| [Twelve Data](https://twelvedata.com/docs/market-data/time-series) | 全球市场推荐选项。自填 Key，按需填写交易所或 MIC 代码。请查看[数据使用范围](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data)。 | 8 / 800 |
+| [Alpha Vantage](https://www.alphavantage.co/documentation/#daily) | 自填 Key，仅限美元账本使用美股代码。 | 5 / 25 |
+| [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | 非官方接口，免 Key。须事先取得自动访问许可。按需使用含交易所后缀的 Yahoo 代码。 | 10 / 200 |
+| 自定义行情源 | 由部署者指定 HTTPS 地址，可选填 Bearer 令牌。 | 20 / 800 |
+
+中国市场与全球市场分别设置。符合上述条件的人民币基金优先使用中国市场开关。全球行情源支持其覆盖的股票、ETF 和基金。自定义源还可处理其他带代码的产品。非官方接口可能变更或中断，请仅在获得授权后启用。实际额度还受服务商套餐限制。
+
+相同产品的有效查询缓存 15 分钟，失败请求也占用额度。一次同步最多补录最近 5 个净值或收盘价，按实际报价日及当时的份额计算。估算值、币种不符、未来日期或最新报价超过 10 天的数据不会入账。行情源修正价格时可更新自动记录。手动编辑后该条记录转为手动估值，同日手填值和已删除记录优先。查询失败保留上次有效估值和日期。跨周末等不连续日期按上方规则计算区间收益。
+
+**密钥和备份**　非本机访问请使用 HTTPS。服务器将 API Key 加密保存，独立密钥文件位于数据库旁，默认路径为 `/data/family-finance.db.market.key`。SQLite 在线备份不包含该文件。请单独妥善保管，或在恢复数据库后到设置页重新填写 API Key。升级前请先备份并校验账本。
+
+**自定义行情源**　将 `MARKET_CUSTOM_URL` 设为可信的固定 HTTPS 地址，地址中不含查询参数、片段或凭据，重启服务后生效。服务器发起 GET 请求，参数为 `symbol`、`exchange`、`currency`、`date`（允许的最晚日期）。可返回一条[报价](./packages/shared/src/market-data.ts)或 JSON 数组。产品代码、市场和币种须与请求对应，日期填实际报价日，价格用最多 8 位小数的正数字符串，类型支持 `close` 和 `nav`。连接测试使用 `IBM` 和家庭币种。
+
+```json
+{"symbol":"IBM","exchange":"","currency":"USD","date":"2026-12-24","unitPrice":"123.45","kind":"close"}
+```
 
 ## Docker 快速开始
 
@@ -76,20 +102,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.2.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.3.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.2.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.2.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.3.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.3.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.2.0-linux-amd64.tar.gz
+docker load -i family-finance-1.3.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -150,7 +176,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0 或 v1.1.0 升级到 v1.2.0 时，保留原有金额、理财机构、家庭币种和持仓变动记录。v1.0.0 创建的家庭继续使用人民币（CNY）。旧持仓的份额默认留空，可按需补录。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0、v1.1.0 或 v1.2.0 升级到 v1.3.0 时，保留原有金额、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。[每日行情](#每日行情)默认关闭，管理员可按需启用。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。

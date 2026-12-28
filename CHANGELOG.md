@@ -2,6 +2,23 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.3.0 — 2026-12-28
+
+### Optional daily market data
+
+- Choose gain colors at setup. No API key is required. Both market connections start off, including on upgrade.
+- Administrators can enable Tiantian Fund / Eastmoney for CNY funds, A shares and ETFs. Global providers include Twelve Data, Alpha Vantage, Yahoo Finance and a trusted custom endpoint. Test access before saving a key.
+- Link holdings by code and units. Daily sync and manual refresh use dated closing prices or NAVs. The server caches responses, shares quotas across requests and preserves manual valuations and the last good price on failure.
+- Saved API keys are encrypted. When moving the ledger to another server, keep the separate key file safe or re-enter the keys after restoring the database.
+
+**Provider availability** — We verified Twelve Data and Alpha Vantage with their public demo credentials. Tests for the unofficial Eastmoney and Yahoo Finance connections used simulated responses. Enable these connections only if you have permission for automated access.
+
+**Upgrade** — [Back up and verify your SQLite database](https://github.com/jeddygong/family-finance/blob/v1.3.0/README.md#back-up) before starting v1.3.0. The migration runs automatically and preserves existing holdings. To enable daily prices, open **Settings → Market Data** and review your product codes and units.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.3.0` supports Linux AMD64 and ARM64. Offline archives and SHA-256 checksums are attached.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.3.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.3.0/README.zh-CN.md)
+
 ## v1.2.0 — 2026-12-28
 
 ### Holding valuations and returns

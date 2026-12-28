@@ -17,6 +17,8 @@ import { categoriesRoutes } from './modules/categories/routes';
 import { csvRoutes } from './modules/csv/routes';
 import { familyRoutes } from './modules/family/routes';
 import { holdingsRoutes } from './modules/holdings/routes';
+import { marketRoutes } from './modules/market/routes';
+import { MarketSync } from './modules/market/sync';
 import { transactionsRoutes } from './modules/transactions/routes';
 import { authHookPlugin } from './security/auth-hook';
 import { csrfGuardPlugin } from './security/csrf';
@@ -42,17 +44,24 @@ export const PINO_REDACT_PATHS = [
   '*.amount',
   '*.amountCents',
   '*.amount_cents',
+  '*.apiKey',
+  '*.keys',
+  '*.credentials',
+  'req.body.keys',
+  'req.body.apiKey',
 ];
 
 declare module 'fastify' {
   interface FastifyInstance {
     env: AppEnv;
     dbClient: DatabaseClient;
+    market: MarketSync;
     now: () => Date;
   }
 }
 
 export interface BuildServerOptions {
+  marketFetch?: typeof fetch;
   env?: Partial<Record<keyof AppEnv, unknown>>;
   dbClient?: DatabaseClient;
   migrationsFolder?: string;
@@ -133,6 +142,13 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
       dbClient.close();
     });
   }
+
+  const market = new MarketSync(dbClient, getNow, env.MARKET_CUSTOM_URL, options.marketFetch);
+  app.decorate('market', market);
+  app.addHook('onListen', async () => {
+    market.start(() => app.log.warn('Scheduled market refresh failed'));
+  });
+  app.addHook('onClose', async () => market.stop());
 
   await app.register(helmet, {
     contentSecurityPolicy: {
@@ -228,6 +244,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   await app.register(transactionsRoutes);
   await app.register(csvRoutes);
   await app.register(holdingsRoutes);
+  await app.register(marketRoutes);
 
   return app;
 }

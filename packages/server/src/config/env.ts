@@ -53,6 +53,15 @@ const rawEnvSchema = zod.object({
   COOKIE_SECURE: zod.union([zod.boolean(), zod.string()]).optional(),
   TRUST_PROXY: zod.union([zod.boolean(), zod.string()]).optional(),
   STATIC_DIR: zod.string().trim().optional(),
+  MARKET_CUSTOM_URL: zod.string().trim().optional().refine((value) => {
+    if (!value) return true;
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.hash && !url.search;
+    } catch {
+      return false;
+    }
+  }, 'MARKET_CUSTOM_URL must be a fixed HTTPS URL without credentials, query or fragment'),
   LOG_LEVEL: zod.enum(LOG_LEVEL_VALUES).optional(),
 });
 
@@ -66,6 +75,7 @@ export interface AppEnv {
   COOKIE_SECURE: boolean;
   TRUST_PROXY: boolean;
   STATIC_DIR: string | undefined;
+  MARKET_CUSTOM_URL?: string;
   LOG_LEVEL: LogLevel;
 }
 
@@ -88,5 +98,6 @@ export function parseEnv(input: Record<string, unknown> = process.env): AppEnv {
     TRUST_PROXY: trustProxy,
     STATIC_DIR: parsed.STATIC_DIR && parsed.STATIC_DIR.length > 0 ? parsed.STATIC_DIR : undefined,
     LOG_LEVEL: logLevel,
+    MARKET_CUSTOM_URL: parsed.MARKET_CUSTOM_URL || undefined,
   };
 }

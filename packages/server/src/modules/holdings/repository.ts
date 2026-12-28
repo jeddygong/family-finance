@@ -370,6 +370,7 @@ export function updateHoldingEventWithOptimisticLock(
     amountCents: number;
     quantity: string | null;
     unitPrice: string | null;
+    provider?: HoldingEventRow['provider'];
     updatedAt: string;
   },
 ): HoldingEventRow | undefined {
@@ -380,6 +381,7 @@ export function updateHoldingEventWithOptimisticLock(
       amountCents: options.amountCents,
       quantity: options.quantity,
       unitPrice: options.unitPrice,
+      ...(options.provider === undefined ? {} : { provider: options.provider }),
       updatedAt: options.updatedAt,
       version: sql`${holdingEvents.version} + 1`,
     })

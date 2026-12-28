@@ -175,7 +175,8 @@ export async function setupFamily(
         removedAt: null,
       });
 
-      authRepo.insertUserPreferences(tx, user.id);
+      if (parsed.gainColor) authRepo.upsertGainColor(tx, user.id, parsed.gainColor);
+      else authRepo.insertUserPreferences(tx, user.id);
       const rawSessionToken = createSessionInTx(tx, user.id, now);
       const preferences = getUserPreferences(tx, user.id);
 

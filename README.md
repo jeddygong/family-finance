@@ -51,7 +51,7 @@ Keep a shared household ledger, see who spent what, and track investments separa
 - **Language and time zone** — Switch between English (default) and Simplified Chinese independently of currency. Setup suggests the browser’s time zone. An admin can change the household time zone later in Settings.
 - **CSV** — Export headers and transaction types in the current interface language. Import either language with 7 or 8 columns. Category names, notes and member nicknames retain their original text.
 - **Institutions** — The list starts empty by default. Choose a preset for mainland China, the US, the UK, Hong Kong, or Taiwan, or add banks and brokers as an admin in **Settings → Institutions**.
-- **Holdings** — Enter market values manually for cash and savings, fixed deposits, money market funds, mutual funds, stocks, ETFs, bonds, and other assets. The app fetches no market quotes. Each member can choose red or green for gains in **Settings → Display Preferences**.
+- **Holdings** — Enter market values manually for cash and savings, fixed deposits, money market funds, mutual funds, stocks, ETFs, bonds, and other assets. Automatic prices are optional. Each member can choose red or green for gains in **Settings → Display Preferences**.
 
 ## Valuations and returns
 
@@ -68,7 +68,33 @@ Existing holdings keep their history and can still use a total market value.
 
 For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
 
-Product codes and markets are optional. The [market data interface](./packages/shared/src/market-data.ts) defines how a future provider can supply a confirmed price for the requested date, instrument, market and currency. The app makes no external price requests or currency conversions.
+## Daily market data
+
+All providers start off, including after an upgrade. Setup needs no API key. The public demo uses fictional prices and makes no external quote requests.
+
+1. An administrator opens **Settings → Market Data**, enables a source and tests it. Check that your account permits the intended use, including display to other household members. Testing uses a sample symbol and costs one request. A successful test does not guarantee access to every instrument.
+2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. There is no FX conversion.
+3. Select **Refresh prices** in Holdings or refresh one position in its details. Members can refresh positions they can edit. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
+
+| Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
+|---|---|---|
+| [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 200 |
+| [Twelve Data](https://twelvedata.com/docs/market-data/time-series) | Recommended global source. Supply your key and a supported symbol, optionally an exchange or MIC. Check [data permissions](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data). | 8 / 800 |
+| [Alpha Vantage](https://www.alphavantage.co/documentation/#daily) | Your key, US tickers in USD households only. | 5 / 25 |
+| [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | Unofficial, no key. Requires prior permission for automated access. Use the Yahoo ticker, including its exchange suffix where applicable. | 10 / 200 |
+| Custom | Operator-configured HTTPS service. Optional bearer token. | 20 / 800 |
+
+China and global settings are independent. The China switch controls matching fund codes. Global providers cover supported stocks, ETFs and funds. A custom provider can also handle other coded assets. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
+
+The server reuses successful requests for 15 minutes and counts failures toward the quota. It can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
+
+**Keys and backups** — Use HTTPS outside localhost. The server encrypts saved keys with a separate file next to SQLite, normally `/data/family-finance.db.market.key`. The online SQLite backup excludes this file. Store it separately with restricted access or replace the API keys in Settings after restoring. Back up and verify your ledger before upgrading.
+
+**Custom integration** — Set `MARKET_CUSTOM_URL` to a trusted fixed HTTPS URL without a query, fragment or credentials and restart the server. The service receives GET parameters `symbol`, `exchange`, `currency` and `date` (latest allowed day). Return one [quote](./packages/shared/src/market-data.ts) or a JSON array like the following. Echo the requested identifiers, use the actual observation date and supply a positive decimal string with up to eight decimal places. The supported kinds are `close` and `nav`. The connection test requests `IBM` in your household currency.
+
+```json
+{"symbol":"IBM","exchange":"","currency":"USD","date":"2026-12-24","unitPrice":"123.45","kind":"close"}
+```
 
 ## Docker Quick Start
 
@@ -76,20 +102,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.2.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.3.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.2.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.2.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.3.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.3.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.2.0-linux-amd64.tar.gz
+docker load -i family-finance-1.3.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -154,7 +180,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0 or v1.1.0 to v1.2.0 preserves amounts, institutions, household currency and holding history. Households created in v1.0.0 retain CNY. Existing holdings have no unit count until you enter one.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0, v1.1.0 or v1.2.0 to v1.3.0 preserves amounts, institutions, household currency, holding history and any units previously recorded. Households created in v1.0.0 retain CNY. [Daily market data](#daily-market-data) remains off until an administrator enables a provider.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

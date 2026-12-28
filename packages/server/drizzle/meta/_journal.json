@@ -22,6 +22,13 @@
       "when": 1798456550065,
       "tag": "0002_holding_quantities_prices_dividends",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798464112206,
+      "tag": "0003_market_settings_quotes",
+      "breakpoints": true
     }
   ]
 }

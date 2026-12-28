@@ -1,4 +1,7 @@
-import type { CurrencyCode, GainColor, HoldingType } from '@family-finance/shared';
+import type {
+  CurrencyCode, GainColor, GlobalProvider, HoldingType, MarketFailure,
+  MarketKeyProvider, MarketProviderId, MarketQuote,
+} from '@family-finance/shared';
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
@@ -233,6 +236,7 @@ export const holdingEvents = sqliteTable(
     amountCents: integer('amount_cents').notNull(),
     quantity: text('quantity'),
     unitPrice: text('unit_price'),
+    provider: text('provider').$type<MarketProviderId>(),
     occurredOn: text('occurred_on').notNull(),
     seq: integer('seq').notNull(),
     createdBy: text('created_by')
@@ -255,7 +259,44 @@ export const holdingEvents = sqliteTable(
   ],
 );
 
+export const marketSettings = sqliteTable('market_settings', {
+  familyId: text('family_id').primaryKey().references(() => families.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  chinaEnabled: integer('china_enabled', { mode: 'boolean' }).notNull(),
+  globalProvider: text('global_provider').$type<GlobalProvider>().notNull(),
+  autoSync: integer('auto_sync', { mode: 'boolean' }).notNull(),
+  credentials: text('credentials', { mode: 'json' })
+    .$type<Partial<Record<MarketKeyProvider, string>>>().notNull(),
+  lastSyncAt: text('last_sync_at'),
+});
+
+export const marketStatus = sqliteTable('market_status', {
+  holdingId: text('holding_id').primaryKey().references(() => holdings.id, { onDelete: 'cascade' }),
+  instrument: text('instrument').notNull(),
+  lastAttemptAt: text('last_attempt_at').notNull(),
+  lastSuccessAt: text('last_success_at'),
+  quoteDate: text('quote_date'),
+  error: text('error').$type<MarketFailure>(),
+});
+
+export const marketCache = sqliteTable('market_cache', {
+  instrument: text('instrument').primaryKey(),
+  fetchedAt: integer('fetched_at').notNull(),
+  quotes: text('quotes', { mode: 'json' }).$type<MarketQuote[]>().notNull(),
+});
+
+// A single household per installation. Track request timestamps even on errors and restarts.
+export const marketRequests = sqliteTable('market_requests', {
+  id: integer('id').primaryKey(),
+  provider: text('provider').$type<MarketProviderId>().notNull(),
+  requestedAt: integer('requested_at').notNull(),
+}, (table) => [index('market_requests_time_idx').on(table.requestedAt)]);
+
 export const schema = {
+  marketSettings,
+  marketStatus,
+  marketCache,
+  marketRequests,
   families,
   users,
   categories,

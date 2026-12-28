@@ -113,6 +113,7 @@ export interface HoldingRecord {
 }
 
 export interface HoldingEventRecord {
+  provider?: import('./market-data').MarketProviderId | null;
   quantity?: string | null;
   unitPrice?: string | null;
   id: string;

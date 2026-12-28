@@ -1,0 +1,30 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { parseOrThrow } from '../../http/parse';
+import { requireAdmin, requireAdminPreHandler, requireAuth, requireAuthPreHandler } from '../../security/auth-hook';
+import { getFamilyOrThrow } from '../common';
+
+const syncInput = z.object({ holdingId: z.string().trim().min(1).optional() }).strict();
+
+export async function marketRoutes(app: FastifyInstance) {
+  const admin = { preHandler: requireAdminPreHandler };
+  app.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'no-store'); });
+  app.get('/api/market/settings', admin, async (request) => {
+    const family = getFamilyOrThrow(app.dbClient.db, requireAdmin(request).user.familyId);
+    return app.market.settings.get(family, app.now());
+  });
+  app.put('/api/market/settings', admin, async (request) => {
+    const family = getFamilyOrThrow(app.dbClient.db, requireAdmin(request).user.familyId);
+    return app.market.settings.save(family, request.body, app.now());
+  });
+  app.post('/api/market/test', admin, async (request) => {
+    const family = getFamilyOrThrow(app.dbClient.db, requireAdmin(request).user.familyId);
+    return app.market.quotes.test(family, request.body, app.now());
+  });
+  app.post('/api/market/sync', { preHandler: requireAuthPreHandler }, async (request) => {
+    const { user } = requireAuth(request);
+    const family = getFamilyOrThrow(app.dbClient.db, user.familyId);
+    const { holdingId } = parseOrThrow(syncInput, request.body ?? {});
+    return app.market.sync(family, user, holdingId);
+  });
+}

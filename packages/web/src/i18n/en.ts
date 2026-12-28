@@ -1,11 +1,15 @@
 import { preferencesEn } from './preferences';
 import { holdingFormsEn } from './holdingForms';
 import { performanceEn } from './performance';
+import { marketSettingsEn } from './marketSettings';
+import { marketHoldingsEn } from './marketHoldings';
 
 export const en = {
   ...preferencesEn,
   ...holdingFormsEn,
   ...performanceEn,
+  ...marketSettingsEn,
+  ...marketHoldingsEn,
   // Brand & common
   'brand.name': 'Family Finance',
   'brand.short': 'Family Finance',

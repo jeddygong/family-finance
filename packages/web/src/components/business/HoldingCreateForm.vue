@@ -170,7 +170,11 @@ async function handleSubmit() {
         />
       </el-form-item>
 
-      <HoldingInstrumentFields v-model:symbol="form.symbol" v-model:exchange="form.exchange" />
+      <HoldingInstrumentFields
+        v-model:symbol="form.symbol"
+        v-model:exchange="form.exchange"
+        :type="form.type"
+      />
 
       <div class="form-grid form-grid-2">
         <el-form-item
@@ -233,6 +237,15 @@ async function handleSubmit() {
         <ValuationMethod v-model="unitsMode" />
       </div>
 
+      <el-button
+        v-if="form.symbol.trim() && !unitsMode && !form.initialValuation.trim()"
+        class="units-prompt"
+        link
+        type="primary"
+        @click="unitsMode = true"
+      >
+        {{ t('quotes.unitPrompt') }}
+      </el-button>
       <template v-if="unitsMode">
         <div class="form-grid form-grid-2">
           <el-form-item
@@ -324,6 +337,13 @@ async function handleSubmit() {
 
 .create-form :deep(.el-form-item__error) {
   position: static;
+}
+
+.units-prompt {
+  white-space: normal;
+  margin: -0.4rem 0 0.8rem;
+  padding: 0;
+  font-size: 13px;
 }
 
 .price-preview {
