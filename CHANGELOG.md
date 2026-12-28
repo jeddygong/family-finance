@@ -2,6 +2,21 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.2.0 — 2026-12-28
+
+### Holding valuations and returns
+
+- Keep entering total market values, or track units and enter prices or NAVs. Optionally record a product code and market. Existing holdings keep their amounts and history.
+- Update up to 100 active holdings in one transaction. Historical prices use the units held on the valuation date. Changes to earlier trades recalculate later price-based values.
+- Record cash dividends and review gains after purchases and redemptions. The calendar distinguishes daily gains, gaps and partial coverage. View cumulative gains for one holding or the whole household, including settled positions.
+- Add a shared `MarketDataProvider` contract for future integrations. All valuations still come from manual input. No external service or API key is required.
+
+**Upgrade** — [Back up and verify your SQLite database](https://github.com/jeddygong/family-finance/blob/v1.2.0/README.md#back-up) before starting v1.2.0. The migration runs automatically. Existing holdings retain their history and can continue using manual totals.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.2.0` supports Linux AMD64 and ARM64. The release also includes offline image archives and SHA-256 checksums.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.2.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.2.0/README.zh-CN.md)
+
 ## v1.1.0 — 2026-12-28
 
 ### International settings and investment tracking

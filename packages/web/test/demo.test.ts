@@ -26,7 +26,7 @@ it('uses a synthetic in-memory ledger and keeps demo requests off the network', 
   vi.stubGlobal('fetch', network);
   const { fetchBootstrap } = await import('../src/api/auth');
   const { apiRequest } = await import('../src/api/client');
-  const { fetchHoldingsOverview, fetchHoldingDetail } = await import('../src/api/holdings');
+  const { fetchHoldingsOverview, fetchHoldingDetail, fetchHoldingPerformance } = await import('../src/api/holdings');
   const {
     createTransaction, deleteTransaction, fetchDayTransactions, fetchMonthTransactions,
     restoreTransaction, updateTransaction,
@@ -55,6 +55,9 @@ it('uses a synthetic in-memory ledger and keeps demo requests off the network', 
   expect(holdings.groups).toHaveLength(2);
   expect(holdings.settled).toHaveLength(1);
   expect((await fetchHoldingDetail('demo-index')).holding.canEdit).toBe(false);
+  const history = await fetchHoldingPerformance();
+  const latest = history.items.find((item) => item.holdingId === 'demo-index')?.points.at(-1);
+  expect(latest).toMatchObject({ date: history.today, kind: 'daily', quantity: '1000', gainCents: 1200 });
   await expect(apiRequest('/api/auth/login', { method: 'POST' })).rejects.toMatchObject({
     code: 'NOT_FOUND',
   });

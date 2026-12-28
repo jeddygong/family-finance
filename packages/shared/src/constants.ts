@@ -83,6 +83,17 @@ export const INSTITUTION_PRESETS: Record<InstitutionPreset, readonly PresetInsti
 };
 
 export const MESSAGES = {
+  invalidSymbol: '产品代码不能超过 32 个字符，且不能包含控制字符',
+  invalidExchange: '交易市场不能超过 32 个字符，且不能包含控制字符',
+  invalidQuantity: '份额须大于 0，整数最多 12 位，小数最多 8 位',
+  invalidUnitPrice: '单位净值须大于或等于 0，整数最多 12 位，小数最多 8 位',
+  quantityRequired: '请填写对应的份额',
+  trackingRequired: '请先在首次买入或首次净值估值时设置持有份额',
+  quantityExceeded: '部分赎回的份额须少于当前份额，清仓请选择全部赎回',
+  unexpectedQuantity: '这条记录不能填写份额，请检查历史份额记录',
+  valuationConflict: '请仅填写市值或单位净值其中一项',
+  valuationOverflow: '按份额和单位净值计算的市值超出金额上限',
+  initialDateMaturity: '首次买入日期须早于到期日期',
   amountRequired: '请输入金额',
   amountPositive: '金额需大于 0',
   amountScale: '金额最多保留两位小数',
@@ -116,6 +127,6 @@ export const MESSAGES = {
   holdingRedeemExceedsMarket: '赎回金额超过当前市值，请先更新市值',
   holdingMutationNegativeMarket: '这样改会让当前市值小于 0，请先更新市值',
   holdingRedeemAllNotLatest: '全部赎回的日期不能早于其他变动',
-  holdingBackdatedBeforeValuationHint: '这一天之后更新过市值，这笔不会改变当前市值',
+  holdingBackdatedBeforeValuationHint: '此日期之后已有估值，后续市值和收益将按历史变动重新计算',
   holdingValuationStaleBadge: '市值超过 30 天未更新',
 } as const;

@@ -57,6 +57,16 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
     return holdingsService.listHoldingsOverview(app.dbClient, auth, app.now());
   });
 
+  app.get('/api/holdings/performance', { preHandler: requireAuthPreHandler }, async (request) => {
+    const auth = requireAuth(request);
+    return holdingsService.getHoldingsPerformance(app.dbClient, auth, app.now());
+  });
+
+  app.post('/api/holdings/valuations', { preHandler: requireAuthPreHandler }, async (request) => {
+    const auth = requireAuth(request);
+    return holdingsService.createBatchValuations(app.dbClient, auth, request.body, app.now());
+  });
+
   app.get<{ Params: { id: string } }>(
     '/api/holdings/:id',
     { preHandler: requireAuthPreHandler },

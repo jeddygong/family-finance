@@ -87,22 +87,33 @@ type HoldingSeed = {
   type: HoldingType;
   institution: InstitutionItem;
   maturityOn?: string;
-  events: Array<[HoldingEventType, number, number]>;
+  events: Array<[HoldingEventType, number, number, string?, string?]>;
 };
 
 export function sampleHoldings(today: string): Array<{
   holding: EnrichedHolding;
   events: EnrichedHoldingEvent[];
 }> {
+  // Synthetic closes, including a down day, a missing observation and a cash payout.
+  const closes = [9080, 9120, 9113, 9085, 9123, 9157, 9130, 9199, 9245, 9233, 9278,
+    9262, 9210, 9240, 9268, 9237, 9250, 9261, 9286, 9306, 9265, 9314, 9326];
+  const prices: HoldingSeed['events'] = closes.map((value, i) =>
+    ['valuation', value * 100, i - closes.length + 1, undefined, (value / 1000).toFixed(3)]);
   const seeds: HoldingSeed[] = [
     {
       id: 'demo-index', name: '远山指数基金', type: 'fund', institution: institutions[0]!,
-      events: [['buy_initial', 750000, -62], ['buy_more', 150000, -38], ['valuation', 928600, -4]],
+      events: [
+        ['buy_initial', 750000, -62, '800'], ['buy_more', 150000, -38, '200'],
+        ['dividend', 1200, -24], ...prices,
+      ],
     },
     {
       id: 'demo-deposit', name: '晨光三个月定存', type: 'fixed', institution: institutions[1]!,
       maturityOn: addDays(today, 12),
-      events: [['buy_initial', 1200000, -78], ['valuation', 1210400, -2]],
+      events: [
+        ['buy_initial', 1200000, -78], ['valuation', 1210400, -2],
+        ['valuation', 1210520, -1], ['valuation', 1210650, 0],
+      ],
     },
     {
       id: 'demo-cash', name: '日常备用金', type: 'demand', institution: institutions[1]!,
@@ -116,11 +127,12 @@ export function sampleHoldings(today: string): Array<{
 
   return seeds.map(({ id, name, type, institution, maturityOn = null, events: seedEvents }) => {
     const owner = members[0]!;
-    const events = seedEvents.map(([eventType, amountCents, offset], index) => {
+    const events = seedEvents.map(([eventType, amountCents, offset, quantity, unitPrice], index) => {
       const occurredOn = addDays(today, offset);
       const timestamp = occurredOn + 'T09:30:00+08:00';
       return {
         id: id + '-event-' + index, holdingId: id, type: eventType, amountCents, occurredOn,
+        quantity: quantity ?? null, unitPrice: unitPrice ?? null,
         seq: index + 1, createdBy: owner.id, createdByNickname: owner.nickname,
         createdByStatus: owner.status, version: 1, createdAt: timestamp, updatedAt: timestamp,
         canEdit: false, deletedAt: null,
@@ -129,6 +141,7 @@ export function sampleHoldings(today: string): Array<{
     const initial = events[0]!;
     const holding = {
       id, name, type, maturityOn, institutionId: institution.id, institutionName: institution.name,
+      symbol: id === 'demo-index' ? 'DEMO' : '', exchange: '',
       ownerUserId: owner.id, ownerNickname: owner.nickname, ownerStatus: owner.status,
       firstBoughtOn: initial.occurredOn, note: '演示产品', createdBy: owner.id, updatedBy: owner.id,
       version: 1, createdAt: initial.createdAt, updatedAt: events.at(-1)!.updatedAt, canEdit: false,

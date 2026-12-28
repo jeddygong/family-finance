@@ -383,6 +383,192 @@ describe('holdings, institutions & backup modules', () => {
     expect((await admin.delete(`/api/institutions/${newInstId}`)).statusCode).toBe(200);
   });
 
+  it('persists precise prices and dividends and reports daily returns independently of the cash ledger', async () => {
+    const app = await makeApp();
+    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const draft = {
+      name: 'Sample fund', type: 'fund', symbol: ' EX1 ', exchange: ' XNYS ',
+      institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-09',
+      initialAmount: '1000', initialQuantity: '10', initialUnitPrice: '101.25000001',
+    };
+    for (const invalid of [
+      { symbol: 'A'.repeat(33) }, { exchange: 'A\nB' }, { initialValuation: '1013' },
+      { initialQuantity: '0' }, { initialQuantity: '' }, { initialUnitPrice: '1.000000001' },
+    ]) {
+      expect((await admin.post('/api/holdings', { ...draft, ...invalid })).statusCode).toBe(400);
+    }
+    const response = await admin.post('/api/holdings', draft);
+    expect(response.statusCode).toBe(201);
+    const { holding, events } = response.json();
+    const path = '/api/holdings/' + holding.id;
+    expect(holding).toMatchObject({ symbol: 'EX1', exchange: 'XNYS', version: 1 });
+    expect(events[1]).toMatchObject({ type: 'buy_initial', quantity: '10', unitPrice: null });
+    expect(events[0]).toMatchObject({
+      type: 'valuation', unitPrice: '101.25000001', amountCents: 101250, version: 1,
+    });
+    const edited = await admin.patch(path, { version: 1, exchange: 'XLON', symbol: 'ABC' });
+    expect(edited.json().holding).toMatchObject({ symbol: 'ABC', exchange: 'XLON' });
+    expect((await admin.patch(path, { version: 2, symbol: 'A'.repeat(33) })).statusCode).toBe(400);
+    const payout = await admin.post(path + '/events', { type: 'dividend', amount: '1.50' });
+    expect(payout.statusCode).toBe(201);
+    expect(payout.json().summary).toMatchObject({
+      totalRedeemedCents: 0, currentMarketCents: 101250, totalDividendCents: 150,
+      cumulativeGainCents: 1400, dailyGainCents: 1400, quantity: '10',
+    });
+    expect((await admin.get('/api/transactions/day?date=2026-05-10')).json().items).toEqual([]);
+    const report = '/api/holdings/performance';
+    expect((await createSessionClient(app).get(report)).statusCode).toBe(401);
+    const { items, today } = (await member.get(report)).json();
+    expect(today).toBe('2026-05-10');
+    expect(items).toHaveLength(1);
+    expect(items[0].holdingId).toBe(holding.id);
+    expect(items[0].points.at(-1)).toMatchObject({
+      date: today, kind: 'daily', gainCents: 1400, marketCents: 101250, returnPct: 1.4,
+    });
+    await admin.post(path + '/events', { type: 'redeem_all', amount: '1010' });
+    const settled = (await member.get(report)).json().items[0].points.at(-1);
+    expect(settled).toMatchObject({ settled: true, cumulativeGainCents: 1150 });
+    await admin.delete(path);
+    expect((await member.get(report)).json().items).toEqual([]);
+    await admin.post(path + '/restore');
+    expect((await member.get(report)).json().items[0].points.at(-1)).toEqual(settled);
+  });
+
+  it('revalues later prices after backdated changes, including delete and undo, and protects affected versions', async () => {
+    const { admin, institutions } = await setupAdminAndMember(await makeApp());
+    const created = await admin.post('/api/holdings', {
+      institutionId: institutions[0]!.id, name: 'Legacy', initialAmount: '25',
+      firstBoughtOn: '2026-05-01',
+    });
+    const path = '/api/holdings/' + created.json().holding.id;
+    const events = path + '/events';
+    const details = async () => (await admin.get(path)).json();
+    const price = { type: 'valuation', unitPrice: '10.00', occurredOn: '2026-05-02' };
+    expect((await admin.post(events, price)).statusCode).toBe(400);
+    const firstPrice = await admin.post(events, { ...price, quantity: '2.50' });
+    expect(firstPrice.statusCode).toBe(201);
+    const later = await admin.post(events, { ...price, unitPrice: '14', occurredOn: '2026-05-04' });
+    expect(later.json().event.amountCents).toBe(3500);
+    const inserted = await admin.post(events, {
+      type: 'buy_more', amount: '15', quantity: '1.5', occurredOn: '2026-05-03',
+    });
+    expect(inserted.json().summary).toMatchObject({ quantity: '4', currentMarketCents: 5600 });
+    const purchase = events + '/' + inserted.json().event.id;
+    const nav = events + '/' + later.json().event.id;
+    expect((await details()).events[0]).toMatchObject({ version: 2, amountCents: 5600 });
+    expect((await admin.patch(nav, { version: 1, unitPrice: '7' })).statusCode).toBe(409);
+    const edited = await admin.patch(purchase, { version: 1, quantity: '1.25' });
+    expect(edited.json().summary.currentMarketCents).toBe(5250);
+    expect((await details()).events[0]).toMatchObject({ version: 3, amountCents: 5250 });
+    expect((await admin.delete(events + '/' + firstPrice.json().event.id)).statusCode).toBe(400);
+    expect((await admin.delete(purchase)).json().summary.currentMarketCents).toBe(3500);
+    expect((await admin.post(purchase + '/restore')).json().summary.currentMarketCents).toBe(5250);
+    expect((await details()).events[0]).toMatchObject({ version: 5, amountCents: 5250 });
+    const partial = { type: 'redeem_part', amount: '7', quantity: '0.5' };
+    expect((await admin.post(events, { ...partial, quantity: '5' })).statusCode).toBe(400);
+    const redeemed = await admin.post(events, partial);
+    expect(redeemed.json().summary.quantity).toBe('3.25');
+    const total = await admin.patch(nav, { version: 5, amount: '54' });
+    expect(total.json().event).toMatchObject({ amountCents: 5400, unitPrice: null });
+    const perUnit = await admin.patch(nav, { version: 6, unitPrice: '16' });
+    expect(perUnit.json().event).toMatchObject({ amountCents: 6000, unitPrice: '16' });
+  });
+
+  it('rolls back an entire batch on unauthorized, stale, duplicate or invalid rows and applies both valuation modes', async () => {
+    const app = await makeApp();
+    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const base = {
+      institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-08', initialAmount: '100',
+    };
+    const a = (await member.post('/api/holdings', { ...base, name: 'Cash' })).json().holding;
+    const b = (await admin.post('/api/holdings', { ...base, name: 'ETF', initialQuantity: '2' })).json().holding;
+    const route = '/api/holdings/valuations';
+    const occurredOn = '2026-05-10';
+    const first = { holdingId: a.id, version: a.version, amount: '0' };
+    const second = { holdingId: b.id, version: b.version, unitPrice: '60.004' };
+    const request = { occurredOn, items: [first, second] };
+    expect((await createSessionClient(app).post(route, request)).statusCode).toBe(401);
+    expect((await member.post(route, request)).statusCode).toBe(403);
+    expect((await admin.post(route, { ...request, occurredOn: '2026-05-11' })).statusCode).toBe(400);
+    for (const items of [
+      [], [first, first], Array(101).fill(first), [first, { ...second, amount: '999' }],
+      [first, { ...second, unitPrice: '-1' }], [first, { ...second, unitPrice: '' }],
+    ]) {
+      expect((await admin.post(route, { occurredOn, items })).statusCode).toBe(400);
+    }
+    const path = '/api/holdings/' + b.id;
+    const added = await admin.post(path + '/events', {
+      type: 'buy_more', occurredOn: '2026-05-09', amount: '50', quantity: '1',
+    });
+    expect(added.statusCode).toBe(201);
+    expect((await admin.post(route, request)).statusCode).toBe(409);
+    const before = (await admin.get('/api/holdings/' + a.id)).json();
+    expect(before.events).toHaveLength(1);
+    expect(before.holding.version).toBe(a.version);
+    second.version = (await admin.get(path)).json().holding.version;
+    const saved = await admin.post(route, request);
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual({ updatedCount: 2 });
+    expect((await admin.post(route, request)).statusCode).toBe(409);
+    expect((await admin.get('/api/holdings/' + a.id)).json().summary.currentMarketCents).toBe(0);
+    const after = (await admin.get(path)).json();
+    expect(after.summary).toMatchObject({ currentMarketCents: 18001, dailyGainCents: null });
+    expect(after.events).toHaveLength(3);
+    expect(after.events[0]).toMatchObject({ amountCents: 18001, unitPrice: '60.004' });
+    const report = (await admin.get('/api/holdings/performance')).json();
+    const history = report.items.find((item: {holdingId: string}) => item.holdingId === b.id);
+    expect(history.points.at(-1)).toMatchObject({ kind: 'interval', gainCents: 3001 });
+  });
+
+  it('keeps fractional NAV for JPY and rounds only the final holding value', async () => {
+    const { admin, institutions } = await setupAdminAndMember(await makeApp(), {
+      currency: 'JPY', institutionPreset: 'US',
+    });
+    const created = await admin.post('/api/holdings', {
+      name: 'Unit trust', initialAmount: '90', initialQuantity: '10.50',
+      initialUnitPrice: '11.125', institutionId: institutions[0]!.id,
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().events[0]).toMatchObject({ amountCents: 11700, unitPrice: '11.125' });
+    const path = '/api/holdings/' + created.json().holding.id;
+    const detail = (await admin.get(path)).json();
+    expect(detail.summary.currentMarketCents).toBe(11700);
+    expect((await admin.get('/api/holdings')).json().totals.totalMarketCents).toBe(11700);
+    const report = (await admin.get('/api/holdings/performance')).json();
+    expect(report.items[0].points.at(-1).marketCents).toBe(11700);
+  });
+
+  it('checks historical dates and replays the current share history on valuation undo', async () => {
+    const { admin, institutions } = await setupAdminAndMember(await makeApp());
+    const { holding, events } = (await admin.post('/api/holdings', {
+      name: 'Backfill', institutionId: institutions[0]!.id,
+      firstBoughtOn: '2026-05-01', initialAmount: '50', initialQuantity: '5',
+    })).json();
+    const path = '/api/holdings/' + holding.id;
+    const eventPath = path + '/events';
+    const first = eventPath + '/' + events[0].id;
+    const price = await admin.post(eventPath, {
+      type: 'valuation', unitPrice: '11', occurredOn: '2026-05-03',
+    });
+    const pricePath = eventPath + '/' + price.json().event.id;
+    const movePurchase = { version: 1, occurredOn: '2026-05-04' };
+    expect((await admin.patch(first, movePurchase)).statusCode).toBe(400);
+    expect((await admin.delete(pricePath)).statusCode).toBe(200);
+    expect((await admin.patch(first, movePurchase)).statusCode).toBe(200);
+    expect((await admin.post(pricePath + '/restore')).statusCode).toBe(400);
+    expect((await admin.get(path)).json().events).toHaveLength(1);
+    expect((await admin.patch(first, {
+      version: 2, occurredOn: '2026-05-01', quantity: '6.5',
+    })).statusCode).toBe(200);
+    const restored = await admin.post(pricePath + '/restore');
+    expect(restored.json().event).toMatchObject({ unitPrice: '11', amountCents: 7150, version: 2 });
+    const after = (await admin.get(path)).json();
+    expect(after.holding.version).toBe(6);
+    expect(after.summary).toMatchObject({ quantity: '6.5', currentMarketCents: 7150 });
+    expect((await admin.post(pricePath + '/restore')).statusCode).toBe(200);
+    expect((await admin.get(path)).json()).toEqual(after);
+  });
+
   it('backup script creates consistent VACUUM INTO snapshot and prunes backups older than 30 days', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'family-finance-backup-test-'));
     tempDirs.push(tempDir);

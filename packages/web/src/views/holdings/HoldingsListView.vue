@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Building2,
+  ListChecks,
   CheckCircle2,
   Clock,
   Eye,
@@ -16,29 +16,25 @@ import {
 } from 'lucide-vue-next';
 import {
   MESSAGES,
-  getBackdatedBeforeValuationHint,
-  validateNewHoldingEvent,
   type HoldingEventType,
   type HoldingType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
 import {
-  createHoldingEvent,
-  fetchHoldingDetail,
   fetchHoldingsOverview,
   type EnrichedHolding,
-  type EnrichedHoldingEvent,
   type HoldingInstitutionGroup,
 } from '../../api/holdings';
+import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
+import PerformancePanel from './PerformancePanel.vue';
+import BatchValuationDialog from './BatchValuationDialog.vue';
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart from '../../components/common/DonutChart.vue';
-import FieldErrors from '../../components/common/FieldErrors.vue';
 import { isDemo } from '../../demo-mode';
 import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
-  holdingEventLabel,
   holdingTypeLabel,
   institutionLabel,
   localizeMessage,
@@ -46,20 +42,14 @@ import {
 import { holdingAllocation } from './allocation';
 import { useAuthStore } from '../../stores/auth';
 import { useModalsStore } from '../../stores/modals';
-import { useUiStore } from '../../stores/ui';
 
-const router = useRouter();
 const auth = useAuthStore();
 const modals = useModalsStore();
-const ui = useUiStore();
 const { t } = useI18n();
 const {
   formatMoney,
   formatSignedProfit,
   currencySymbol,
-  currencyCode,
-  amountPlaceholder,
-  amountInputMode,
 } = useMoney();
 
 const loading = ref(true);
@@ -76,6 +66,10 @@ type FilterKey = 'all' | HoldingType | 'settled';
 const activeFilter = ref<FilterKey>('all');
 
 const activeItems = computed(() => groups.value.flatMap((group) => group.items));
+
+const allHoldings = computed(() => [...activeItems.value, ...settled.value]);
+const canBatch = computed(() => activeItems.value.some((item) => item.canEdit));
+const batchOpen = ref(false);
 
 const totalBoughtActiveCents = computed(() =>
   activeItems.value.reduce((sum, item) => sum + item.summary.totalBoughtCents, 0),
@@ -130,8 +124,8 @@ function holdingPositionRatio(item: EnrichedHolding): number {
 }
 
 function holdingYieldPct(item: EnrichedHolding): string {
-  if (item.summary.totalBoughtCents <= 0) return '0.00%';
-  const pct = (item.summary.cumulativeGainCents / item.summary.totalBoughtCents) * 100;
+  const pct = item.summary.cumulativeReturnPct;
+  if (pct == null) return '—';
   return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
 }
 
@@ -153,112 +147,25 @@ function maskOrFormat(cents: number, signed = false): string {
   return signed ? formatSignedProfit(cents) : formatMoney(cents);
 }
 
-function disableFutureDate(time: Date): boolean {
-  const iso = `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, '0')}-${String(time.getDate()).padStart(2, '0')}`;
-  return iso > auth.today;
-}
-
-// Quick Event Modal
+type QuickEvent = Exclude<HoldingEventType, 'buy_initial'>;
 const eventModalOpen = ref(false);
 const eventTarget = ref<EnrichedHolding | null>(null);
-const eventHistory = ref<EnrichedHoldingEvent[]>([]);
-const eventSubmitting = ref(false);
-const eventError = ref('');
-const eventMutationId = ref(crypto.randomUUID());
+const eventType = ref<QuickEvent>('valuation');
 
-const eventForm = reactive({
-  type: 'buy_more' as Exclude<HoldingEventType, 'buy_initial'>,
-  occurredOn: auth.today,
-  amount: '',
-});
-
-const eventTypeOptions = computed(() => [
-  { label: holdingEventLabel('buy_more'), value: 'buy_more' },
-  { label: holdingEventLabel('valuation'), value: 'valuation' },
-  { label: holdingEventLabel('redeem_part'), value: 'redeem_part' },
-  { label: holdingEventLabel('redeem_all'), value: 'redeem_all' },
-]);
-
-const eventBackdatedHint = computed(() => {
-  if (!eventModalOpen.value || !eventForm.occurredOn) return '';
-  const hint = getBackdatedBeforeValuationHint(
-    eventForm.occurredOn,
-    eventHistory.value.map((item) => ({ ...item, deletedAt: null })),
-  );
-  return hint ? localizeMessage(hint) : '';
-});
-
-async function openQuickEvent(
-  item: EnrichedHolding,
-  type: Exclude<HoldingEventType, 'buy_initial'>,
-) {
+function openQuickEvent(item: EnrichedHolding, type: QuickEvent) {
   eventTarget.value = item;
-  eventForm.type = type;
-  eventForm.occurredOn = auth.today;
-  eventForm.amount = '';
-  eventError.value = '';
-  eventMutationId.value = crypto.randomUUID();
-  eventHistory.value = [];
+  eventType.value = type;
   eventModalOpen.value = true;
-  try {
-    const detail = await fetchHoldingDetail(item.id);
-    eventHistory.value = detail.events;
-  } catch {
-    // Backend validation still enforces full event sequence on submit
-  }
 }
 
-async function handleSaveQuickEvent() {
-  if (!eventTarget.value) return;
-  eventError.value = '';
-
-  if (eventHistory.value.length > 0) {
-    const errs = validateNewHoldingEvent({
-      holding: eventTarget.value,
-      existingEvents: eventHistory.value.map((item) => ({ ...item, deletedAt: null })),
-      draft: {
-        type: eventForm.type,
-        occurredOn: eventForm.occurredOn,
-        amount: eventForm.amount,
-      },
-      today: auth.today,
-      currency: currencyCode.value,
-    });
-    if (errs.length > 0) {
-      eventError.value = errs[0]?.message ?? t('common.checkInput');
-      return;
-    }
-  }
-
-  eventSubmitting.value = true;
-  try {
-    await createHoldingEvent(eventTarget.value.id, {
-      id: eventMutationId.value,
-      type: eventForm.type,
-      occurredOn: eventForm.occurredOn,
-      amount: eventForm.amount,
-    });
-    eventMutationId.value = crypto.randomUUID();
-    eventModalOpen.value = false;
-    ui.showToast(MESSAGES.savedToast, 'success');
-    await loadOverview();
-  } catch (error) {
-    eventError.value =
-      error instanceof ApiError
-        ? error.status === 401
-          ? MESSAGES.sessionExpiredOnSave
-          : error.message
-        : MESSAGES.networkSaveFailed;
-  } finally {
-    eventSubmitting.value = false;
-  }
-}
-
+let request = 0;
 async function loadOverview() {
+  const token = ++request;
   loading.value = true;
   loadError.value = '';
   try {
     const res = await fetchHoldingsOverview();
+    if (token !== request) return;
     auth.setToday(res.today);
     totals.value = res.totals;
     maturingOrOverdue.value = res.attention.maturingOrOverdue;
@@ -269,9 +176,10 @@ async function loadOverview() {
       activeFilter.value = 'all';
     }
   } catch (error) {
+    if (token !== request) return;
     loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
   } finally {
-    loading.value = false;
+    if (token === request) loading.value = false;
   }
 }
 
@@ -311,7 +219,7 @@ onMounted(() => {
         <div class="hero-main-row">
           <span class="hero-amount mono">{{ maskOrFormat(totals.totalMarketCents) }}</span>
           <span
-            v-if="overallYieldPct"
+            v-if="overallYieldPct && !hideAmounts"
             class="hero-yield-chip mono"
             :class="`hero-gain-${gainDirection}`"
           >
@@ -353,6 +261,10 @@ onMounted(() => {
           <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
           {{ t('holdings.addHolding') }}
         </el-button>
+        <el-button v-if="canBatch" plain type="primary" round @click="batchOpen = true">
+          <ListChecks :size="16" class="btn-ico" />
+          {{ t('batch.title') }}
+        </el-button>
         <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
           <el-button plain type="primary" round>
             <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
@@ -381,6 +293,10 @@ onMounted(() => {
             <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
             {{ t('holdings.addHolding') }}
           </el-button>
+          <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
+            <ListChecks :size="16" class="btn-ico" />
+            {{ t('batch.title') }}
+          </el-button>
           <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
             <el-button plain type="primary">
               <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
@@ -398,13 +314,13 @@ onMounted(() => {
               <Wallet :size="16" :stroke-width="1.75" />
             </span>
           </div>
-          <AmountText :cents="totals.totalMarketCents" mode="plain" class="metric-value" />
+          <AmountText :masked="hideAmounts" :cents="totals.totalMarketCents" mode="plain" class="metric-value" />
           <div class="metric-foot">
             <el-tag size="small" effect="light" round>
               {{ t('holdings.activeCountTag', { count: activeItems.length }) }}
             </el-tag>
             <span class="mono">
-              {{ t('holdings.costPrefix', { amount: formatMoney(totalBoughtActiveCents) }) }}
+              {{ t('holdings.costPrefix', { amount: maskOrFormat(totalBoughtActiveCents) }) }}
             </span>
           </div>
         </div>
@@ -417,9 +333,9 @@ onMounted(() => {
               <TrendingUp v-else :size="16" :stroke-width="1.75" />
             </span>
           </div>
-          <AmountText :cents="totals.totalGainCents" mode="holding-gain" class="metric-value" />
+          <AmountText :masked="hideAmounts" :cents="totals.totalGainCents" mode="holding-gain" class="metric-value" />
           <div class="metric-foot">
-            <span v-if="overallYieldPct" class="badge mono" :class="`badge-gain-${gainDirection}`">
+            <span v-if="overallYieldPct && !hideAmounts" class="badge mono" :class="`badge-gain-${gainDirection}`">
               {{ overallYieldPct }}
             </span>
             <span>
@@ -435,7 +351,7 @@ onMounted(() => {
               <Building2 :size="16" :stroke-width="1.75" />
             </span>
           </div>
-          <AmountText :cents="totalBoughtActiveCents" mode="plain" class="metric-value" />
+          <AmountText :masked="hideAmounts" :cents="totalBoughtActiveCents" mode="plain" class="metric-value" />
           <div class="metric-foot">
             <span>{{ t('holdings.instCount', { count: groups.length }) }}</span>
             <span>{{ t('holdings.settledCount', { count: settled.length }) }}</span>
@@ -509,7 +425,7 @@ onMounted(() => {
                 <span class="mono">{{ item.maturityOn }}</span>
               </span>
             </div>
-            <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
+            <AmountText :masked="hideAmounts" :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
           </RouterLink>
 
           <RouterLink
@@ -532,7 +448,7 @@ onMounted(() => {
                 {{ t('holdings.staleDays', { days: item.summary.daysSinceValuationUpdate }) }}
               </span>
             </div>
-            <AmountText :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
+            <AmountText :masked="hideAmounts" :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
           </RouterLink>
         </div>
       </div>
@@ -554,6 +470,12 @@ onMounted(() => {
 
     <!-- ==================== ANALYTICS ROW + TABLE / MOBILE CARDS ==================== -->
     <template v-else>
+      <PerformancePanel
+        :holdings="allHoldings"
+        :today="auth.today"
+        :hidden="hideAmounts"
+      />
+
       <div class="analytics-grid">
         <el-card shadow="never">
           <div class="stack-md">
@@ -585,8 +507,8 @@ onMounted(() => {
                     </el-tag>
                   </div>
                   <div class="inst-bar-right">
-                    <AmountText :cents="group.subtotalMarketCents" mode="plain" class="mono-bold" />
-                    <AmountText
+                    <AmountText :masked="hideAmounts" :cents="group.subtotalMarketCents" mode="plain" class="mono-bold" />
+                    <AmountText :masked="hideAmounts"
                       :cents="group.subtotalGainCents"
                       mode="holding-gain"
                       class="inst-bar-gain"
@@ -612,6 +534,7 @@ onMounted(() => {
             </div>
 
             <DonutChart
+              :masked="hideAmounts"
               :segments="typeDonutSegments"
               :center-label="t('holdings.totalProducts')"
               :center-value="t('holdings.itemsUnit', { count: activeItems.length })"
@@ -666,6 +589,9 @@ onMounted(() => {
                       {{ holdingTypeLabel(row.type as HoldingType) }}
                     </el-tag>
                   </span>
+                  <span v-if="row.symbol" class="table-sub mono">
+                    {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
+                  </span>
                   <span class="table-sub">
                     {{ institutionLabel(row.institutionName) }} ·
                     {{ demoAwareLabel(row.ownerNickname) }}
@@ -679,13 +605,13 @@ onMounted(() => {
 
             <el-table-column :label="t('holdings.colMarket')" align="right" width="140">
               <template #default="{ row }">
-                <AmountText :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
+                <AmountText :masked="hideAmounts" :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
               </template>
             </el-table-column>
 
             <el-table-column :label="t('holdings.colBought')" align="right" width="134">
               <template #default="{ row }">
-                <AmountText
+                <AmountText :masked="hideAmounts"
                   :cents="row.summary.totalBoughtCents"
                   mode="plain"
                   class="table-sub-amt"
@@ -696,7 +622,7 @@ onMounted(() => {
             <el-table-column :label="t('holdings.colGain')" align="right" width="148">
               <template #default="{ row }">
                 <div class="gain-cell">
-                  <AmountText
+                  <AmountText :masked="hideAmounts"
                     :cents="row.summary.cumulativeGainCents"
                     mode="holding-gain"
                     class="table-amt"
@@ -846,6 +772,7 @@ onMounted(() => {
                   {{ institutionLabel(item.institutionName) }} ·
                   {{ demoAwareLabel(item.ownerNickname) }}
                 </span>
+                <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
                 <span v-if="item.maturityOn" class="mono">
                   {{ t('holdings.dueOn', { date: item.maturityOn }) }}
                 </span>
@@ -854,7 +781,7 @@ onMounted(() => {
               <div class="mobile-amounts h5-metrics-strip">
                 <div class="stack-xs">
                   <span class="strip-label">{{ t('holdings.colMarket') }}</span>
-                  <AmountText
+                  <AmountText :masked="hideAmounts"
                     :cents="item.summary.currentMarketCents"
                     mode="plain"
                     class="strip-val"
@@ -862,7 +789,7 @@ onMounted(() => {
                 </div>
                 <div class="stack-xs">
                   <span class="strip-label">{{ t('holdings.colBought') }}</span>
-                  <AmountText
+                  <AmountText :masked="hideAmounts"
                     :cents="item.summary.totalBoughtCents"
                     mode="plain"
                     class="strip-val"
@@ -870,7 +797,7 @@ onMounted(() => {
                 </div>
                 <div class="stack-xs text-right">
                   <span class="strip-label">{{ t('holdings.colGain') }}</span>
-                  <AmountText
+                  <AmountText :masked="hideAmounts"
                     :cents="item.summary.cumulativeGainCents"
                     mode="holding-gain"
                     class="strip-val"
@@ -888,6 +815,9 @@ onMounted(() => {
                 </span>
                 <div class="row-wrap">
                   <template v-if="item.canEdit && item.summary.status === 'active'">
+                    <el-button size="small" plain @click="openQuickEvent(item, 'valuation')">
+                      {{ t('holdings.actValuation') }}
+                    </el-button>
                     <el-button
                       size="small"
                       plain
@@ -914,101 +844,23 @@ onMounted(() => {
       </section>
     </template>
 
-    <!-- ==================== QUICK EVENT EL-DIALOG ==================== -->
-    <el-dialog
+    <BatchValuationDialog
+      v-if="!isDemo"
+      v-model="batchOpen"
+      :holdings="activeItems"
+      :today="auth.today"
+      :hidden="hideAmounts"
+      @saved="loadOverview"
+    />
+    <HoldingEventDialog
+      v-if="eventTarget && eventModalOpen"
       v-model="eventModalOpen"
-      width="500px"
-      align-center
-      destroy-on-close
-      class="responsive-dialog"
-    >
-      <template #header>
-        <div v-if="eventTarget">
-          <h3 class="section-title event-title">{{ demoAwareLabel(eventTarget.name) }}</h3>
-          <p class="field-hint">
-            {{
-              t('holdings.quickEventCurrent', {
-                amount: formatMoney(eventTarget.summary.currentMarketCents),
-              })
-            }}
-          </p>
-        </div>
-      </template>
-
-      <div v-if="eventTarget" class="stack-md">
-        <el-select v-model="eventForm.type" :aria-label="t('holdingDetail.colEventType')">
-          <el-option
-            v-for="option in eventTypeOptions"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
-          />
-        </el-select>
-
-        <FieldErrors :summary="eventError" />
-
-        <el-form label-position="top" @submit.prevent="handleSaveQuickEvent">
-          <el-form-item :label="t('holdings.eventDate')" required>
-            <el-date-picker
-              v-model="eventForm.occurredOn"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY-MM-DD"
-              :clearable="false"
-              :disabled-date="disableFutureDate"
-            />
-          </el-form-item>
-
-          <el-alert
-            v-if="eventBackdatedHint"
-            type="warning"
-            :title="eventBackdatedHint"
-            show-icon
-            :closable="false"
-            style="margin-bottom: 14px"
-          />
-
-          <el-form-item
-            :label="
-              eventForm.type === 'valuation'
-                ? t('holdings.valuationAmountLabel')
-                : eventForm.type === 'buy_more'
-                  ? t('holdings.buyMoreAmountLabel')
-                  : t('holdings.redeemAmountLabel')
-            "
-            required
-          >
-            <el-input
-              v-model="eventForm.amount"
-              :inputmode="amountInputMode"
-              :placeholder="amountPlaceholder"
-              class="mono"
-            >
-              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
-            </el-input>
-          </el-form-item>
-        </el-form>
-      </div>
-
-      <template #footer>
-        <div class="row-between row-wrap">
-          <el-button
-            v-if="eventTarget"
-            link
-            type="primary"
-            @click="eventModalOpen = false; router.push(`/holdings/${eventTarget.id}`)"
-          >
-            {{ t('holdings.goToDetail') }}
-          </el-button>
-          <div class="row-wrap">
-            <el-button @click="eventModalOpen = false">{{ t('common.cancel') }}</el-button>
-            <el-button type="primary" :loading="eventSubmitting" @click="handleSaveQuickEvent">
-              {{ t('common.confirmSave') }}
-            </el-button>
-          </div>
-        </div>
-      </template>
-    </el-dialog>
+      :holding="eventTarget"
+      :initial-type="eventType"
+      quick
+      @saved="loadOverview"
+      @refresh="loadOverview"
+    />
   </section>
 </template>
 
@@ -1326,7 +1178,6 @@ onMounted(() => {
 
 .attention-item,
 .table-name-link,
-.event-title,
 .h5-holding-card,
 .inst-bar-row,
 .hero-amount,

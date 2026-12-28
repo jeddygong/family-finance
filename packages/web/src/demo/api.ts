@@ -2,6 +2,7 @@ import {
   MESSAGES,
   categoryName,
   centsToDecimalString,
+  computeHoldingReturns,
   datesWithRecords,
   dayTransactions,
   expenseBreakdown,
@@ -117,6 +118,14 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
       }
       case '/api/holdings':
         return holdingsOverview(today);
+      case '/api/holdings/performance':
+        return {
+          today,
+          items: holdings.map(({ holding, events }) => ({
+            holdingId: holding.id,
+            points: computeHoldingReturns(events.map((row) => ({ ...row, deletedAt: null })), family.currency),
+          })),
+        };
     }
     const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);
     if (detail) return { ...detail, today, summary: detail.holding.summary };

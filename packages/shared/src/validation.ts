@@ -26,6 +26,7 @@ import {
 } from './constants';
 import { isIsoDate, isValidTimeZone, minRecordDate } from './date';
 import { currencyFractionDigits, normalizeAmountText, toCents } from './money';
+import { decimalUnits, unitValueCents } from './valuation';
 import type {
   CategoryRecord,
   FieldError,
@@ -173,6 +174,27 @@ export function validateHoldingDraft(
 ): FieldError[] {
   const errors: FieldError[] = [];
   const trimmedName = String(draft.name ?? '').trim();
+  for (const field of ['symbol', 'exchange'] as const) {
+    const value = draft[field]?.trim() ?? '';
+    if (hasControlChars(value) || countChars(value) > 32) {
+      errors.push({ field, message: field === 'symbol' ? MESSAGES.invalidSymbol : MESSAGES.invalidExchange });
+    }
+  }
+  const units = draft.initialQuantity?.trim();
+  const price = draft.initialUnitPrice?.trim();
+  if (units && !decimalUnits(units)) {
+    errors.push({ field: 'initial-quantity', message: MESSAGES.invalidQuantity });
+  }
+  if (price) {
+    if (!units) errors.push({ field: 'initial-quantity', message: MESSAGES.quantityRequired });
+    if (draft.initialValuation?.trim()) {
+      errors.push({ field: 'initial-unit-price', message: MESSAGES.valuationConflict });
+    } else if (decimalUnits(price) === null) {
+      errors.push({ field: 'initial-unit-price', message: MESSAGES.invalidUnitPrice });
+    } else if (units && decimalUnits(units) && unitValueCents(units, price, context.currency) === null) {
+      errors.push({ field: 'initial-unit-price', message: MESSAGES.valuationOverflow });
+    }
+  }
   if (!trimmedName) {
     errors.push({ field: 'name', message: MESSAGES.holdingNameRequired });
   } else if (hasControlChars(trimmedName) || countChars(trimmedName) > MAX_HOLDING_NAME_LENGTH) {

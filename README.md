@@ -53,26 +53,43 @@ Keep a shared household ledger, see who spent what, and track investments separa
 - **Institutions** — The list starts empty by default. Choose a preset for mainland China, the US, the UK, Hong Kong, or Taiwan, or add banks and brokers as an admin in **Settings → Institutions**.
 - **Holdings** — Enter market values manually for cash and savings, fixed deposits, money market funds, mutual funds, stocks, ETFs, bonds, and other assets. The app fetches no market quotes. Each member can choose red or green for gains in **Settings → Display Preferences**.
 
+## Valuations and returns
+
+Existing holdings keep their history and can still use a total market value.
+
+1. In **Holdings**, enter a total value or choose **Units × price**. Enter units when creating the holding or at its first price-based valuation. Include units on subsequent purchases and partial redemptions. Units and prices accept up to eight decimal places. Only the resulting value is rounded to the household currency.
+2. Use **Batch Valuation** to update up to 100 active holdings for one date. Leave others blank. The entire batch is saved together. Backdated prices use the units held at that time. Editing a trade recalculates later price-based values and preserves manually entered totals.
+3. Record cash dividends separately from redemptions. Count each payment once. Holding events do not create daily ledger entries.
+4. Select a holding or the full portfolio in **Returns & Calendar**. Choose a date to review each gain. The chart retains gains on settled holdings. The overview totals only include active holdings.
+
+**Cumulative gain** equals market value plus redemption proceeds and cash dividends, less all purchases. The cumulative return divides this gain by total purchases.
+
+**Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchases, treating redemptions as end-of-day flows. These rates are not annualized.
+
+For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
+
+Product codes and markets are optional. The [market data interface](./packages/shared/src/market-data.ts) defines how a future provider can supply a confirmed price for the requested date, instrument, market and currency. The app makes no external price requests or currency conversions.
+
 ## Docker Quick Start
 
 For a fresh installation, use Docker Engine with a Compose plugin that supports `up --wait`. Docker Engine 28 or later is recommended. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
 ### Use a prebuilt image
 
-Download the [standalone v1.1.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.2.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.1.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.1.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.2.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.2.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.1.0-linux-amd64.tar.gz
+docker load -i family-finance-1.2.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -137,7 +154,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0 to v1.1.0 keeps existing households in CNY and preserves amounts, institutions, and holding history.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0 or v1.1.0 to v1.2.0 preserves amounts, institutions, household currency and holding history. Households created in v1.0.0 retain CNY. Existing holdings have no unit count until you enter one.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

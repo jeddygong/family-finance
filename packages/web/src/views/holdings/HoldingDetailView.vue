@@ -5,27 +5,24 @@ import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
 import {
   MAX_HOLDING_NAME_LENGTH,
   MESSAGES,
-  centsToDecimalString,
-  getBackdatedBeforeValuationHint,
-  validateEditHoldingEvent,
-  validateNewHoldingEvent,
+  computeHoldingReturns,
   type HoldingComputedSummary,
   type HoldingEventType,
   type HoldingType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
 import {
-  createHoldingEvent,
   deleteHolding,
   deleteHoldingEvent,
   fetchHoldingDetail,
   restoreHolding,
   restoreHoldingEvent,
   updateHolding,
-  updateHoldingEvent,
   type EnrichedHolding,
   type EnrichedHoldingEvent,
 } from '../../api/holdings';
+import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
+import HoldingInstrumentFields from '../../components/business/HoldingInstrumentFields.vue';
 import HoldingTypeSelect from '../../components/business/HoldingTypeSelect.vue';
 import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
@@ -49,8 +46,8 @@ const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
 const undo = useUndoStore();
-const { t } = useI18n();
-const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode } = useMoney();
+const { t, locale } = useI18n();
+const { currencyCode } = useMoney();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -61,26 +58,33 @@ const events = ref<EnrichedHoldingEvent[]>([]);
 
 const eventModalOpen = ref(false);
 const editingEvent = ref<EnrichedHoldingEvent | null>(null);
-const eventSubmitting = ref(false);
-const eventError = ref('');
-const eventConflict = ref(false);
-const eventMutationId = ref(crypto.randomUUID());
-
-const eventForm = reactive({
-  type: 'buy_more' as Exclude<HoldingEventType, 'buy_initial'>,
-  occurredOn: auth.today,
-  amount: '',
-});
-
-const backdatedHint = computed(() => {
-  if (!eventModalOpen.value || !eventForm.occurredOn) return '';
-  const hint = getBackdatedBeforeValuationHint(
-    eventForm.occurredOn,
-    events.value.map((item) => ({ ...item, deletedAt: null })),
-    editingEvent.value?.id,
+const eventType = ref<Exclude<HoldingEventType, 'buy_initial'>>('buy_more');
+const pointsByDay = computed(() => {
+  const points = computeHoldingReturns(
+    events.value.map((event) => ({ ...event, deletedAt: null })),
+    currencyCode.value,
   );
-  return hint ? localizeMessage(hint) : '';
+  return new Map(points.map((point) => [point.date, point]));
 });
+const todayPoint = computed(() => pointsByDay.value.get(auth.today));
+const interval = computed(() => todayPoint.value?.kind === 'interval' ? todayPoint.value : null);
+const todayGain = computed(() => interval.value?.gainCents ?? summary.value?.dailyGainCents);
+const todayRate = computed(() => interval.value?.returnPct ?? summary.value?.dailyReturnPct);
+const pctFormat = computed(() => new Intl.NumberFormat(locale.value, {
+  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2,
+}));
+
+function formatRate(value: number) {
+  return pctFormat.value.format(value / 100);
+}
+
+// The API returns newest first. Show the day's gain once alongside its final event.
+const history = computed(() => events.value.map((event, index, all) => ({
+  event,
+  point: all[index - 1]?.occurredOn === event.occurredOn
+    ? undefined
+    : pointsByDay.value.get(event.occurredOn),
+})));
 
 const infoModalOpen = ref(false);
 const infoSubmitting = ref(false);
@@ -88,17 +92,14 @@ const infoError = ref('');
 const infoConflict = ref(false);
 const infoForm = reactive({
   name: '',
+  symbol: '',
+  exchange: '',
   institutionId: '',
   type: 'demand' as HoldingType,
   ownerUserId: '',
   maturityOn: '',
   note: '',
 });
-
-function disableFutureDate(time: Date): boolean {
-  const iso = `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, '0')}-${String(time.getDate()).padStart(2, '0')}`;
-  return iso > auth.today;
-}
 
 async function loadDetail() {
   loading.value = true;
@@ -118,90 +119,13 @@ async function loadDetail() {
 
 function openCreateEventModal(type: Exclude<HoldingEventType, 'buy_initial'>) {
   editingEvent.value = null;
-  eventForm.type = type;
-  eventForm.occurredOn = auth.today;
-  eventForm.amount = '';
-  eventError.value = '';
-  eventConflict.value = false;
-  eventMutationId.value = crypto.randomUUID();
+  eventType.value = type;
   eventModalOpen.value = true;
 }
 
 function openEditEventModal(item: EnrichedHoldingEvent) {
   editingEvent.value = item;
-  eventForm.type = item.type === 'buy_initial' ? 'buy_more' : item.type;
-  eventForm.occurredOn = item.occurredOn;
-  eventForm.amount = centsToDecimalString(item.amountCents, currencyCode.value);
-  eventError.value = '';
-  eventConflict.value = false;
   eventModalOpen.value = true;
-}
-
-async function handleSaveEvent() {
-  if (!holding.value) return;
-  eventError.value = '';
-  eventConflict.value = false;
-
-  const existingRecords = events.value.map((item) => ({ ...item, deletedAt: null }));
-  const localErrors = editingEvent.value
-    ? validateEditHoldingEvent({
-        holding: holding.value,
-        existingEvents: existingRecords,
-        targetEventId: editingEvent.value.id,
-        occurredOn: eventForm.occurredOn,
-        amount: eventForm.amount,
-        today: auth.today,
-        currency: currencyCode.value,
-      })
-    : validateNewHoldingEvent({
-        holding: holding.value,
-        existingEvents: existingRecords,
-        draft: {
-          type: eventForm.type,
-          occurredOn: eventForm.occurredOn,
-          amount: eventForm.amount,
-        },
-        today: auth.today,
-        currency: currencyCode.value,
-      });
-
-  if (localErrors.length > 0) {
-    eventError.value = localErrors[0]?.message ?? t('common.checkInput');
-    return;
-  }
-
-  eventSubmitting.value = true;
-  try {
-    if (editingEvent.value) {
-      await updateHoldingEvent(holding.value.id, editingEvent.value.id, {
-        version: editingEvent.value.version,
-        occurredOn: eventForm.occurredOn,
-        amount: eventForm.amount,
-      });
-    } else {
-      await createHoldingEvent(holding.value.id, {
-        id: eventMutationId.value,
-        type: eventForm.type,
-        occurredOn: eventForm.occurredOn,
-        amount: eventForm.amount,
-      });
-      eventMutationId.value = crypto.randomUUID();
-    }
-    eventModalOpen.value = false;
-    ui.showToast(MESSAGES.savedToast, 'success');
-    await loadDetail();
-  } catch (error) {
-    if (error instanceof ApiError) {
-      if (error.status === 409) {
-        eventConflict.value = true;
-      }
-      eventError.value = error.status === 401 ? MESSAGES.sessionExpiredOnSave : error.message;
-    } else {
-      eventError.value = MESSAGES.networkSaveFailed;
-    }
-  } finally {
-    eventSubmitting.value = false;
-  }
 }
 
 async function handleDeleteEvent(item: EnrichedHoldingEvent) {
@@ -235,6 +159,8 @@ async function openEditInfoModal() {
   if (!holding.value) return;
   await Promise.all([dict.loadInstitutions(), dict.loadMembers()]);
   infoForm.name = holding.value.name;
+  infoForm.symbol = holding.value.symbol;
+  infoForm.exchange = holding.value.exchange;
   infoForm.institutionId = holding.value.institutionId;
   infoForm.type = holding.value.type;
   infoForm.ownerUserId = holding.value.ownerUserId;
@@ -254,6 +180,8 @@ async function handleSaveInfo() {
     await updateHolding(holding.value.id, {
       version: holding.value.version,
       name: infoForm.name.trim(),
+      symbol: infoForm.symbol.trim(),
+      exchange: infoForm.exchange.trim(),
       institutionId: infoForm.institutionId,
       type: infoForm.type,
       ownerUserId: infoForm.ownerUserId,
@@ -320,6 +248,9 @@ onMounted(() => {
         <div v-if="holding">
           <p class="eyebrow">
             {{ institutionLabel(holding.institutionName) }} · {{ holdingTypeLabel(holding.type) }}
+            <span v-if="holding.symbol || holding.exchange" class="mono">
+              · {{ [holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
+            </span>
           </p>
           <div class="row-wrap">
             <h1 class="page-title">{{ demoAwareLabel(holding.name) }}</h1>
@@ -368,34 +299,59 @@ onMounted(() => {
         <div class="metric-card">
           <span class="metric-label">{{ t('holdingDetail.kpiMarket') }}</span>
           <AmountText :cents="summary.currentMarketCents" mode="plain" class="metric-value" />
+          <span class="field-hint mono">{{ summary.settledOn ?? summary.lastValueUpdatedOn }}</span>
         </div>
         <div class="metric-card">
-          <span class="metric-label">{{ t('holdingDetail.kpiBought') }}</span>
-          <AmountText :cents="summary.totalBoughtCents" mode="plain" class="metric-value" />
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">{{ t('holdingDetail.kpiRedeemed') }}</span>
-          <AmountText :cents="summary.totalRedeemedCents" mode="plain" class="metric-value" />
+          <span class="metric-label">
+            {{ t(interval ? 'performance.interval' : 'performance.today') }}
+          </span>
+          <template v-if="todayGain != null">
+            <AmountText :cents="todayGain" mode="holding-gain" class="metric-value" />
+            <div class="row-wrap field-hint">
+              <span v-if="todayRate != null">
+                {{ t(interval ? 'position.intervalRate' : 'performance.rate') }}
+                <span class="mono">{{ formatRate(todayRate) }}</span>
+              </span>
+              <span v-if="interval" class="field-hint">
+                {{ interval.fromDate }} – {{ interval.date }}
+              </span>
+            </div>
+          </template>
+          <template v-else>
+            <strong class="metric-value">—</strong>
+            <span class="field-hint">
+              {{ summary.status === 'settled' ? t('holdings.statusSettled')
+                : todayPoint?.kind === 'initial' ? t('performance.initial') : t('performance.pending') }}
+            </span>
+          </template>
         </div>
         <div class="metric-card">
           <span class="metric-label">{{ t('holdingDetail.kpiGain') }}</span>
-          <AmountText
-            :cents="summary.cumulativeGainCents"
-            mode="holding-gain"
-            class="metric-value"
-          />
+          <AmountText :cents="summary.cumulativeGainCents" mode="holding-gain" class="metric-value" />
+          <span v-if="summary.cumulativeReturnPct != null" class="field-hint">
+            {{ t('position.totalReturn') }}
+            <span class="mono">{{ formatRate(summary.cumulativeReturnPct) }}</span>
+          </span>
+        </div>
+        <div class="metric-card">
+          <span class="metric-label">{{ t('position.dividends') }}</span>
+          <AmountText :cents="summary.totalDividendCents" mode="plain" class="metric-value" />
+          <span class="field-hint">{{ t('position.inGain') }}</span>
         </div>
       </div>
 
       <!-- Quick Action Bar -->
       <el-card v-if="holding.canEdit && summary.status === 'active'" shadow="never">
-        <div class="row-wrap">
+        <div class="row-wrap quick-actions">
           <el-button type="primary" @click="openCreateEventModal('buy_more')">
             <Plus :size="15" :stroke-width="2" class="btn-ico" />
             {{ holdingEventLabel('buy_more') }}
           </el-button>
           <el-button plain type="primary" @click="openCreateEventModal('valuation')">
             {{ holdingEventLabel('valuation') }}
+          </el-button>
+          <el-button plain @click="openCreateEventModal('dividend')">
+            {{ holdingEventLabel('dividend') }}
           </el-button>
           <el-button plain @click="openCreateEventModal('redeem_part')">
             {{ holdingEventLabel('redeem_part') }}
@@ -406,29 +362,50 @@ onMounted(() => {
         </div>
       </el-card>
 
-      <!-- Basic Info via ElDescriptions -->
       <el-card shadow="never">
-        <el-descriptions :column="2" border>
-          <el-descriptions-item :label="t('holdingDetail.owner')">
-            {{ demoAwareLabel(holding.ownerNickname)
-            }}{{ holding.ownerStatus === 'removed' ? t('common.removedSuffix') : '' }}
-          </el-descriptions-item>
-          <el-descriptions-item :label="t('holdingDetail.firstBought')">
-            <span class="mono">{{ holding.firstBoughtOn }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item :label="t('holdingDetail.lastValuation')">
-            <span class="mono">{{ summary.lastValueUpdatedOn }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="holding.maturityOn" :label="t('holdingDetail.maturityDate')">
-            <span class="mono">{{ holding.maturityOn }}</span>
-          </el-descriptions-item>
-          <el-descriptions-item v-if="holding.note" :label="t('holdingDetail.note')" :span="2">
-            {{ demoAwareLabel(holding.note) }}
-          </el-descriptions-item>
-        </el-descriptions>
+        <dl class="holding-facts">
+          <div>
+            <dt>{{ t('holdingDetail.kpiBought') }}</dt>
+            <dd><AmountText :cents="summary.totalBoughtCents" /></dd>
+          </div>
+          <div>
+            <dt>{{ t('holdingDetail.kpiRedeemed') }}</dt>
+            <dd><AmountText :cents="summary.totalRedeemedCents" /></dd>
+          </div>
+          <div>
+            <dt>{{ t('position.quantity') }}</dt>
+            <dd class="mono">{{ summary.quantity ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('position.unitPrice') }}</dt>
+            <dd class="mono">{{ summary.lastUnitPrice ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('holdingDetail.owner') }}</dt>
+            <dd>
+              {{ demoAwareLabel(holding.ownerNickname)
+              }}{{ holding.ownerStatus === 'removed' ? t('common.removedSuffix') : '' }}
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('holdingDetail.firstBought') }}</dt>
+            <dd class="mono">{{ holding.firstBoughtOn }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('holdingDetail.lastValuation') }}</dt>
+            <dd class="mono">{{ summary.lastValuationOn ?? '—' }}</dd>
+          </div>
+          <div v-if="holding.maturityOn">
+            <dt>{{ t('holdingDetail.maturityDate') }}</dt>
+            <dd class="mono">{{ holding.maturityOn }}</dd>
+          </div>
+          <div v-if="holding.note" class="note">
+            <dt>{{ t('holdingDetail.note') }}</dt>
+            <dd>{{ demoAwareLabel(holding.note) }}</dd>
+          </div>
+        </dl>
       </el-card>
 
-      <!-- Event History Table -->
       <el-card shadow="never">
         <div class="stack-md">
           <div class="row-between">
@@ -438,156 +415,106 @@ onMounted(() => {
             </el-tag>
           </div>
 
-          <el-table :data="events" style="width: 100%">
-            <el-table-column :label="t('holdingDetail.colDate')" width="125">
-              <template #default="{ row }">
-                <span class="mono">{{ row.occurredOn }}</span>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdingDetail.colEventType')" width="130">
-              <template #default="{ row }">
-                <el-tag
-                  size="small"
-                  effect="light"
-                  round
-                  :type="
-                    row.type === 'valuation'
-                      ? 'primary'
-                      : row.type === 'redeem_all'
-                        ? 'warning'
-                        : 'info'
-                  "
-                >
-                  {{ holdingEventLabel(row.type as HoldingEventType) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdingDetail.colRecorder')" min-width="110">
-              <template #default="{ row }">
-                {{ demoAwareLabel(row.createdByNickname)
-                }}{{ row.createdByStatus === 'removed' ? t('common.removedSuffix') : '' }}
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdingDetail.colAmount')" align="right" width="140">
-              <template #default="{ row }">
-                <AmountText :cents="row.amountCents" mode="plain" class="event-amt" />
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('common.actions')" align="center" width="105">
-              <template #default="{ row }">
-                <div v-if="row.canEdit" class="event-actions">
-                  <el-button
-                    text
-                    circle
+          <table class="event-history">
+            <thead>
+              <tr>
+                <th>{{ t('holdingDetail.colDate') }}</th>
+                <th>{{ t('holdingDetail.colEventType') }}</th>
+                <th>{{ t('position.historyUnits') }}</th>
+                <th class="numeric">{{ t('holdingDetail.colAmount') }}</th>
+                <th class="numeric">{{ t('position.gainRate') }}</th>
+                <th v-if="holding.canEdit" class="numeric">{{ t('common.actions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="{ event, point } in history" :key="event.id">
+                <td class="event-date">
+                  <span class="mono">{{ event.occurredOn }}</span>
+                  <span class="field-hint">
+                    {{ demoAwareLabel(event.createdByNickname)
+                    }}{{ event.createdByStatus === 'removed' ? t('common.removedSuffix') : '' }}
+                  </span>
+                </td>
+                <td class="event-type">
+                  <el-tag
                     size="small"
-                    @click="openEditEventModal(row as EnrichedHoldingEvent)"
+                    round
+                    :type="event.type === 'valuation' ? 'primary' : event.type === 'redeem_all' ? 'warning' : 'info'"
                   >
-                    <Pencil :size="15" :stroke-width="1.75" />
-                  </el-button>
-                  <el-button
-                    v-if="row.type !== 'buy_initial'"
-                    text
-                    circle
-                    size="small"
-                    type="danger"
-                    @click="handleDeleteEvent(row as EnrichedHoldingEvent)"
-                  >
-                    <Trash2 :size="15" :stroke-width="1.75" />
-                  </el-button>
-                </div>
-                <span v-else class="field-hint">{{ t('common.readOnly') }}</span>
-              </template>
-            </el-table-column>
-          </el-table>
+                    {{ holdingEventLabel(event.type) }}
+                  </el-tag>
+                </td>
+                <td class="event-units" :class="{ blank: event.quantity == null && event.unitPrice == null }">
+                  <span v-if="event.quantity != null" class="field-hint">
+                    {{ t('position.units') }}
+                    <strong class="mono">{{ event.type === 'redeem_part' ? '−' : '' }}{{ event.quantity }}</strong>
+                  </span>
+                  <span v-if="event.unitPrice != null" class="field-hint">
+                    {{ t('position.price') }}
+                    <strong class="mono">{{ event.unitPrice }}</strong>
+                  </span>
+                  <span v-if="event.quantity == null && event.unitPrice == null">—</span>
+                </td>
+                <td class="event-amount numeric">
+                  <AmountText :cents="event.amountCents" class="event-amt" />
+                </td>
+                <td class="event-gain numeric" :class="{ blank: point?.gainCents == null }">
+                  <template v-if="point?.gainCents != null">
+                    <span v-if="point.kind === 'interval'" class="field-hint">
+                      {{ t('performance.interval') }} · {{ point.fromDate }} – {{ point.date }}
+                    </span>
+                    <span v-else class="field-hint">{{ t('performance.daily') }}</span>
+                    <div class="row-wrap gain-values">
+                      <AmountText :cents="point.gainCents" mode="holding-gain" />
+                      <span v-if="point.returnPct != null" class="mono field-hint">
+                        {{ formatRate(point.returnPct) }}
+                      </span>
+                    </div>
+                  </template>
+                  <span v-else>—</span>
+                </td>
+                <td v-if="holding.canEdit" class="numeric event-buttons">
+                  <div v-if="event.canEdit" class="event-actions">
+                    <el-button
+                      text
+                      circle
+                      size="small"
+                      :aria-label="t('holdingDetail.editEventTitle', { type: holdingEventLabel(event.type) })"
+                      @click="openEditEventModal(event)"
+                    >
+                      <Pencil :size="15" :stroke-width="1.75" />
+                    </el-button>
+                    <el-button
+                      v-if="event.type !== 'buy_initial'"
+                      text
+                      circle
+                      size="small"
+                      type="danger"
+                      :aria-label="t('common.delete')"
+                      @click="handleDeleteEvent(event)"
+                    >
+                      <Trash2 :size="15" :stroke-width="1.75" />
+                    </el-button>
+                  </div>
+                  <span v-else class="field-hint">{{ t('common.readOnly') }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </el-card>
     </template>
 
-    <!-- Create / Edit Event ElDialog -->
-    <el-dialog
+    <HoldingEventDialog
+      v-if="holding && eventModalOpen"
       v-model="eventModalOpen"
-      :title="
-        editingEvent
-          ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(editingEvent.type) })
-          : holdingEventLabel(eventForm.type)
-      "
-      width="460px"
-      align-center
-      destroy-on-close
-      class="responsive-dialog"
-    >
-      <div class="stack-md">
-        <FieldErrors :summary="eventError" />
-
-        <div v-if="eventConflict">
-          <el-button
-            size="small"
-            plain
-            type="primary"
-            @click="eventModalOpen = false; loadDetail()"
-          >
-            <RefreshCw :size="14" :stroke-width="1.75" class="btn-ico" />
-            {{ t('common.refreshLatest') }}
-          </el-button>
-        </div>
-
-        <el-form label-position="top" @submit.prevent="handleSaveEvent">
-          <el-form-item :label="t('common.date')" required>
-            <el-date-picker
-              v-model="eventForm.occurredOn"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY-MM-DD"
-              :clearable="false"
-              :disabled-date="disableFutureDate"
-            />
-          </el-form-item>
-
-          <el-alert
-            v-if="backdatedHint"
-            type="warning"
-            :title="backdatedHint"
-            show-icon
-            :closable="false"
-            style="margin-bottom: 14px"
-          />
-
-          <el-form-item
-            :label="
-              (editingEvent?.type ?? eventForm.type) === 'valuation'
-                ? t('holdings.valuationAmountLabel')
-                : (editingEvent?.type ?? eventForm.type) === 'redeem_part' ||
-                    (editingEvent?.type ?? eventForm.type) === 'redeem_all'
-                  ? t('holdings.redeemAmountLabel')
-                  : t('common.amountWithCurrency')
-            "
-            required
-          >
-            <el-input
-              v-model="eventForm.amount"
-              :inputmode="amountInputMode"
-              :placeholder="amountPlaceholder"
-              class="mono"
-            >
-              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
-            </el-input>
-          </el-form-item>
-        </el-form>
-      </div>
-
-      <template #footer>
-        <div class="row-wrap justify-end">
-          <el-button @click="eventModalOpen = false">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" :loading="eventSubmitting" @click="handleSaveEvent">
-            {{ t('common.save') }}
-          </el-button>
-        </div>
-      </template>
-    </el-dialog>
+      :holding="holding"
+      :initial-type="eventType"
+      :events="events"
+      :editing="editingEvent"
+      @saved="loadDetail"
+      @refresh="loadDetail"
+    />
 
     <!-- Edit Holding Info ElDialog -->
     <el-dialog
@@ -634,6 +561,8 @@ onMounted(() => {
               <HoldingTypeSelect v-model="infoForm.type" />
             </el-form-item>
           </div>
+
+          <HoldingInstrumentFields v-model:symbol="infoForm.symbol" v-model:exchange="infoForm.exchange" />
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>
             <el-select v-model="infoForm.ownerUserId" style="width: 100%">
@@ -698,5 +627,146 @@ onMounted(() => {
 
 .justify-end {
   justify-content: flex-end;
+}
+
+.quick-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.holding-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.holding-facts dt {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.holding-facts dd {
+  margin: 0.3rem 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.holding-facts .note {
+  grid-column: 1 / -1;
+}
+
+.event-history {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.event-history th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--color-surface-low);
+  color: var(--color-muted);
+}
+
+.event-history th,
+.event-history td {
+  padding: 0.7rem 0.5rem;
+}
+
+.event-history tr + tr {
+  border-top: 1px solid var(--color-divider);
+}
+
+.event-history .numeric {
+  text-align: right;
+}
+
+.event-type, .event-date, .event-buttons {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.event-history .field-hint {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.event-units strong {
+  color: var(--color-ink);
+}
+
+.gain-values {
+  justify-content: flex-end;
+  row-gap: 0;
+}
+
+@media (max-width: 1139px) {
+  .event-history,
+  .event-history tbody {
+    display: block;
+  }
+
+  .event-history tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    padding: 0.8rem 0;
+  }
+
+  .event-history thead,
+  .event-history .blank {
+    display: none;
+  }
+
+  .event-history td {
+    padding: 0;
+    width: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .event-type,
+  .event-amount {
+    grid-row: 1;
+  }
+
+  .event-amount,
+  .event-gain,
+  .event-buttons {
+    grid-column: 2;
+    justify-self: end;
+  }
+
+  .event-units {
+    grid-column: 1;
+  }
+
+  .event-buttons {
+    grid-row: 2;
+  }
+
+  .event-gain {
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 1023px) {
+  .holding-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .metric-card {
+    padding: 0.85rem;
+  }
+
+  .metric-value {
+    font-size: clamp(14px, 4vw, 20px);
+    line-height: 1.3;
+  }
 }
 </style>

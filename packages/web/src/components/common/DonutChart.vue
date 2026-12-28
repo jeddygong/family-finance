@@ -17,6 +17,7 @@ const props = withDefaults(
     segments: ReadonlyArray<DonutSegment>;
     centerLabel: string;
     centerValue: string;
+    masked?: boolean;
     size?: number;
   }>(),
   {
@@ -88,7 +89,7 @@ const arcs = computed(() => {
           <span class="legend-label">{{ seg.label }}</span>
           <span class="legend-pct mono">{{ seg.percent }}%</span>
         </div>
-        <span class="legend-amt mono">{{ formatMoney(seg.cents) }}</span>
+        <span class="legend-amt mono">{{ masked ? '••••••' : formatMoney(seg.cents) }}</span>
       </div>
     </div>
   </div>

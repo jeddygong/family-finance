@@ -1,8 +1,12 @@
 import { preferencesZh } from './preferences';
+import { holdingFormsZh } from './holdingForms';
+import { performanceZh } from './performance';
 import type { MessageKey } from './en';
 
 export const zhCN: Record<MessageKey, string> = {
   ...preferencesZh,
+  ...holdingFormsZh,
+  ...performanceZh,
   // Brand & common
   'brand.name': '日账 · 家庭理财版',
   'brand.short': '家庭理财',

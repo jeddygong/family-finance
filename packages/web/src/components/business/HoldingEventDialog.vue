@@ -1,0 +1,356 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import {
+  MESSAGES,
+  centsToDecimalString,
+  formatISODate,
+  replayHoldingEvents,
+  unitValueCents,
+  validateEditHoldingEvent,
+  validateNewHoldingEvent,
+  type HoldingEventType,
+} from '@family-finance/shared';
+import { ApiError } from '../../api/client';
+import {
+  createHoldingEvent,
+  fetchHoldingDetail,
+  updateHoldingEvent,
+  type EnrichedHolding,
+  type EnrichedHoldingEvent,
+} from '../../api/holdings';
+import { useI18n } from '../../i18n';
+import { demoAwareLabel, holdingEventLabel } from '../../i18n/domain';
+import { useMoney } from '../../i18n/money';
+import { useAuthStore } from '../../stores/auth';
+import { useUiStore } from '../../stores/ui';
+import FieldErrors from '../common/FieldErrors.vue';
+import ValuationMethod from './ValuationMethod.vue';
+
+type NewEventType = Exclude<HoldingEventType, 'buy_initial'>;
+const open = defineModel<boolean>({ required: true });
+const props = defineProps<{
+  holding: EnrichedHolding;
+  initialType: NewEventType;
+  quick?: boolean;
+  events?: EnrichedHoldingEvent[];
+  editing?: EnrichedHoldingEvent | null;
+}>();
+const emit = defineEmits<{ saved: []; refresh: [] }>();
+const router = useRouter();
+const auth = useAuthStore();
+const ui = useUiStore();
+const { t } = useI18n();
+const { currencyCode, currencySymbol, amountInputMode, amountPlaceholder, formatMoney } = useMoney();
+const choices: NewEventType[] = ['buy_more', 'valuation', 'dividend', 'redeem_part', 'redeem_all'];
+const loading = ref(!props.events);
+const loadFailed = ref(false);
+const submitting = ref(false);
+const conflict = ref(false);
+const errorMessage = ref('');
+const mutationId = crypto.randomUUID();
+const history = ref<EnrichedHoldingEvent[]>(props.events ?? []);
+const currentValue = ref(props.holding.summary.currentMarketCents);
+const selected = ref(props.initialType);
+const type = computed(() => props.editing?.type ?? selected.value);
+const date = ref(props.editing?.occurredOn ?? auth.today);
+const amount = ref(props.editing && props.editing.unitPrice == null
+  ? centsToDecimalString(props.editing.amountCents, currencyCode.value)
+  : '');
+const quantity = ref(props.editing?.quantity ?? '');
+const unitPrice = ref(props.editing?.unitPrice ?? '');
+const unitsMode = ref(props.editing
+  ? props.editing.unitPrice != null
+  : props.holding.summary.quantity != null);
+const byUnit = computed(() => type.value === 'valuation' && unitsMode.value);
+const records = computed(() => history.value.map((event) => ({ ...event, deletedAt: null })));
+
+// Backdated entries use the balance at their effective date and same-day sequence.
+const priorQuantity = computed(() => {
+  const seq = props.editing?.seq ?? Infinity;
+  const before = records.value.filter((event) =>
+    event.id !== props.editing?.id &&
+    (event.occurredOn < date.value || (event.occurredOn === date.value && event.seq < seq)),
+  );
+  return replayHoldingEvents(before, currencyCode.value).quantity;
+});
+const startTracking = computed(() => byUnit.value && priorQuantity.value == null);
+const needsQuantity = computed(() => {
+  if (type.value === 'buy_initial') return props.editing?.quantity != null;
+  if (type.value === 'buy_more' || type.value === 'redeem_part') return priorQuantity.value != null;
+  return startTracking.value;
+});
+const quantityLabel = computed(() => {
+  if (type.value === 'buy_initial') return t('position.firstQuantity');
+  if (type.value === 'buy_more') return t('position.unitsAdded');
+  if (type.value === 'redeem_part') return t('position.unitsSold');
+  return t('position.quantity');
+});
+const amountLabel = computed(() => {
+  switch (type.value) {
+    case 'buy_initial': return t('holdingCreate.initialAmountLabel');
+    case 'buy_more': return t('holdings.buyMoreAmountLabel');
+    case 'dividend': return t('position.dividendAmount');
+    case 'valuation': return t('holdings.valuationAmountLabel');
+    default: return t('holdings.redeemAmountLabel');
+  }
+});
+const preview = computed(() => unitValueCents(
+  priorQuantity.value ?? quantity.value.trim(), unitPrice.value.trim(), currencyCode.value,
+));
+const backdated = computed(() => records.value.some((item) =>
+  item.id !== props.editing?.id && item.type === 'valuation' &&
+  (item.occurredOn > date.value ||
+    (item.occurredOn === date.value && item.seq > (props.editing?.seq ?? Infinity))),
+));
+
+async function loadHistory() {
+  loading.value = true;
+  loadFailed.value = false;
+  errorMessage.value = '';
+  try {
+    const detail = await fetchHoldingDetail(props.holding.id);
+    history.value = detail.events;
+    currentValue.value = detail.summary.currentMarketCents;
+    auth.setToday(detail.today);
+    date.value = detail.today;
+    unitsMode.value = detail.summary.quantity != null;
+  } catch (error) {
+    loadFailed.value = true;
+    errorMessage.value = error instanceof ApiError ? error.message : t('holdingDetail.loadError');
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => {
+  if (!props.events) void loadHistory();
+});
+
+watch(selected, () => {
+  amount.value = '';
+  unitPrice.value = '';
+  quantity.value = '';
+  unitsMode.value = priorQuantity.value != null;
+  errorMessage.value = '';
+});
+
+watch([unitsMode, date], () => {
+  if (!conflict.value) errorMessage.value = '';
+});
+
+async function save() {
+  if (loading.value || loadFailed.value || submitting.value || conflict.value) return;
+  errorMessage.value = '';
+  if (byUnit.value && !unitPrice.value.trim()) {
+    errorMessage.value = MESSAGES.invalidUnitPrice;
+    return;
+  }
+  if (needsQuantity.value && !quantity.value.trim()) {
+    errorMessage.value = MESSAGES.quantityRequired;
+    return;
+  }
+  const context = {
+    holding: props.holding,
+    existingEvents: records.value,
+    today: auth.today,
+    currency: currencyCode.value,
+  };
+  const fields = {
+    occurredOn: date.value,
+    amount: byUnit.value ? '' : amount.value.trim(),
+    unitPrice: byUnit.value ? unitPrice.value.trim() : null,
+    quantity: needsQuantity.value ? quantity.value.trim() : null,
+  };
+  const errors = props.editing
+    ? validateEditHoldingEvent({ ...context, ...fields, targetEventId: props.editing.id })
+    : validateNewHoldingEvent({ ...context, draft: { ...fields, type: selected.value } });
+  if (errors.length) {
+    errorMessage.value = errors[0]!.message;
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const payload = { ...fields, amount: byUnit.value ? undefined : fields.amount };
+    if (props.editing) {
+      await updateHoldingEvent(props.holding.id, props.editing.id, {
+        ...payload,
+        version: props.editing.version,
+      });
+    } else {
+      await createHoldingEvent(props.holding.id, {
+        ...payload,
+        id: mutationId,
+        type: selected.value,
+        quantity: fields.quantity ?? undefined,
+        unitPrice: fields.unitPrice ?? undefined,
+      });
+    }
+    ui.showToast(MESSAGES.savedToast, 'success');
+    emit('saved');
+    open.value = false;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      conflict.value = error.status === 409;
+      errorMessage.value = error.status === 401 ? MESSAGES.sessionExpiredOnSave : error.message;
+    } else {
+      errorMessage.value = MESSAGES.networkSaveFailed;
+    }
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    v-model="open"
+    width="480px"
+    align-center
+    destroy-on-close
+    class="responsive-dialog"
+    :close-on-click-modal="!submitting"
+  >
+    <template #header>
+      <h3 class="section-title event-title">
+        {{
+          quick
+            ? demoAwareLabel(holding.name)
+            : editing
+              ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(type) })
+              : holdingEventLabel(type)
+        }}
+      </h3>
+      <p class="field-hint">
+        {{ t('holdings.quickEventCurrent', { amount: formatMoney(currentValue) }) }}
+      </p>
+    </template>
+
+    <el-skeleton v-if="loading" :rows="4" animated />
+    <div v-else class="stack-sm">
+      <FieldErrors :summary="errorMessage" />
+      <el-button v-if="loadFailed" @click="loadHistory">{{ t('common.refreshLatest') }}</el-button>
+      <el-button v-else-if="conflict" @click="open = false; emit('refresh')">
+        {{ t('common.refreshLatest') }}
+      </el-button>
+      <el-form v-else label-position="top" :disabled="submitting" @submit.prevent="save">
+        <el-form-item v-if="quick" :label="t('holdingDetail.colEventType')">
+          <el-select v-model="selected">
+            <el-option v-for="key in choices" :key="key" :label="holdingEventLabel(key)" :value="key" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item :label="t('holdings.eventDate')" required>
+          <el-date-picker
+            v-model="date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            :clearable="false"
+            :disabled-date="(value: Date) => formatISODate(value) > auth.today"
+          />
+        </el-form-item>
+
+        <ValuationMethod v-if="type === 'valuation'" v-model="unitsMode" />
+
+        <div v-if="priorQuantity != null && type !== 'dividend'" class="row-between unit-summary">
+          <span class="field-hint">{{ t('position.available') }}</span>
+          <strong class="mono">{{ priorQuantity }}</strong>
+        </div>
+
+        <el-form-item v-if="needsQuantity" :label="quantityLabel" required>
+          <el-input v-model="quantity" inputmode="decimal" class="mono" :placeholder="t('position.precision')" />
+          <span v-if="startTracking" class="field-hint">{{ t('position.setUnits') }}</span>
+        </el-form-item>
+
+        <template v-if="byUnit">
+          <el-form-item :label="t('position.unitPrice')" required>
+            <el-input v-model="unitPrice" inputmode="decimal" class="mono" :placeholder="t('position.precision')">
+              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
+            </el-input>
+          </el-form-item>
+          <div class="row-between unit-summary" aria-live="polite">
+            <span class="field-hint">{{ t('position.preview') }}</span>
+            <strong class="mono">{{ preview == null ? '—' : formatMoney(preview) }}</strong>
+          </div>
+        </template>
+        <el-form-item v-else :label="amountLabel" required>
+          <el-input
+            v-model="amount"
+            :inputmode="amountInputMode"
+            :placeholder="amountPlaceholder"
+            class="mono"
+          >
+            <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
+          </el-input>
+        </el-form-item>
+
+        <p v-if="type === 'dividend'" class="field-hint">{{ t('position.dividendNote') }}</p>
+        <p v-if="type === 'redeem_all'" class="field-hint">{{ t('position.fullRedemption') }}</p>
+        <el-alert
+          v-if="backdated"
+          type="warning"
+          :title="t(needsQuantity ? 'position.changes' : 'position.backdated')"
+          show-icon
+          :closable="false"
+        />
+      </el-form>
+    </div>
+
+    <template #footer>
+      <div class="row-wrap dialog-foot">
+        <el-button
+          v-if="quick"
+          link
+          type="primary"
+          class="detail-link"
+          @click="open = false; router.push(`/holdings/${holding.id}`)"
+        >
+          {{ t('holdings.goToDetail') }}
+        </el-button>
+        <el-button @click="open = false">{{ t('common.cancel') }}</el-button>
+        <el-button
+          type="primary"
+          :disabled="loading || loadFailed || conflict"
+          :loading="submitting"
+          @click="save"
+        >
+          {{ t(quick ? 'common.confirmSave' : 'common.save') }}
+        </el-button>
+      </div>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.event-title {
+  overflow-wrap: anywhere;
+}
+
+.unit-summary {
+  margin-bottom: 0.9rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--color-canvas);
+  border-radius: var(--radius-control);
+  color: var(--color-ink);
+  flex-wrap: wrap;
+}
+
+.el-form-item .field-hint {
+  line-height: 1.5;
+  margin-top: 0.45rem;
+}
+
+.dialog-foot {
+  justify-content: flex-end;
+}
+
+.dialog-foot :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.detail-link {
+  margin-right: auto;
+}
+</style>

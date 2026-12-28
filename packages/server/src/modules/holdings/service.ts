@@ -4,6 +4,7 @@ import {
   MESSAGES,
   canMemberEditHolding,
   centsToDecimalString,
+  computeHoldingReturns,
   computeHoldingSummary,
   countChars,
   getBackdatedBeforeValuationHint,
@@ -11,7 +12,7 @@ import {
   institutionNameSchema,
   isIsoDate,
   normalizeAmountText,
-  sortHoldingEvents,
+  replayHoldingEvents,
   sortHoldingEventsNewestFirst,
   sumActiveHoldingsOverview,
   toCents,
@@ -20,8 +21,12 @@ import {
   validateHoldingDraft,
   validateNewHoldingEvent,
   validateNote,
+  validateResultingEventSequence,
+  type CurrencyCode,
   type FieldError,
   type HoldingComputedSummary,
+  type HoldingEventDraft,
+  type HoldingEventRecord,
 } from '@family-finance/shared';
 import { z as zod } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
@@ -50,12 +55,24 @@ const institutionBodySchema = zod.object({
   name: institutionNameSchema,
 });
 
+const validInstrumentField = (value: string) => !hasControlChars(value) && countChars(value) <= 32;
+const symbolSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidSymbol);
+const exchangeSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidExchange);
+
+// Keep fractional units and NAV as exact decimal text until conversion to money.
+const decimalInputSchema = zod.string().trim().max(64).nullable()
+  .transform((value) => value || null).optional();
+
 const createHoldingSchema = zod.object({
   name: zod.string().optional().default(''),
+  symbol: symbolSchema.default(''),
+  exchange: exchangeSchema.default(''),
   institutionId: zod.string().trim().optional().default(''),
   type: holdingTypeSchema.optional().default('demand'),
   ownerUserId: zod.string().trim().optional(),
   initialAmount: amountInputSchema.optional().default(''),
+  initialQuantity: decimalInputSchema,
+  initialUnitPrice: decimalInputSchema,
   firstBoughtOn: zod.string().trim().optional(),
   maturityOn: zod.string().trim().nullable().optional(),
   initialValuation: amountInputSchema.nullable().optional(),
@@ -68,6 +85,8 @@ const updateHoldingSchema = zod.object({
     .int()
     .min(1, { message: '版本号无效' }),
   name: zod.string().optional(),
+  symbol: symbolSchema.optional(),
+  exchange: exchangeSchema.optional(),
   institutionId: zod.string().trim().optional(),
   type: holdingTypeSchema.optional(),
   ownerUserId: zod.string().trim().optional(),
@@ -77,11 +96,13 @@ const updateHoldingSchema = zod.object({
 
 const createHoldingEventSchema = zod.object({
   id: zod.string().uuid({ message: '变动编号格式不正确' }).optional(),
-  type: zod.enum(['buy_more', 'redeem_part', 'redeem_all', 'valuation'], {
+  type: zod.enum(['buy_more', 'redeem_part', 'redeem_all', 'valuation', 'dividend'], {
     errorMap: () => ({ message: '变动类型无效' }),
   }),
   occurredOn: zod.string().trim().optional(),
   amount: amountInputSchema.optional().default(''),
+  quantity: decimalInputSchema,
+  unitPrice: decimalInputSchema,
 });
 
 const updateHoldingEventSchema = zod.object({
@@ -91,7 +112,19 @@ const updateHoldingEventSchema = zod.object({
     .min(1, { message: '版本号无效' }),
   occurredOn: zod.string().trim().optional(),
   amount: amountInputSchema.optional(),
+  quantity: decimalInputSchema,
+  unitPrice: decimalInputSchema,
 });
+
+const batchValuationsSchema = zod.object({
+  occurredOn: zod.string().trim(),
+  items: zod.array(zod.object({
+    holdingId: zod.string().trim().min(1),
+    version: zod.number().int().positive(),
+    amount: amountInputSchema.optional().default(''),
+    unitPrice: decimalInputSchema,
+  }).strict()).min(1).max(100),
+}).strict();
 
 function serializeInstitution(row: InstitutionRow, inUse: boolean) {
   return {
@@ -123,6 +156,8 @@ function enrichHolding(
   return {
     id: holding.id,
     name: holding.name,
+    symbol: holding.symbol,
+    exchange: holding.exchange,
     institutionId: holding.institutionId,
     institutionName: institution?.name ?? '未知机构',
     type: holding.type,
@@ -147,7 +182,7 @@ function enrichHolding(
 }
 
 function enrichHoldingEvent(
-  event: HoldingEventRow,
+  event: HoldingEventRecord,
   holding: HoldingRow,
   usersById: ReadonlyMap<string, UserRow>,
   actor: AuthenticatedUser,
@@ -158,6 +193,8 @@ function enrichHoldingEvent(
     holdingId: event.holdingId,
     type: event.type,
     amountCents: event.amountCents,
+    quantity: event.quantity ?? null,
+    unitPrice: event.unitPrice ?? null,
     occurredOn: event.occurredOn,
     seq: event.seq,
     createdBy: event.createdBy,
@@ -327,23 +364,10 @@ export function deleteInstitution(
   return { ok: true };
 }
 
-export function listHoldingsOverview(
-  dbClient: DatabaseClient,
-  authContext: AuthContext,
-  now: Date,
-) {
-  const { today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
-  const activeHoldings = holdingsRepo.listActiveFamilyHoldings(
-    dbClient.db,
-    authContext.user.familyId,
-  );
-  const { familyInstitutions, institutionsById, usersById } = buildLookupContext(
-    dbClient.db,
-    authContext.user.familyId,
-  );
-
+function familyHoldingHistories(db: DbExecutor, familyId: string) {
+  const activeHoldings = holdingsRepo.listActiveFamilyHoldings(db, familyId);
   const allEvents = holdingsRepo.listActiveEventsForHoldings(
-    dbClient.db,
+    db,
     activeHoldings.map((item) => item.id),
   );
   const eventsByHoldingId = new Map<string, HoldingEventRow[]>();
@@ -356,9 +380,39 @@ export function listHoldingsOverview(
     }
   }
 
-  const enrichedAll = activeHoldings.map((holding) => {
-    const events = eventsByHoldingId.get(holding.id) ?? [];
-    const summary = computeHoldingSummary(holding, events, today);
+  return activeHoldings.map((holding) => ({
+    holding,
+    events: eventsByHoldingId.get(holding.id) ?? [],
+  }));
+}
+
+export function getHoldingsPerformance(
+  dbClient: DatabaseClient,
+  authContext: AuthContext,
+  now: Date,
+) {
+  const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
+  const items = familyHoldingHistories(dbClient.db, family.id).map(({ holding, events }) => ({
+    holdingId: holding.id,
+    points: computeHoldingReturns(events, family.currency),
+  }));
+  return { today, items };
+}
+
+export function listHoldingsOverview(
+  dbClient: DatabaseClient,
+  authContext: AuthContext,
+  now: Date,
+) {
+  const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
+  const { familyInstitutions, institutionsById, usersById } = buildLookupContext(
+    dbClient.db,
+    family.id,
+  );
+
+  const histories = familyHoldingHistories(dbClient.db, family.id);
+  const enrichedAll = histories.map(({ holding, events }) => {
+    const summary = computeHoldingSummary(holding, events, today, family.currency);
     return enrichHolding(holding, summary, institutionsById, usersById, authContext.user);
   });
 
@@ -445,7 +499,7 @@ export function getHoldingDetail(
   holdingId: string,
   now: Date,
 ) {
-  const { today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
+  const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const holding = holdingsRepo.findFamilyHolding(
     dbClient.db,
     authContext.user.familyId,
@@ -460,7 +514,7 @@ export function getHoldingDetail(
     authContext.user.familyId,
   );
   const activeEvents = holdingsRepo.listActiveHoldingEvents(dbClient.db, holding.id);
-  const summary = computeHoldingSummary(holding, activeEvents, today);
+  const summary = computeHoldingSummary(holding, activeEvents, today, family.currency);
   const orderedEvents = sortHoldingEventsNewestFirst(activeEvents).map((event) =>
     enrichHoldingEvent(event, holding, usersById, authContext.user),
   );
@@ -496,6 +550,8 @@ export function createHolding(
 
     const draft = {
       name: parsed.name,
+      symbol: parsed.symbol,
+      exchange: parsed.exchange,
       institutionId: parsed.institutionId,
       type: parsed.type,
       ownerUserId:
@@ -503,6 +559,8 @@ export function createHolding(
           ? parsed.ownerUserId
           : authContext.user.id,
       initialAmount: parsed.initialAmount,
+      initialQuantity: parsed.initialQuantity ?? '',
+      initialUnitPrice: parsed.initialUnitPrice ?? '',
       firstBoughtOn:
         parsed.firstBoughtOn && parsed.firstBoughtOn.length > 0 ? parsed.firstBoughtOn : today,
       maturityOn: parsed.maturityOn ?? '',
@@ -523,6 +581,8 @@ export function createHolding(
       id: holdingId,
       familyId: authContext.user.familyId,
       name: draft.name.trim(),
+      symbol: draft.symbol,
+      exchange: draft.exchange,
       institutionId: draft.institutionId,
       type: draft.type,
       ownerUserId: draft.ownerUserId,
@@ -543,6 +603,7 @@ export function createHolding(
         id: randomUUID(),
         holdingId,
         type: 'buy_initial',
+        quantity: parsed.initialQuantity,
         amountCents: toCents(normalizeAmountText(draft.initialAmount)),
         occurredOn: draft.firstBoughtOn,
         seq: 1,
@@ -554,27 +615,29 @@ export function createHolding(
       }),
     );
 
-    if (normalizeAmountText(draft.initialValuation) !== '') {
+    if (draft.initialValuation.trim() || draft.initialUnitPrice) {
       createdEvents.push(
-        holdingsRepo.insertHoldingEvent(tx, {
-          id: randomUUID(),
-          holdingId,
-          type: 'valuation',
-          amountCents: toCents(normalizeAmountText(draft.initialValuation)),
-          occurredOn: today,
-          seq: 2,
-          createdBy: authContext.user.id,
-          version: 1,
-          deletedAt: null,
-          createdAt: nowIso,
-          updatedAt: nowIso,
+        appendHoldingEvent(tx, {
+          holding: createdHolding,
+          activeEvents: createdEvents,
+          draft: {
+            type: 'valuation',
+            amount: draft.initialValuation,
+            unitPrice: draft.initialUnitPrice || null,
+            occurredOn: today,
+          },
+          currency: family.currency,
+          today,
+          actorId: authContext.user.id,
+          nowIso,
+          initial: true,
         }),
       );
     }
 
     holdingsRepo.upsertLastInstitutionPreference(tx, authContext.user.id, draft.institutionId);
 
-    const summary = computeHoldingSummary(createdHolding, createdEvents, today);
+    const summary = computeHoldingSummary(createdHolding, createdEvents, today, family.currency);
     const orderedEvents = sortHoldingEventsNewestFirst(createdEvents).map((event) =>
       enrichHoldingEvent(event, createdHolding, usersById, authContext.user),
     );
@@ -610,7 +673,7 @@ export function updateHolding(
     }
     assertCanEditHolding(authContext.user, existing);
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { familyInstitutions, familyUsers, institutionsById, usersById } = buildLookupContext(
       tx,
       authContext.user.familyId,
@@ -663,6 +726,8 @@ export function updateHolding(
       familyId: authContext.user.familyId,
       expectedVersion: parsed.version,
       name: nextName,
+      symbol: parsed.symbol ?? existing.symbol,
+      exchange: parsed.exchange ?? existing.exchange,
       institutionId: nextInstitutionId,
       type: nextType,
       ownerUserId: nextOwnerUserId,
@@ -677,7 +742,7 @@ export function updateHolding(
     }
 
     const activeEvents = holdingsRepo.listActiveHoldingEvents(tx, updated.id);
-    const summary = computeHoldingSummary(updated, activeEvents, today);
+    const summary = computeHoldingSummary(updated, activeEvents, today, family.currency);
 
     return {
       holding: enrichHolding(updated, summary, institutionsById, usersById, authContext.user),
@@ -736,7 +801,7 @@ export function restoreHolding(
     }
     assertCanEditHolding(authContext.user, existing);
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { institutionsById, usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     let target = existing;
@@ -758,7 +823,7 @@ export function restoreHolding(
     }
 
     const activeEvents = holdingsRepo.listActiveHoldingEvents(tx, target.id);
-    const summary = computeHoldingSummary(target, activeEvents, today);
+    const summary = computeHoldingSummary(target, activeEvents, today, family.currency);
     const orderedEvents = sortHoldingEventsNewestFirst(activeEvents).map((event) =>
       enrichHoldingEvent(event, target, usersById, authContext.user),
     );
@@ -768,6 +833,123 @@ export function restoreHolding(
       summary,
       events: orderedEvents,
     };
+  });
+}
+
+// Keep downstream per-unit valuations in sync with backdated buys, redemptions,
+// edits and undo. The pending row is written once by the caller in the same transaction.
+function repriceHistory(
+  tx: DbExecutor,
+  events: HoldingEventRow[],
+  currency: CurrencyCode,
+  nowIso: string,
+  pendingId?: string,
+) {
+  const result = replayHoldingEvents(events, currency);
+  throwIfFieldErrors(result.errors);
+  const amounts = new Map(result.events.map((event) => [event.id, event.amountCents]));
+  for (const row of events) {
+    if (!row.unitPrice || row.id === pendingId) continue;
+    const amountCents = amounts.get(row.id)!;
+    if (amountCents === row.amountCents) continue;
+    const updated = holdingsRepo.updateHoldingEventWithOptimisticLock(tx, {
+      id: row.id,
+      holdingId: row.holdingId,
+      expectedVersion: row.version,
+      occurredOn: row.occurredOn,
+      quantity: row.quantity,
+      unitPrice: row.unitPrice,
+      amountCents,
+      updatedAt: nowIso,
+    });
+    if (!updated) throw new ConflictError();
+  }
+  return amounts;
+}
+
+function appendHoldingEvent(
+  tx: DbExecutor,
+  options: {
+    id?: string;
+    holding: HoldingRow;
+    activeEvents: HoldingEventRow[];
+    draft: HoldingEventDraft;
+    currency: CurrencyCode;
+    today: string;
+    actorId: string;
+    nowIso: string;
+    initial?: boolean;
+  },
+) {
+  const { holding, activeEvents, draft, currency, today, actorId, nowIso } = options;
+  throwIfFieldErrors(validateNewHoldingEvent({
+    holding,
+    currency,
+    existingEvents: activeEvents,
+    draft,
+    today,
+  }));
+  const event: HoldingEventRow = {
+    id: options.id ?? randomUUID(),
+    holdingId: holding.id,
+    type: draft.type,
+    amountCents: draft.unitPrice ? 0 : toCents(normalizeAmountText(draft.amount)),
+    quantity: draft.quantity ?? null,
+    unitPrice: draft.unitPrice ?? null,
+    occurredOn: draft.occurredOn,
+    seq: holdingsRepo.getMaxEventSeqForHolding(tx, holding.id) + 1,
+    createdBy: actorId,
+    version: 1,
+    deletedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const amounts = repriceHistory(tx, [...activeEvents, event], currency, nowIso, event.id);
+  event.amountCents = amounts.get(event.id)!;
+  const created = holdingsRepo.insertHoldingEvent(tx, event);
+  if (!options.initial) {
+    holdingsRepo.touchHoldingHistory(tx, holding, actorId, nowIso);
+  }
+  return created;
+}
+
+export function createBatchValuations(
+  dbClient: DatabaseClient,
+  authContext: AuthContext,
+  input: unknown,
+  now: Date,
+) {
+  const { occurredOn, items } = parseOrThrow(batchValuationsSchema, input);
+  if (new Set(items.map((item) => item.holdingId)).size !== items.length) {
+    throw new ValidationError('批量估值中不允许重复的持仓');
+  }
+  const nowIso = now.toISOString();
+  return dbClient.transactionImmediate((tx) => {
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
+    for (const [index, item] of items.entries()) {
+      const holding = holdingsRepo.findFamilyHolding(tx, family.id, item.holdingId);
+      if (!holding) throw new NotFoundError('理财产品不存在');
+      assertCanEditHolding(authContext.user, holding);
+      if (holding.version !== item.version) throw new ConflictError();
+      try {
+        appendHoldingEvent(tx, {
+          holding,
+          activeEvents: holdingsRepo.listActiveHoldingEvents(tx, holding.id),
+          draft: { type: 'valuation', occurredOn, amount: item.amount, unitPrice: item.unitPrice },
+          currency: family.currency,
+          today,
+          actorId: authContext.user.id,
+          nowIso,
+        });
+      } catch (error) {
+        if (!(error instanceof ValidationError)) throw error;
+        throw new ValidationError(error.message, error.fieldErrors?.map(({ field, message }) => ({
+          field: `items.${index}.${field}`,
+          message,
+        })));
+      }
+    }
+    return { updatedCount: items.length };
   });
 }
 
@@ -800,7 +982,7 @@ export function createHoldingEvent(
           existingEvent.deletedAt === null
         ) {
           const activeEvents = holdingsRepo.listActiveHoldingEvents(tx, holding.id);
-          const summary = computeHoldingSummary(holding, activeEvents, today);
+          const summary = computeHoldingSummary(holding, activeEvents, today, family.currency);
           const hint = getBackdatedBeforeValuationHint(
             existingEvent.occurredOn,
             activeEvents,
@@ -822,36 +1004,19 @@ export function createHoldingEvent(
     const occurredOn = parsed.occurredOn && parsed.occurredOn.length > 0 ? parsed.occurredOn : today;
     const activeEvents = holdingsRepo.listActiveHoldingEvents(tx, holding.id);
 
-    const errors = validateNewHoldingEvent({
+    const created = appendHoldingEvent(tx, {
+      id: parsed.id,
       holding,
+      activeEvents,
+      draft: { ...parsed, occurredOn },
       currency: family.currency,
-      existingEvents: activeEvents,
-      draft: {
-        type: parsed.type,
-        occurredOn,
-        amount: parsed.amount,
-      },
       today,
-    });
-    throwIfFieldErrors(errors);
-
-    const nextSeq = holdingsRepo.getMaxEventSeqForHolding(tx, holding.id) + 1;
-    const created = holdingsRepo.insertHoldingEvent(tx, {
-      id: parsed.id ?? randomUUID(),
-      holdingId: holding.id,
-      type: parsed.type,
-      amountCents: toCents(normalizeAmountText(parsed.amount)),
-      occurredOn,
-      seq: nextSeq,
-      createdBy: authContext.user.id,
-      version: 1,
-      deletedAt: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
+      actorId: authContext.user.id,
+      nowIso,
     });
 
     const nextActiveEvents = [...activeEvents, created];
-    const summary = computeHoldingSummary(holding, nextActiveEvents, today);
+    const summary = computeHoldingSummary(holding, nextActiveEvents, today, family.currency);
     const hint = getBackdatedBeforeValuationHint(occurredOn, activeEvents);
 
     return {
@@ -888,13 +1053,22 @@ export function updateHoldingEvent(
     if (!target) {
       throw new NotFoundError('变动记录不存在');
     }
+    if (target.version !== parsed.version) throw new ConflictError();
 
     const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     const nextOccurredOn = parsed.occurredOn ?? target.occurredOn;
-    const nextAmount =
-      parsed.amount ?? centsToDecimalString(target.amountCents, family.currency);
+    // An explicit total switches a per-unit valuation back to total-value mode.
+    const useTotal = target.type === 'valuation' && Boolean(parsed.amount?.trim());
+    const unitPrice = parsed.unitPrice !== undefined
+      ? parsed.unitPrice
+      : useTotal ? null : target.unitPrice;
+    const quantity = parsed.quantity !== undefined
+      ? parsed.quantity
+      : useTotal ? null : target.quantity;
+    const nextAmount = parsed.amount ??
+      (unitPrice || target.unitPrice ? '' : centsToDecimalString(target.amountCents, family.currency));
 
     const errors = validateEditHoldingEvent({
       holding,
@@ -903,51 +1077,44 @@ export function updateHoldingEvent(
       targetEventId: eventId,
       occurredOn: nextOccurredOn,
       amount: nextAmount,
+      unitPrice,
+      quantity,
       today,
     });
 
-    if (
-      target.type === 'buy_initial' &&
-      holding.type === 'fixed' &&
-      holding.maturityOn &&
-      isIsoDate(nextOccurredOn) &&
-      holding.maturityOn <= nextOccurredOn
-    ) {
-      errors.push({ field: 'occurred-on', message: MESSAGES.holdingMaturityOrder });
-    }
     throwIfFieldErrors(errors);
 
+    const candidate = {
+      ...target,
+      occurredOn: nextOccurredOn,
+      amountCents: unitPrice ? 0 : toCents(normalizeAmountText(nextAmount)),
+      quantity,
+      unitPrice,
+    };
+    const nextActiveEvents = activeEvents.map((event) => event.id === eventId ? candidate : event);
+    const amounts = repriceHistory(tx, nextActiveEvents, family.currency, nowIso, eventId);
     const updated = holdingsRepo.updateHoldingEventWithOptimisticLock(tx, {
       id: target.id,
       holdingId: holding.id,
       expectedVersion: parsed.version,
       occurredOn: nextOccurredOn,
-      amountCents: toCents(normalizeAmountText(nextAmount)),
+      amountCents: amounts.get(eventId)!,
+      quantity,
+      unitPrice,
       updatedAt: nowIso,
     });
-    if (!updated) {
-      throw new ConflictError(MESSAGES.versionConflict);
-    }
+    if (!updated) throw new ConflictError();
 
-    let latestHolding = holding;
-    if (target.type === 'buy_initial' && nextOccurredOn !== holding.firstBoughtOn) {
-      const synced = holdingsRepo.updateHoldingFirstBoughtOn(
-        tx,
-        authContext.user.familyId,
-        holding.id,
-        nextOccurredOn,
-        authContext.user.id,
-        nowIso,
-      );
-      if (synced) {
-        latestHolding = synced;
-      }
-    }
-
-    const nextActiveEvents = activeEvents.map((event) =>
-      event.id === updated.id ? updated : event,
+    const latestHolding = holdingsRepo.touchHoldingHistory(
+      tx,
+      holding,
+      authContext.user.id,
+      nowIso,
+      target.type === 'buy_initial' ? nextOccurredOn : holding.firstBoughtOn,
     );
-    const summary = computeHoldingSummary(latestHolding, nextActiveEvents, today);
+    if (!latestHolding) throw new NotFoundError('理财产品不存在');
+
+    const summary = computeHoldingSummary(latestHolding, nextActiveEvents, today, family.currency);
     const hint = getBackdatedBeforeValuationHint(nextOccurredOn, nextActiveEvents, updated.id);
 
     return {
@@ -980,9 +1147,10 @@ export function deleteHoldingEvent(
       throw new NotFoundError('变动记录不存在');
     }
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const errors = validateDeleteHoldingEvent({
       holding,
+      currency: family.currency,
       existingEvents: activeEvents,
       targetEventId: eventId,
       today,
@@ -995,7 +1163,9 @@ export function deleteHoldingEvent(
     }
 
     const remaining = activeEvents.filter((event) => event.id !== eventId);
-    const summary = computeHoldingSummary(holding, remaining, today);
+    repriceHistory(tx, remaining, family.currency, nowIso);
+    holdingsRepo.touchHoldingHistory(tx, holding, authContext.user.id, nowIso);
+    const summary = computeHoldingSummary(holding, remaining, today, family.currency);
 
     return {
       ok: true,
@@ -1027,14 +1197,14 @@ export function restoreHoldingEvent(
       throw new NotFoundError('变动记录不存在');
     }
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     if (target.deletedAt === null) {
       const activeEvents = holdingsRepo.listActiveHoldingEvents(tx, holding.id);
       return {
         event: enrichHoldingEvent(target, holding, usersById, authContext.user),
-        summary: computeHoldingSummary(holding, activeEvents, today),
+        summary: computeHoldingSummary(holding, activeEvents, today, family.currency),
       };
     }
 
@@ -1046,42 +1216,25 @@ export function restoreHoldingEvent(
     const candidateRestored: HoldingEventRow = { ...target, deletedAt: null };
     const candidateEvents = [...activeEvents, candidateRestored];
 
-    if (candidateRestored.occurredOn > today) {
-      throw new ValidationError(MESSAGES.holdingEventDateFuture);
-    }
-    if (candidateRestored.occurredOn < holding.firstBoughtOn) {
-      throw new ValidationError(MESSAGES.holdingEventDateBeforeInitial);
-    }
-
-    const ordered = sortHoldingEvents(candidateEvents);
-    const redeemAllEvents = ordered.filter((event) => event.type === 'redeem_all');
-    if (redeemAllEvents.length > 1) {
-      throw new ValidationError('已结清的产品不能重复恢复全部赎回');
-    }
-    const redeemAll = redeemAllEvents[0];
-    if (redeemAll) {
-      const hasLaterDate = ordered.some(
-        (event) => event.id !== redeemAll.id && event.occurredOn > redeemAll.occurredOn,
-      );
-      const lastOrdered = ordered[ordered.length - 1];
-      if (hasLaterDate || (lastOrdered && lastOrdered.id !== redeemAll.id)) {
-        throw new ValidationError(MESSAGES.holdingRedeemAllNotLatest);
-      }
-    }
-
-    const candidateSummary = computeHoldingSummary(holding, ordered, today);
-    if (candidateSummary.currentMarketCents < 0) {
-      throw new ValidationError(MESSAGES.holdingMutationNegativeMarket);
-    }
-
-    const restored = holdingsRepo.restoreHoldingEvent(tx, holding.id, eventId, nowIso);
+    throwIfFieldErrors(
+      validateResultingEventSequence(holding, candidateEvents, today, undefined, family.currency),
+    );
+    const amounts = repriceHistory(tx, candidateEvents, family.currency, nowIso, eventId);
+    const restored = holdingsRepo.restoreHoldingEvent(
+      tx,
+      holding.id,
+      eventId,
+      amounts.get(eventId)!,
+      nowIso,
+    );
     if (!restored) {
       throw new NotFoundError('变动记录不存在');
     }
 
+    holdingsRepo.touchHoldingHistory(tx, holding, authContext.user.id, nowIso);
     return {
       event: enrichHoldingEvent(restored, holding, usersById, authContext.user),
-      summary: candidateSummary,
+      summary: computeHoldingSummary(holding, candidateEvents, today, family.currency),
     };
   });
 }

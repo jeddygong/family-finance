@@ -1,0 +1,221 @@
+import { DEFAULT_CURRENCY, MESSAGES, type CurrencyCode } from './constants';
+import { daysBetween } from './date';
+import type {
+  FieldError,
+  HoldingEventRecord,
+  HoldingReturnPoint,
+  PortfolioReturnPoint,
+} from './types';
+import { decimalUnits, MAX_UNITS, unitsText, unitValueCents } from './valuation';
+
+export function sortHoldingEvents(
+  events: ReadonlyArray<HoldingEventRecord>,
+): HoldingEventRecord[] {
+  return events
+    .filter((event) => !event.deletedAt)
+    .slice()
+    .sort((left, right) => {
+      if (left.occurredOn !== right.occurredOn) {
+        return left.occurredOn < right.occurredOn ? -1 : 1;
+      }
+      if (left.seq !== right.seq) {
+        return left.seq - right.seq;
+      }
+      if (left.createdAt !== right.createdAt) {
+        return left.createdAt < right.createdAt ? -1 : 1;
+      }
+      return left.id < right.id ? -1 : 1;
+    });
+}
+
+export function sortHoldingEventsNewestFirst(
+  events: ReadonlyArray<HoldingEventRecord>,
+): HoldingEventRecord[] {
+  return sortHoldingEvents(events).reverse();
+}
+
+/**
+ * Replay in ledger order. A quantity on the first NAV observation lets a legacy
+ * amount-only holding start keeping units without inventing earlier transactions.
+ * Later NAV observations use units at that point in history, including after edits.
+ */
+export function replayHoldingEvents(
+  events: readonly HoldingEventRecord[],
+  currency: CurrencyCode = DEFAULT_CURRENCY,
+) {
+  const ordered = sortHoldingEvents(events);
+  const points: HoldingReturnPoint[] = [];
+  const errors: FieldError[] = [];
+  let units: bigint | null = null;
+  let lastUnitPrice: string | null = null;
+  let currentMarketCents = 0;
+  let totalBoughtCents = 0;
+  let totalRedeemedCents = 0;
+  let totalDividendCents = 0;
+  let lastValuationOn: string | null = null;
+  let settledOn: string | null = null;
+  let cumulativeGainCents = 0;
+  let anchor: HoldingReturnPoint | null = null;
+  let boughtSinceAnchor = 0;
+  let hasMark = false;
+
+  function fail(field: string, message: string) {
+    if (!errors.length) errors.push({ field, message });
+  }
+
+  for (let i = 0; i < ordered.length; i++) {
+    const event = ordered[i]!;
+    const { type, occurredOn: date, amountCents } = event;
+    const qtyText = event.quantity?.trim();
+    const priceText = event.unitPrice?.trim();
+    const delta = qtyText ? decimalUnits(qtyText) : null;
+    if (qtyText && !delta) fail('quantity', MESSAGES.invalidQuantity);
+    if (priceText && type !== 'valuation') fail('unit-price', MESSAGES.valuationConflict);
+    if (!Number.isSafeInteger(amountCents) || amountCents < 0) fail('amount', MESSAGES.amountMax);
+
+    if (type === 'buy_initial') {
+      units = delta;
+    } else if (type === 'buy_more' || type === 'redeem_part') {
+      if (units === null) {
+        if (delta) fail('quantity', MESSAGES.trackingRequired);
+      } else if (!delta) {
+        fail('quantity', MESSAGES.quantityRequired);
+      } else if (type === 'buy_more') {
+        units += delta;
+        if (units > MAX_UNITS) fail('quantity', MESSAGES.invalidQuantity);
+      } else if (units <= delta) {
+        fail('quantity', MESSAGES.quantityExceeded);
+      } else {
+        units -= delta;
+      }
+    } else if (type === 'valuation' && priceText && units === null) {
+      if (!delta) fail('quantity', MESSAGES.trackingRequired);
+      units = delta;
+    } else if (qtyText) {
+      fail('quantity', MESSAGES.unexpectedQuantity);
+    }
+    const quantity = units === null ? null : unitsText(units);
+
+    if (type === 'buy_initial' || type === 'buy_more') {
+      totalBoughtCents += amountCents;
+      boughtSinceAnchor += amountCents;
+      currentMarketCents += amountCents;
+    } else if (type === 'redeem_part') {
+      totalRedeemedCents += amountCents;
+      currentMarketCents -= amountCents;
+      if (currentMarketCents < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
+    } else if (type === 'redeem_all') {
+      totalRedeemedCents += amountCents;
+      currentMarketCents = 0;
+      if (units !== null) units = 0n;
+      settledOn = date;
+      hasMark = true;
+    } else if (type === 'dividend') {
+      totalDividendCents += amountCents;
+    } else if (type === 'valuation') {
+      let value = amountCents;
+      if (priceText) {
+        if (decimalUnits(priceText) === null) fail('unit-price', MESSAGES.invalidUnitPrice);
+        const computed = unitValueCents(quantity ?? '', priceText, currency);
+        if (computed === null) fail('unit-price', MESSAGES.valuationOverflow);
+        else value = computed;
+        // Never mutate a source event while previewing a backdated change.
+        ordered[i] = { ...event, amountCents: value };
+      }
+      currentMarketCents = value;
+      lastUnitPrice = priceText || null;
+      lastValuationOn = date;
+      hasMark = true;
+    }
+
+    if (ordered[i + 1]?.occurredOn === date) continue;
+    cumulativeGainCents = currentMarketCents + totalRedeemedCents + totalDividendCents - totalBoughtCents;
+    // Same-day marks are coalesced. Cash movements alone do not reset the
+    // previous close. A purchase is the initial baseline, not a daily return.
+    const kind: HoldingReturnPoint['kind'] = !anchor
+      ? 'initial'
+      : !hasMark ? 'pending'
+        : daysBetween(anchor.date, date) === 1 ? 'daily' : 'interval';
+    const gainCents = anchor && hasMark ? cumulativeGainCents - anchor.cumulativeGainCents : null;
+    // Treat purchases as opening flows and withdrawals as closing flows.
+    const baseCents: number = (anchor?.marketCents ?? 0) + boughtSinceAnchor;
+    const point: HoldingReturnPoint = {
+      date, fromDate: anchor?.date ?? null, kind, gainCents, baseCents,
+      returnPct: gainCents !== null && baseCents > 0 ? (gainCents * 100) / baseCents : null,
+      marketCents: currentMarketCents, cumulativeGainCents,
+      quantity: settledOn && units !== null ? '0' : quantity, settled: !!settledOn,
+    };
+    points.push(point);
+    if (kind !== 'pending') {
+      anchor = point;
+      boughtSinceAnchor = 0;
+    }
+    hasMark = false;
+  }
+
+  return {
+    events: ordered, errors, points, quantity: units === null ? null : unitsText(units),
+    lastUnitPrice, currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents,
+    cumulativeGainCents, lastValuationOn, settledOn,
+  };
+}
+
+export function computeHoldingReturns(
+  events: readonly HoldingEventRecord[],
+  currency: CurrencyCode = DEFAULT_CURRENCY,
+): HoldingReturnPoint[] {
+  return replayHoldingEvents(events, currency).points;
+}
+
+/** Preserve settled gains. Never fill missing dates with zero or assign a
+ * multi-day gain to its last day. Only publish a portfolio rate on full coverage. */
+export function aggregateHoldingReturns(
+  histories: readonly (readonly HoldingReturnPoint[])[],
+  today: string,
+): PortfolioReturnPoint[] {
+  const changes = new Map<string, {
+    opened: number; closed: number; delta: number; daily: number; base: number;
+    count: number; intervals: number; missingBase: boolean;
+  }>();
+  function on(date: string) {
+    let bucket = changes.get(date);
+    if (!bucket) {
+      bucket = { opened: 0, closed: 0, delta: 0, daily: 0, base: 0, count: 0, intervals: 0, missingBase: false };
+      changes.set(date, bucket);
+    }
+    return bucket;
+  }
+  on(today);
+  for (const points of histories) {
+    let previous = 0;
+    for (const [index, point] of points.entries()) {
+      if (point.date > today) break;
+      const bucket = on(point.date);
+      if (!index) bucket.opened++;
+      if (point.settled) bucket.closed++;
+      bucket.delta += point.cumulativeGainCents - previous;
+      previous = point.cumulativeGainCents;
+      if (point.kind === 'interval') bucket.intervals++;
+      if (point.kind !== 'daily' || point.gainCents === null) continue;
+      bucket.count++;
+      bucket.daily += point.gainCents;
+      bucket.base += point.baseCents;
+      if (point.baseCents <= 0) bucket.missingBase = true;
+    }
+  }
+  let cumulativeGainCents = 0;
+  let active = 0;
+  return Array.from(changes.keys()).sort().map((date) => {
+    const bucket = changes.get(date)!;
+    cumulativeGainCents += bucket.delta;
+    const expectedCount = active + bucket.opened;
+    active = expectedCount - bucket.closed;
+    return {
+      date, cumulativeGainCents, expectedCount,
+      dailyCount: bucket.count, intervalCount: bucket.intervals,
+      dailyGainCents: bucket.count ? bucket.daily : null,
+      dailyReturnPct: bucket.count === expectedCount && bucket.base > 0 && !bucket.missingBase
+        ? (bucket.daily * 100) / bucket.base : null,
+    };
+  });
+}

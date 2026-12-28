@@ -1,5 +1,6 @@
 import type {
   HoldingComputedSummary,
+  HoldingReturnPoint,
   HoldingEventType,
   HoldingType,
   InstitutionRecord,
@@ -12,6 +13,8 @@ export interface InstitutionItem extends InstitutionRecord {
 }
 
 export interface EnrichedHolding {
+  symbol: string;
+  exchange: string;
   id: string;
   name: string;
   institutionId: string;
@@ -33,6 +36,9 @@ export interface EnrichedHolding {
 }
 
 export interface EnrichedHoldingEvent {
+  quantity: string | null;
+  unitPrice: string | null;
+  deletedAt?: string | null;
   id: string;
   holdingId: string;
   type: HoldingEventType;
@@ -112,11 +118,33 @@ export function fetchHoldingsOverview(): Promise<HoldingsOverviewResponse> {
   return apiRequest('/api/holdings');
 }
 
+export function fetchHoldingPerformance(): Promise<{
+  today: string;
+  items: Array<{ holdingId: string; points: HoldingReturnPoint[] }>;
+}> {
+  return apiRequest('/api/holdings/performance');
+}
+
+export function batchValuateHoldings(payload: {
+  occurredOn: string;
+  items: Array<{ holdingId: string; version: number; amount?: string; unitPrice?: string }>;
+}): Promise<{ updatedCount: number }> {
+  return apiRequest('/api/holdings/valuations', {
+    method: 'POST',
+    body: payload,
+    suppressUnauthorizedHandler: true,
+  });
+}
+
 export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
   return apiRequest(`/api/holdings/${encodeURIComponent(id)}`);
 }
 
 export function createHolding(payload: {
+  symbol?: string;
+  exchange?: string;
+  initialQuantity?: string;
+  initialUnitPrice?: string;
   name: string;
   institutionId: string;
   type: HoldingType;
@@ -143,6 +171,8 @@ export function updateHolding(
   payload: {
     version: number;
     name?: string;
+    symbol?: string;
+    exchange?: string;
     institutionId?: string;
     type?: HoldingType;
     ownerUserId?: string;
@@ -181,7 +211,9 @@ export function createHoldingEvent(
     id?: string;
     type: Exclude<HoldingEventType, 'buy_initial'>;
     occurredOn: string;
-    amount: string;
+    amount?: string;
+    quantity?: string;
+    unitPrice?: string;
   },
 ): Promise<{
   event: EnrichedHoldingEvent;
@@ -202,6 +234,8 @@ export function updateHoldingEvent(
     version: number;
     occurredOn?: string;
     amount?: string;
+    quantity?: string | null;
+    unitPrice?: string | null;
   },
 ): Promise<{
   event: EnrichedHoldingEvent;

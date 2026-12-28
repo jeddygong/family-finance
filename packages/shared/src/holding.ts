@@ -1,4 +1,4 @@
-import { HOLDING_REMINDER_DAYS, MESSAGES, type CurrencyCode } from './constants';
+import { DEFAULT_CURRENCY, HOLDING_REMINDER_DAYS, MESSAGES, type CurrencyCode } from './constants';
 import { daysBetween, isIsoDate } from './date';
 import { normalizeAmountText, toCents } from './money';
 import type {
@@ -7,68 +7,24 @@ import type {
   HoldingEventDraft,
   HoldingEventRecord,
   HoldingRecord,
-  HoldingStatus,
 } from './types';
+import { replayHoldingEvents, sortHoldingEvents } from './performance';
 import { validateAmount, validateValuationAmount } from './validation';
-
-export function sortHoldingEvents(
-  events: ReadonlyArray<HoldingEventRecord>,
-): HoldingEventRecord[] {
-  return events
-    .filter((event) => !event.deletedAt)
-    .slice()
-    .sort((left, right) => {
-      if (left.occurredOn !== right.occurredOn) {
-        return left.occurredOn < right.occurredOn ? -1 : 1;
-      }
-      if (left.seq !== right.seq) {
-        return left.seq - right.seq;
-      }
-      if (left.createdAt !== right.createdAt) {
-        return left.createdAt < right.createdAt ? -1 : 1;
-      }
-      return left.id < right.id ? -1 : 1;
-    });
-}
-
-export function sortHoldingEventsNewestFirst(
-  events: ReadonlyArray<HoldingEventRecord>,
-): HoldingEventRecord[] {
-  return sortHoldingEvents(events).reverse();
-}
 
 export function computeHoldingSummary(
   holding: Pick<HoldingRecord, 'type' | 'firstBoughtOn' | 'maturityOn'>,
   events: ReadonlyArray<HoldingEventRecord>,
   today: string,
+  currency: CurrencyCode = DEFAULT_CURRENCY,
 ): HoldingComputedSummary {
-  const ordered = sortHoldingEvents(events);
-  let currentMarketCents = 0;
-  let totalBoughtCents = 0;
-  let totalRedeemedCents = 0;
-  let lastValuationOn: string | null = null;
-  let settledOn: string | null = null;
-  let status: HoldingStatus = 'active';
-
-  for (const event of ordered) {
-    if (event.type === 'buy_initial' || event.type === 'buy_more') {
-      totalBoughtCents += event.amountCents;
-      currentMarketCents += event.amountCents;
-    } else if (event.type === 'redeem_part') {
-      totalRedeemedCents += event.amountCents;
-      currentMarketCents -= event.amountCents;
-    } else if (event.type === 'valuation') {
-      currentMarketCents = event.amountCents;
-      lastValuationOn = event.occurredOn;
-    } else if (event.type === 'redeem_all') {
-      totalRedeemedCents += event.amountCents;
-      currentMarketCents = 0;
-      status = 'settled';
-      settledOn = event.occurredOn;
-    }
-  }
-
-  const cumulativeGainCents = currentMarketCents + totalRedeemedCents - totalBoughtCents;
+  const replay = replayHoldingEvents(events, currency);
+  const {
+    currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents,
+    lastValuationOn, settledOn, cumulativeGainCents, quantity, lastUnitPrice,
+  } = replay;
+  const status = settledOn ? 'settled' : 'active';
+  const last = replay.points.at(-1);
+  const daily = last?.date === today && last.kind === 'daily' ? last : null;
   const lastValueUpdatedOn = lastValuationOn ?? holding.firstBoughtOn;
   const daysSinceValuationUpdate = Math.max(0, daysBetween(lastValueUpdatedOn, today));
   const isValuationStale =
@@ -87,6 +43,12 @@ export function computeHoldingSummary(
     currentMarketCents,
     totalBoughtCents,
     totalRedeemedCents,
+    totalDividendCents,
+    quantity,
+    lastUnitPrice,
+    dailyGainCents: daily?.gainCents ?? null,
+    dailyReturnPct: daily?.returnPct ?? null,
+    cumulativeReturnPct: totalBoughtCents > 0 ? (cumulativeGainCents * 100) / totalBoughtCents : null,
     cumulativeGainCents,
     lastValuationOn,
     lastValueUpdatedOn,
@@ -129,13 +91,23 @@ export function getBackdatedBeforeValuationHint(
   return hasLaterValuation ? MESSAGES.holdingBackdatedBeforeValuationHint : '';
 }
 
-function validateResultingEventSequence(
+export function validateResultingEventSequence(
   holding: Pick<HoldingRecord, 'type' | 'firstBoughtOn' | 'maturityOn'>,
   candidateEvents: ReadonlyArray<HoldingEventRecord>,
   today: string,
-  negativeMarketMessage: string,
+  negativeMarketMessage: string = MESSAGES.holdingMutationNegativeMarket,
+  currency: CurrencyCode = DEFAULT_CURRENCY,
 ): FieldError[] {
-  const ordered = sortHoldingEvents(candidateEvents);
+  const { events: ordered, errors } = replayHoldingEvents(candidateEvents, currency);
+  if (ordered.some((row) => row.occurredOn < holding.firstBoughtOn)) {
+    return [{ field: 'occurred-on', message: MESSAGES.holdingEventDateBeforeInitial }];
+  }
+  if (ordered.some((row) => row.occurredOn > today)) {
+    return [{ field: 'occurred-on', message: MESSAGES.holdingEventDateFuture }];
+  }
+  if (holding.type === 'fixed' && holding.maturityOn && holding.firstBoughtOn >= holding.maturityOn) {
+    return [{ field: 'occurred-on', message: MESSAGES.initialDateMaturity }];
+  }
   const redeemAllEvents = ordered.filter((event) => event.type === 'redeem_all');
   if (redeemAllEvents.length > 1) {
     return [{ field: 'type', message: '已结清的产品不能重复录入全部赎回' }];
@@ -155,12 +127,21 @@ function validateResultingEventSequence(
     }
   }
 
-  const summary = computeHoldingSummary(holding, ordered, today);
-  if (summary.currentMarketCents < 0) {
-    return [{ field: 'amount', message: negativeMarketMessage }];
-  }
+  return errors.map((error) => error.message === MESSAGES.holdingMutationNegativeMarket
+    ? { ...error, message: negativeMarketMessage }
+    : error);
+}
 
-  return [];
+function eventAmountError(
+  type: HoldingEventRecord['type'],
+  amount: string,
+  unitPrice?: string | null,
+  currency?: CurrencyCode,
+): string {
+  if (unitPrice?.trim()) {
+    return type === 'valuation' && !amount.trim() ? '' : MESSAGES.valuationConflict;
+  }
+  return type === 'valuation' ? validateValuationAmount(amount, currency) : validateAmount(amount, currency);
 }
 
 export function validateNewHoldingEvent(options: {
@@ -183,10 +164,7 @@ export function validateNewHoldingEvent(options: {
     errors.push({ field: 'occurred-on', message: MESSAGES.holdingEventDateBeforeInitial });
   }
 
-  const amountError =
-    draft.type === 'valuation'
-      ? validateValuationAmount(draft.amount, options.currency)
-      : validateAmount(draft.amount, options.currency);
+  const amountError = eventAmountError(draft.type, draft.amount, draft.unitPrice, options.currency);
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }
@@ -198,6 +176,8 @@ export function validateNewHoldingEvent(options: {
     id: '__candidate__',
     holdingId: holding.id,
     type: draft.type,
+    quantity: draft.quantity,
+    unitPrice: draft.unitPrice,
     amountCents: toCents(normalizeAmountText(draft.amount)),
     occurredOn: draft.occurredOn,
     seq: maxSeq + 1,
@@ -218,6 +198,7 @@ export function validateNewHoldingEvent(options: {
     [...activeEvents, simulatedEvent],
     today,
     negativeMessage,
+    options.currency,
   );
 }
 
@@ -227,6 +208,8 @@ export function validateEditHoldingEvent(options: {
   targetEventId: string;
   occurredOn: string;
   amount: string;
+  quantity?: string | null;
+  unitPrice?: string | null;
   currency?: CurrencyCode;
   today: string;
 }): FieldError[] {
@@ -255,10 +238,9 @@ export function validateEditHoldingEvent(options: {
     }
   }
 
-  const amountError =
-    target.type === 'valuation'
-      ? validateValuationAmount(amount, options.currency)
-      : validateAmount(amount, options.currency);
+  const quantity = options.quantity === undefined ? target.quantity : options.quantity;
+  const unitPrice = options.unitPrice === undefined ? target.unitPrice : options.unitPrice;
+  const amountError = eventAmountError(target.type, amount, unitPrice, options.currency);
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }
@@ -275,6 +257,8 @@ export function validateEditHoldingEvent(options: {
       ? {
           ...event,
           occurredOn,
+          quantity,
+          unitPrice,
           amountCents: toCents(normalizeAmountText(amount)),
         }
       : event,
@@ -285,10 +269,12 @@ export function validateEditHoldingEvent(options: {
     candidateEvents,
     today,
     MESSAGES.holdingMutationNegativeMarket,
+    options.currency,
   );
 }
 
 export function validateDeleteHoldingEvent(options: {
+  currency?: CurrencyCode;
   holding: Pick<HoldingRecord, 'type' | 'firstBoughtOn' | 'maturityOn'>;
   existingEvents: ReadonlyArray<HoldingEventRecord>;
   targetEventId: string;
@@ -310,6 +296,7 @@ export function validateDeleteHoldingEvent(options: {
     remaining,
     today,
     MESSAGES.holdingMutationNegativeMarket,
+    options.currency,
   );
 }
 

@@ -7,6 +7,7 @@ const { formatMoney, formatSignedProfit } = useMoney();
 const props = withDefaults(
   defineProps<{
     cents: number;
+    masked?: boolean;
     mode?: 'plain' | 'income' | 'expense' | 'balance' | 'holding-gain';
   }>(),
   {
@@ -15,6 +16,7 @@ const props = withDefaults(
 );
 
 const formatted = computed(() => {
+  if (props.masked) return '••••••';
   if (props.mode === 'holding-gain') {
     return formatSignedProfit(props.cents);
   }

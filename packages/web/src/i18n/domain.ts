@@ -69,6 +69,21 @@ const DEMO_TEXT_EN_MAP: Record<string, string> = {
 };
 
 const SHARED_MESSAGES_EN: Record<string, string> = {
+  [MESSAGES.invalidSymbol]: 'Enter a product code of up to 32 characters without control characters',
+  [MESSAGES.invalidExchange]: 'Enter a market of up to 32 characters without control characters',
+  [MESSAGES.invalidQuantity]: 'Enter positive units with up to 12 whole digits and 8 decimal places',
+  [MESSAGES.invalidUnitPrice]: 'Enter a nonnegative unit price with up to 12 whole digits and 8 decimal places',
+  [MESSAGES.quantityRequired]: 'Enter the number of units for this transaction',
+  [MESSAGES.trackingRequired]: 'Set units on the initial purchase or the first unit price valuation',
+  [MESSAGES.quantityExceeded]: 'Redeem fewer units or use full redemption to close the holding',
+  [MESSAGES.unexpectedQuantity]: 'Check earlier unit records. This event cannot set a new balance.',
+  [MESSAGES.valuationConflict]: 'Enter either the total market value or the unit price',
+  [MESSAGES.valuationOverflow]: 'Units multiplied by the price exceed the market value limit',
+  [MESSAGES.initialDateMaturity]: 'The initial purchase must be before maturity',
+  '批量估值中不允许重复的持仓': 'Enter each holding only once per batch',
+  '已结清的产品不能再录入变动': 'You cannot add events to a closed holding',
+  '已结清的产品不能重复录入全部赎回': 'This holding is already fully redeemed',
+  '找不到这条变动记录': 'Holding event not found',
   [MESSAGES.amountRequired]: 'Please enter an amount',
   [MESSAGES.amountPositive]: 'Amount must be greater than 0',
   [MESSAGES.amountScale]: 'Amount can have at most 2 decimal places',
@@ -110,7 +125,7 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.holdingMutationNegativeMarket]: 'This change would result in a negative market value. Update valuation first.',
   [MESSAGES.holdingRedeemAllNotLatest]: 'Full redemption date cannot be earlier than other events',
   [MESSAGES.holdingBackdatedBeforeValuationHint]:
-    'A later valuation exists; this backdated entry will not change the current market value.',
+    'A later valuation exists. Subsequent values and gains will be recalculated.',
   [MESSAGES.holdingValuationStaleBadge]: 'Valuation stale >30d',
   'CSV 引号未闭合': 'Unclosed quotation mark in CSV',
   'CSV 格式无法解析': 'Unable to parse CSV',
@@ -171,6 +186,7 @@ export function holdingEventLabel(type: HoldingEventType): string {
   if (locale.value === 'zh-CN') {
     const map: Record<HoldingEventType, string> = {
       buy_initial: '首次买入',
+      dividend: '现金分红',
       buy_more: '追加买入',
       redeem_part: '部分赎回',
       redeem_all: '全部赎回',
@@ -180,6 +196,7 @@ export function holdingEventLabel(type: HoldingEventType): string {
   }
   const map: Record<HoldingEventType, string> = {
     buy_initial: 'Initial Buy',
+    dividend: 'Cash dividend',
     buy_more: 'Add Position',
     redeem_part: 'Partial Redeem',
     redeem_all: 'Full Redeem',

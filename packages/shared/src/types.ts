@@ -10,6 +10,7 @@ export type HoldingEventType =
   | 'buy_more'
   | 'redeem_part'
   | 'redeem_all'
+  | 'dividend'
   | 'valuation';
 
 export interface PresetCategoryDefinition {
@@ -92,6 +93,8 @@ export interface InstitutionRecord {
 }
 
 export interface HoldingRecord {
+  symbol?: string;
+  exchange?: string;
   id: string;
   familyId?: string;
   name: string;
@@ -110,6 +113,8 @@ export interface HoldingRecord {
 }
 
 export interface HoldingEventRecord {
+  quantity?: string | null;
+  unitPrice?: string | null;
   id: string;
   holdingId: string;
   type: HoldingEventType;
@@ -124,6 +129,10 @@ export interface HoldingEventRecord {
 }
 
 export interface HoldingDraft {
+  symbol?: string;
+  exchange?: string;
+  initialQuantity?: string;
+  initialUnitPrice?: string;
   name: string;
   institutionId: string;
   type: HoldingType;
@@ -136,12 +145,20 @@ export interface HoldingDraft {
 }
 
 export interface HoldingEventDraft {
+  quantity?: string | null;
+  unitPrice?: string | null;
   type: Exclude<HoldingEventType, 'buy_initial'>;
   occurredOn: string;
   amount: string;
 }
 
 export interface HoldingComputedSummary {
+  quantity: string | null;
+  lastUnitPrice: string | null;
+  totalDividendCents: number;
+  dailyGainCents: number | null;
+  dailyReturnPct: number | null;
+  cumulativeReturnPct: number | null;
   status: HoldingStatus;
   currentMarketCents: number;
   totalBoughtCents: number;
@@ -154,4 +171,28 @@ export interface HoldingComputedSummary {
   daysUntilMaturity: number | null;
   isValuationStale: boolean;
   daysSinceValuationUpdate: number;
+}
+
+/** One end-of-day snapshot per date with events. Returns are percentages, not ratios. */
+export interface HoldingReturnPoint {
+  date: string;
+  fromDate: string | null;
+  kind: 'initial' | 'pending' | 'daily' | 'interval';
+  gainCents: number | null;
+  returnPct: number | null;
+  baseCents: number;
+  cumulativeGainCents: number;
+  marketCents: number;
+  quantity: string | null;
+  settled: boolean;
+}
+
+export interface PortfolioReturnPoint {
+  date: string;
+  dailyGainCents: number | null;
+  dailyReturnPct: number | null;
+  cumulativeGainCents: number;
+  dailyCount: number;
+  expectedCount: number;
+  intervalCount: number;
 }

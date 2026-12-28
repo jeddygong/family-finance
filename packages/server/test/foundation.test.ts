@@ -85,30 +85,35 @@ describe('env config', () => {
 });
 
 describe('database layer & schema constraints', () => {
-  it('upgrades a v1.0 file without losing financial records or user preferences', () => {
+  it.each([0, 1])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
     const dir = makeTempDir('family-finance-upgrade-');
     const databasePath = path.join(dir, 'ledger.db');
     const migrations = resolveMigrationsFolder();
     const journal = JSON.parse(fs.readFileSync(path.join(migrations, 'meta/_journal.json'), 'utf8'));
-    // Build the original schema using the published migration and its actual timestamp.
-    const first = journal.entries[0];
+    // Build the original schema using the published migrations and their actual timestamps.
+    const entries = journal.entries.slice(0, minor + 1);
     fs.mkdirSync(path.join(dir, 'meta'));
-    fs.writeFileSync(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries: [first] }));
-    fs.copyFileSync(path.join(migrations, `${first.tag}.sql`), path.join(dir, `${first.tag}.sql`));
+    fs.writeFileSync(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries }));
+    for (const { tag } of entries) {
+      fs.copyFileSync(path.join(migrations, `${tag}.sql`), path.join(dir, `${tag}.sql`));
+    }
     const legacy = createDatabase({ databasePath, migrationsFolder: dir });
+    // The legacy schema does not yet have instrument symbols or unit price fields.
     const records = (client: typeof legacy) => ({
-      holdings: client.db.select().from(holdings).orderBy(holdings.id).all(),
-      events: client.db.select().from(holdingEvents).orderBy(holdingEvents.id).all(),
+      holdings: client.sqlite.prepare<[], object>('SELECT * FROM holdings ORDER BY id').all(),
+      events: client.sqlite.prepare<[], object>('SELECT * FROM holding_events ORDER BY id').all(),
       transactions: client.db.select().from(transactions).all(),
     });
     let before: ReturnType<typeof records>;
     try {
       legacy.sqlite.exec(`
-        INSERT INTO families VALUES ('f', 1, 'Family', 'Asia/Shanghai', '2026-01-01', '2026-01-01');
+        INSERT INTO families (id,singleton_key,name,timezone,created_at,updated_at)
+          VALUES ('f', 1, 'Family', 'Asia/Shanghai', '2026-01-01', '2026-01-01');
         INSERT INTO users VALUES ('u', 'f', 'test@example.org', 'hash', 'Admin', 'admin', 'active', '2026-01-01', NULL);
         INSERT INTO categories VALUES ('c', 'f', 'expense', 'Food', 1, 0, 1);
         INSERT INTO institutions VALUES ('i', 'f', 'Bank', 0, 1);
-        INSERT INTO user_preferences VALUES ('u', 'c', NULL, 'i');
+        INSERT INTO user_preferences (user_id,last_expense_category_id,last_income_category_id,last_institution_id)
+          VALUES ('u', 'c', NULL, 'i');
         INSERT INTO transactions VALUES
           ('t', 'f', 'expense', 678, 'c', '2026-01-01', '2026-01-01T12:00:00', '', 'u', 'u', 1, NULL, '2026-01-01', '2026-01-01');
         INSERT INTO holdings VALUES
@@ -119,6 +124,13 @@ describe('database layer & schema constraints', () => {
           ('ev', 'a', 'valuation', 12500, '2026-01-02', 2, 'u', 3, '2026-01-05', '2026-01-02', '2026-01-05'),
           ('eb', 'b', 'buy_initial', 789, '2026-01-01', 1, 'u', 1, NULL, '2026-01-01', '2026-01-01');
       `);
+      if (minor === 1) {
+        legacy.sqlite.exec(`
+          UPDATE families SET currency = 'USD';
+          UPDATE user_preferences SET gain_color = 'green-up';
+          UPDATE holdings SET type = 'etf' WHERE id = 'a';
+        `);
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -126,10 +138,14 @@ describe('database layer & schema constraints', () => {
 
     const upgraded = createDatabase({ databasePath });
     try {
-      expect(records(upgraded)).toEqual(before);
-      expect(upgraded.db.select().from(families).get()?.currency).toBe('CNY');
+      expect(records(upgraded)).toEqual({
+        holdings: before.holdings.map((row) => ({ ...row, symbol: '', exchange: '' })),
+        events: before.events.map((row) => ({ ...row, quantity: null, unit_price: null })),
+        transactions: before.transactions,
+      });
+      expect(upgraded.db.select().from(families).get()?.currency).toBe(minor === 1 ? 'USD' : 'CNY');
       expect(upgraded.db.select().from(userPreferences).get()).toMatchObject({
-        gainColor: 'red-up',
+        gainColor: minor === 1 ? 'green-up' : 'red-up',
         lastExpenseCategoryId: 'c',
         lastInstitutionId: 'i',
       });
@@ -137,6 +153,8 @@ describe('database layer & schema constraints', () => {
       expect(upgraded.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
       expect(() => upgraded.sqlite.exec("UPDATE holdings SET type='invalid'")).toThrow();
       upgraded.sqlite.exec("UPDATE holdings SET type='etf' WHERE id='a'");
+      expect(() => upgraded.sqlite.exec("UPDATE holding_events SET type='invalid'")).toThrow();
+      upgraded.sqlite.exec("UPDATE holding_events SET type='dividend' WHERE id='ev'");
     } finally {
       upgraded.close();
     }

@@ -15,6 +15,13 @@
       "when": 1798452843036,
       "tag": "0001_household_currency_and_asset_types",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798456550065,
+      "tag": "0002_holding_quantities_prices_dividends",
+      "breakpoints": true
     }
   ]
 }

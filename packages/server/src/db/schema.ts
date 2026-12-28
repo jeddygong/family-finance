@@ -191,6 +191,8 @@ export const holdings = sqliteTable(
       .notNull()
       .references(() => institutions.id),
     type: text('type').$type<HoldingType>().notNull(),
+    symbol: text('symbol').notNull().default(''),
+    exchange: text('exchange').notNull().default(''),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => users.id),
@@ -226,9 +228,11 @@ export const holdingEvents = sqliteTable(
       .notNull()
       .references(() => holdings.id, { onDelete: 'cascade' }),
     type: text('type', {
-      enum: ['buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation'],
+      enum: ['buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation', 'dividend'],
     }).notNull(),
     amountCents: integer('amount_cents').notNull(),
+    quantity: text('quantity'),
+    unitPrice: text('unit_price'),
     occurredOn: text('occurred_on').notNull(),
     seq: integer('seq').notNull(),
     createdBy: text('created_by')
@@ -243,7 +247,7 @@ export const holdingEvents = sqliteTable(
     index('holding_events_holding_date_seq_idx').on(table.holdingId, table.occurredOn, table.seq),
     check(
       'holding_events_type_check',
-      sql`${table.type} in ('buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation')`,
+      sql`${table.type} in ('buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation', 'dividend')`,
     ),
     check('holding_events_amount_non_negative_check', sql`${table.amountCents} >= 0`),
     check('holding_events_seq_positive_check', sql`${table.seq} >= 1`),

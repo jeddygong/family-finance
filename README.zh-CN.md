@@ -53,26 +53,43 @@
 - **理财机构**　默认不预设，也可选用中国大陆、美国、英国、香港或台湾的机构列表。管理员可在「设置 → 理财机构管理」中添加银行或券商。
 - **理财持仓**　支持现金及储蓄、定期存款、货币基金、基金、股票、ETF、债券和其他共 8 类。手动更新市值，不接入行情服务。每位成员可在「设置 → 显示偏好」中选择红涨绿跌或绿涨红跌。
 
+## 估值与收益
+
+旧持仓会保留历史记录，可以继续只填总市值。
+
+1. 在「理财持仓」中填写总市值，或按份额与单价估值。创建持仓或第一次按净值估值时填入持有份额，后续加仓和部分赎回时填写变动份额。份额、单价最多支持 8 位小数，计算出总市值后再按家庭币种取整或保留小数。
+2. 在「批量估值」中选择日期，每次最多更新 100 只在持产品，留空的产品保持原样。整批数据一起保存。补录净值时使用当时的份额。修改过去的交易会重算后续按净值计算的市值，手填的总市值保持不变。
+3. 现金分红单独记录，已计入赎回款的分红请勿重复填写。持仓变动不会自动写入日常收支。
+4. 在「收益日历与趋势」中切换单只产品或全部持仓，点击日期查看明细。全部持仓的趋势图保留已结清产品的收益，顶部概览只统计在持产品。
+
+**累计收益** = 当前市值 + 累计赎回 + 现金分红 − 累计买入。累计收益率按累计收益除以累计买入计算。
+
+**当日收益**是相邻两个自然日的累计收益之差。首次买入日作为基准，后续估值或全部赎回确认当天市值。当日收益率 = 当日收益 ÷（前一日市值 + 当日买入），赎回按日末发生处理。上述收益率均未年化。
+
+例如，昨天市值 1,000，今天加仓 200，日末市值 1,212，当日收益为 12，收益率为 1%。估值日期不连续时显示区间收益。组合标记为「部分更新」时，只合计能算出当日收益的产品。全部持仓均有当日收益且计算基数都大于零时，才显示组合收益率。
+
+产品代码和市场均选填。[行情接口](./packages/shared/src/market-data.ts)预留给后续适配，只接受产品、市场、币种、日期均匹配的已确认净值或收盘价。当前版本不会向外部请求行情，也不会自动换汇。
+
 ## Docker 快速开始
 
 以下命令适用于新实例。需要 Docker Engine 和支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更新版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.1.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.2.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.2.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.1.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.1.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.2.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.2.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.1.0-linux-amd64.tar.gz
+docker load -i family-finance-1.2.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -133,7 +150,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0 升级到 v1.1.0 时，已有家庭继续使用人民币（CNY），保留原有金额、理财机构和持仓变动记录。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0 或 v1.1.0 升级到 v1.2.0 时，保留原有金额、理财机构、家庭币种和持仓变动记录。v1.0.0 创建的家庭继续使用人民币（CNY）。旧持仓的份额默认留空，可按需补录。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。

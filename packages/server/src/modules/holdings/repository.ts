@@ -191,6 +191,8 @@ export function updateHoldingWithOptimisticLock(
     name: string;
     institutionId: string;
     type: HoldingType;
+    symbol: string;
+    exchange: string;
     ownerUserId: string;
     maturityOn: string | null;
     note: string;
@@ -204,6 +206,8 @@ export function updateHoldingWithOptimisticLock(
       name: options.name,
       institutionId: options.institutionId,
       type: options.type,
+      symbol: options.symbol,
+      exchange: options.exchange,
       ownerUserId: options.ownerUserId,
       maturityOn: options.maturityOn,
       note: options.note,
@@ -223,13 +227,13 @@ export function updateHoldingWithOptimisticLock(
     .get();
 }
 
-export function updateHoldingFirstBoughtOn(
+// The holding version also guards batch valuation against changes to its event history.
+export function touchHoldingHistory(
   executor: DbExecutor,
-  familyId: string,
-  holdingId: string,
-  firstBoughtOn: string,
+  holding: HoldingRow,
   actorId: string,
   nowIso: string,
+  firstBoughtOn = holding.firstBoughtOn,
 ): HoldingRow | undefined {
   return executor
     .update(holdings)
@@ -237,8 +241,9 @@ export function updateHoldingFirstBoughtOn(
       firstBoughtOn,
       updatedBy: actorId,
       updatedAt: nowIso,
+      version: sql`${holdings.version} + 1`,
     })
-    .where(and(eq(holdings.familyId, familyId), eq(holdings.id, holdingId)))
+    .where(and(eq(holdings.familyId, holding.familyId), eq(holdings.id, holding.id)))
     .returning()
     .get();
 }
@@ -281,6 +286,7 @@ export function restoreHolding(
       deletedAt: null,
       updatedBy: actorId,
       updatedAt: nowIso,
+      version: sql`${holdings.version} + 1`,
     })
     .where(and(eq(holdings.familyId, familyId), eq(holdings.id, holdingId)))
     .returning()
@@ -362,6 +368,8 @@ export function updateHoldingEventWithOptimisticLock(
     expectedVersion: number;
     occurredOn: string;
     amountCents: number;
+    quantity: string | null;
+    unitPrice: string | null;
     updatedAt: string;
   },
 ): HoldingEventRow | undefined {
@@ -370,6 +378,8 @@ export function updateHoldingEventWithOptimisticLock(
     .set({
       occurredOn: options.occurredOn,
       amountCents: options.amountCents,
+      quantity: options.quantity,
+      unitPrice: options.unitPrice,
       updatedAt: options.updatedAt,
       version: sql`${holdingEvents.version} + 1`,
     })
@@ -412,13 +422,16 @@ export function restoreHoldingEvent(
   executor: DbExecutor,
   holdingId: string,
   eventId: string,
+  amountCents: number,
   nowIso: string,
 ): HoldingEventRow | undefined {
   return executor
     .update(holdingEvents)
     .set({
       deletedAt: null,
+      amountCents,
       updatedAt: nowIso,
+      version: sql`${holdingEvents.version} + 1`,
     })
     .where(and(eq(holdingEvents.holdingId, holdingId), eq(holdingEvents.id, eventId)))
     .returning()
