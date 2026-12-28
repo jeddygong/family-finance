@@ -1,0 +1,64 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { MESSAGES, validateAndParseImportCsv } from '@family-finance/shared';
+import { csvExportUrl } from '../src/api/csv';
+import { setLocale, t } from '../src/i18n';
+import { localizeMessage } from '../src/i18n/domain';
+import { useMoney } from '../src/i18n/money';
+import { useAuthStore } from '../src/stores/auth';
+
+describe('household currency and interface language', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    setLocale('en');
+  });
+
+  it('retains the household currency when the user changes languages', () => {
+    const money = useMoney();
+    useAuthStore().setFamily({ id: '1', name: 'Home', timezone: 'Asia/Tokyo', currency: 'USD' });
+    expect(money.formatMoney(12345)).toBe('$123.45');
+    expect(t('common.amountWithCurrency')).toBe('Amount (USD)');
+    expect(money.amountInputMode.value).toBe('decimal');
+    setLocale('zh-CN');
+    expect(t('common.amountWithCurrency')).toBe('金额（USD）');
+    expect(money.currencyCode.value).toBe('USD');
+    expect(money.formatMoney(12345)).toBe(money.currencySymbol.value + '123.45');
+    expect(t('csv.guideDesc')).toContain('USD');
+  });
+
+  it('uses whole amounts on a Japanese yen ledger', () => {
+    const money = useMoney();
+    useAuthStore().setFamily({ id: '2', name: 'Family', timezone: 'UTC', currency: 'JPY' });
+    expect(money.formatSignedProfit(3200)).toBe('+¥32');
+    expect(money.amountPlaceholder.value).toBe('0');
+    expect(money.amountInputMode.value).toBe('numeric');
+    expect(t('ledger.colAmount')).toBe('Amount (JPY)');
+  });
+
+  it('uses singular English for one holding and keeps other counts localized', () => {
+    expect(t('holdings.totalRecords', { count: 0 })).toBe('0 holdings');
+    expect(t('holdings.totalRecords', { count: 1 })).toBe('1 holding');
+    expect(t('holdings.instCount', { count: 2 })).toBe('2 institutions');
+    setLocale('zh-CN');
+    expect(t('holdings.instCount', { count: 1 })).toBe('覆盖 1 个机构');
+  });
+
+  it('uses importable CSV examples and translates row errors with the original line number', () => {
+    expect(csvExportUrl('en')).toBe('/api/transactions/export.csv?locale=en');
+    expect(csvExportUrl('zh-CN')).toBe('/api/transactions/export.csv');
+    const error = `第 3 行：${MESSAGES.amountWhole}`;
+    expect(localizeMessage(error)).toBe('Row 3 — Enter a whole amount for this currency');
+    expect(localizeMessage('第 2 行：列数不正确，期望 7 列，实际 6 列')).toBe('Row 2 — Expected 7 columns, found 6');
+    for (const locale of ['en', 'zh-CN'] as const) {
+      setLocale(locale);
+      const parsed = validateAndParseImportCsv(t('csv.pasteExample'), {
+        today: '2026-12-28',
+        currency: 'JPY',
+        existingRecordIds: new Set(),
+      });
+      expect(parsed.ok).toBe(true);
+      expect(parsed.rows[0]?.amountCents).toBe(2800);
+    }
+    expect(localizeMessage(error)).toBe(error);
+  });
+});

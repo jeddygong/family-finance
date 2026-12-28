@@ -13,7 +13,7 @@
   <a href="./SECURITY.md">安全反馈</a>
 </p>
 
-和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。界面支持**中英文一键切换（默认英文）**，桌面和手机都可以用浏览器访问。
+和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。桌面和手机都可以用浏览器访问。
 
 [![日账 · 家庭理财版财务总览，展示收支结余、支出分类与理财配置](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
@@ -24,7 +24,6 @@
 ## 可以做什么
 
 - **日常记账**　按家庭时区查看每日收支、月历和分类占比，按成员筛选，删除后可在 5 秒内撤销。
-- **双语界面（EN / 中文）**　默认英文界面，支持在顶栏、登录页与设置页一键切换简体中文，Element Plus 控件与图表同步生效。
 - **家庭协作**　管理员通过一次性链接邀请成员或帮助重置密码。移出成员后保留历史记录。
 - **理财持仓**　手动记录买入、加仓、市值更新和赎回，查看累计收益及到期提醒。理财变动与日常收支分开统计，应用不会连接银行账户。
 - **导入导出**　支持 7 列和 8 列收支 CSV，导入时校验并按记录编号去重。完整恢复家庭、成员和理财持仓请用数据库备份。
@@ -46,26 +45,34 @@
 
 </details>
 
+## 国际化设置
+
+- **家庭记账币种**　创建时从 35 种币种中选一种，家庭收支和持仓共用，**创建后无法更改**。CSV 不含币种信息，导入前请自行核对金额，系统不会自动换汇。日元、韩元、越南盾仅支持整数金额。
+- **界面语言与时区**　可随时切换英文（默认）和简体中文，切换语言不影响币种。创建家庭时默认使用浏览器时区，管理员可在设置中修改家庭时区。
+- **CSV 导入导出**　表头和收支类型按当前界面语言导出，导入兼容中英文 7 列或 8 列文件。分类名、备注和成员昵称保留原文。
+- **理财机构**　默认不预设，也可选用中国大陆、美国、英国、香港或台湾的机构列表。管理员可在「设置 → 理财机构管理」中添加银行或券商。
+- **理财持仓**　支持现金及储蓄、定期存款、货币基金、基金、股票、ETF、债券和其他共 8 类。手动更新市值，不接入行情服务。每位成员可在「设置 → 显示偏好」中选择红涨绿跌或绿涨红跌。
+
 ## Docker 快速开始
 
 以下命令适用于新实例。需要 Docker Engine 和支持 `docker compose up --wait` 的 Compose 插件。建议使用 Docker Engine 28 或更新版本，参见 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.0.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.1.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.0.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.0.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.1.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.1.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.0.0-linux-amd64.tar.gz
+docker load -i family-finance-1.1.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -126,7 +133,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。先完成并核验备份。启动时会自动执行数据库迁移。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0 升级到 v1.1.0 时，已有家庭继续使用人民币（CNY），保留原有金额、理财机构和持仓变动记录。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。

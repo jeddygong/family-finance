@@ -25,6 +25,7 @@ import {
 } from '../../api/transactions';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { useI18n } from '../../i18n';
+import { useMoney } from '../../i18n/money';
 import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -36,6 +37,7 @@ const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const { currencySymbol, currencyCode, amountPlaceholder, amountInputMode } = useMoney();
 
 const editingId = computed(() =>
   typeof route.params.id === 'string' && route.params.id.length > 0 ? route.params.id : null,
@@ -120,7 +122,7 @@ async function loadInitialState() {
         return;
       }
       form.type = found.type;
-      form.amount = centsToDecimalString(found.amountCents);
+      form.amount = centsToDecimalString(found.amountCents, currencyCode.value);
       form.categoryId = found.categoryId;
       form.date = found.occurredOn;
       form.note = found.note;
@@ -151,6 +153,7 @@ async function handleSubmit(addAnother = false) {
 
   const localErrors = validateTransactionDraft(form, {
     today: auth.today,
+    currency: currencyCode.value,
     categories: dict.categories,
     originalCategoryId: isEditMode.value ? originalCategoryId.value : null,
   });
@@ -295,18 +298,18 @@ onMounted(() => {
           </el-form-item>
 
           <el-form-item
-            :label="t('common.amountYuan')"
+            :label="t('common.amountWithCurrency')"
             required
             :error="fieldErrorMap.amount ? localizeMessage(fieldErrorMap.amount) : undefined"
           >
             <el-input
               v-model="form.amount"
               size="large"
-              inputmode="decimal"
-              placeholder="0.00"
+              :inputmode="amountInputMode"
+              :placeholder="amountPlaceholder"
               class="mono amount-el-input"
             >
-              <template #prefix><span class="mono currency-prefix">¥</span></template>
+              <template #prefix><span class="mono currency-prefix">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
 

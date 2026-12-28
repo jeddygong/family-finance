@@ -16,7 +16,6 @@ import {
 import {
   MESSAGES,
   addDays,
-  formatMoney,
   isIsoDate,
   minRecordDate,
   preferredCategoryId,
@@ -27,7 +26,7 @@ import {
   type TransactionType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
-import { CSV_EXPORT_URL } from '../../api/csv';
+import { csvExportUrl } from '../../api/csv';
 import {
   createTransaction,
   deleteTransaction,
@@ -42,6 +41,7 @@ import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import TransactionRow from '../../components/business/TransactionRow.vue';
 import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
+import { useMoney } from '../../i18n/money';
 import {
   categoryLabel,
   dayLabel,
@@ -63,7 +63,8 @@ const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const undo = useUndoStore();
-const { t } = useI18n();
+const { locale, t } = useI18n();
+const { formatMoney, currencySymbol, currencyCode, amountPlaceholder, amountInputMode } = useMoney();
 
 const currentDate = ref(
   typeof route.query.date === 'string' && isIsoDate(route.query.date)
@@ -146,6 +147,7 @@ async function handleQuickSave() {
     },
     {
       today: auth.today,
+      currency: currencyCode.value,
       categories: dict.categories,
     },
   );
@@ -258,7 +260,7 @@ async function handleDelete(item: EnrichedTransaction) {
 }
 
 function exportCsv() {
-  window.location.href = CSV_EXPORT_URL;
+  window.location.href = csvExportUrl(locale.value);
 }
 
 watch([currentDate, selectedMemberId, () => modals.ledgerVersion], () => {
@@ -324,7 +326,7 @@ onMounted(async () => {
           <span class="hero-kicker">{{ headingSubtitle }}</span>
           <span class="hero-count">{{ t('ledger.entriesCount', { count: items.length }) }}</span>
         </div>
-        <div class="h5-day-metrics">
+        <div class="mobile-amounts">
           <div>
             <span class="hero-kicker">{{ t('ledger.dayExpense') }}</span>
             <strong class="hero-day-val hero-expense mono">{{ formatMoney(totals.expense) }}</strong>
@@ -450,14 +452,14 @@ onMounted(async () => {
           <FieldErrors :summary="quickError" />
 
           <el-form label-position="top" class="console-grid" @submit.prevent="handleQuickSave">
-            <el-form-item :label="t('ledger.amountCny')" class="no-mb">
+            <el-form-item :label="t('common.amountWithCurrency')" class="no-mb">
               <el-input
                 v-model="quickForm.amount"
-                inputmode="decimal"
-                placeholder="0.00"
+                :inputmode="amountInputMode"
+                :placeholder="amountPlaceholder"
                 class="mono"
               >
-                <template #prefix><span class="mono">¥</span></template>
+                <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
               </el-input>
             </el-form-item>
 
@@ -763,12 +765,6 @@ onMounted(async () => {
   padding: 0.15rem 0.55rem;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.12);
-}
-
-.h5-day-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
 }
 
 .hero-day-val {

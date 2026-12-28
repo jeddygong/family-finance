@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
 import {
+  MAX_HOLDING_NAME_LENGTH,
   MESSAGES,
   centsToDecimalString,
   getBackdatedBeforeValuationHint,
@@ -25,8 +26,10 @@ import {
   type EnrichedHolding,
   type EnrichedHoldingEvent,
 } from '../../api/holdings';
+import HoldingTypeSelect from '../../components/business/HoldingTypeSelect.vue';
 import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
@@ -47,6 +50,7 @@ const dict = useDictionaryStore();
 const ui = useUiStore();
 const undo = useUndoStore();
 const { t } = useI18n();
+const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode } = useMoney();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -127,7 +131,7 @@ function openEditEventModal(item: EnrichedHoldingEvent) {
   editingEvent.value = item;
   eventForm.type = item.type === 'buy_initial' ? 'buy_more' : item.type;
   eventForm.occurredOn = item.occurredOn;
-  eventForm.amount = centsToDecimalString(item.amountCents);
+  eventForm.amount = centsToDecimalString(item.amountCents, currencyCode.value);
   eventError.value = '';
   eventConflict.value = false;
   eventModalOpen.value = true;
@@ -147,6 +151,7 @@ async function handleSaveEvent() {
         occurredOn: eventForm.occurredOn,
         amount: eventForm.amount,
         today: auth.today,
+        currency: currencyCode.value,
       })
     : validateNewHoldingEvent({
         holding: holding.value,
@@ -157,6 +162,7 @@ async function handleSaveEvent() {
           amount: eventForm.amount,
         },
         today: auth.today,
+        currency: currencyCode.value,
       });
 
   if (localErrors.length > 0) {
@@ -557,17 +563,17 @@ onMounted(() => {
                 : (editingEvent?.type ?? eventForm.type) === 'redeem_part' ||
                     (editingEvent?.type ?? eventForm.type) === 'redeem_all'
                   ? t('holdings.redeemAmountLabel')
-                  : t('common.amountYuan')
+                  : t('common.amountWithCurrency')
             "
             required
           >
             <el-input
               v-model="eventForm.amount"
-              inputmode="decimal"
-              placeholder="0.00"
+              :inputmode="amountInputMode"
+              :placeholder="amountPlaceholder"
               class="mono"
             >
-              <template #prefix><span class="mono">¥</span></template>
+              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
         </el-form>
@@ -609,7 +615,7 @@ onMounted(() => {
 
         <el-form label-position="top" @submit.prevent="handleSaveInfo">
           <el-form-item :label="t('holdingCreate.nameLabel')" required>
-            <el-input v-model="infoForm.name" maxlength="20" />
+            <el-input v-model="infoForm.name" :maxlength="MAX_HOLDING_NAME_LENGTH" />
           </el-form-item>
 
           <div class="form-grid form-grid-2">
@@ -625,11 +631,7 @@ onMounted(() => {
             </el-form-item>
 
             <el-form-item :label="t('holdingCreate.typeLabel')" required>
-              <el-select v-model="infoForm.type" style="width: 100%">
-                <el-option :label="holdingTypeLabel('demand')" value="demand" />
-                <el-option :label="holdingTypeLabel('fixed')" value="fixed" />
-                <el-option :label="holdingTypeLabel('fund')" value="fund" />
-              </el-select>
+              <HoldingTypeSelect v-model="infoForm.type" />
             </el-form-item>
           </div>
 
@@ -677,6 +679,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.page-header {
+  overflow-wrap: anywhere;
+}
+
 .btn-ico {
   margin-right: 4px;
 }

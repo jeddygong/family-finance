@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CURRENCY_CODES,
   centsToDecimalString,
+  currencyFractionDigits,
   formatMoney,
   formatSignedProfit,
   normalizeAmountText,
@@ -8,6 +10,27 @@ import {
 } from '../src/index';
 
 describe('money utilities', () => {
+  it('uses the same precision for display and editing on all supported currencies', () => {
+    for (const currency of CURRENCY_CODES) {
+      const whole = ['JPY', 'KRW', 'VND'].includes(currency);
+      const cents = whole ? 1200 : 1250;
+      const amount = centsToDecimalString(cents, currency);
+      expect(currencyFractionDigits(currency), currency).toBe(whole ? 0 : 2);
+      expect(amount, currency).toBe(whole ? '12' : '12.50');
+      expect(formatMoney(cents, currency, 'en'), currency).toContain(amount);
+      expect(toCents(amount), currency).toBe(cents);
+    }
+  });
+
+  it('uses the same storage scale for all currencies and preserves signs', () => {
+    expect(formatMoney(128050, 'USD', 'en')).toBe('$1,280.50');
+    expect(formatSignedProfit(-128050, 'GBP', 'en')).toBe('-£1,280.50');
+    expect(formatMoney(128000, 'JPY', 'en')).toBe('¥1,280');
+    expect(centsToDecimalString(128000, 'JPY')).toBe('1280');
+    expect(centsToDecimalString(128000, 'USD')).toBe('1280.00');
+    expect(toCents(centsToDecimalString(128000, 'KRW'))).toBe(128000);
+  });
+
   it('formats standard ledger amounts and negative balances per v1 T2', () => {
     expect(formatMoney(0)).toBe('¥0.00');
     expect(formatMoney(2800)).toBe('¥28.00');

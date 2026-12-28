@@ -5,10 +5,10 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { MESSAGES } from '@family-finance/shared';
+import { HOLDING_TYPES, MESSAGES } from '@family-finance/shared';
 import { runOnlineBackup } from '../src/scripts/backup';
 import { createTestApp } from './helpers/create-test-app';
-import { setupAdminAndMember } from './helpers/api-client';
+import { createSessionClient, setupAdminAndMember } from './helpers/api-client';
 
 describe('holdings, institutions & backup modules', () => {
   const apps: FastifyInstance[] = [];
@@ -32,6 +32,32 @@ describe('holdings, institutions & backup modules', () => {
       const dir = tempDirs.pop();
       if (dir) fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('allows an empty preset, custom institution names and all asset types', async () => {
+    const admin = createSessionClient(await makeApp());
+    await admin.post('/api/setup', {
+      familyName: 'Home', nickname: 'Alex', email: 'alex@example.com', password: 'Password123!',
+      currency: 'GBP', institutionPreset: 'none',
+    });
+    expect((await admin.get('/api/institutions')).json().items).toEqual([]);
+    const created = await admin.post('/api/institutions', { name: 'My Favourite Investment Bank' });
+    const institutionId = created.json().institution.id;
+    const draft = {
+      name: 'Investment product with a longer name',
+      institutionId,
+      initialAmount: '12.34',
+    };
+    for (const type of HOLDING_TYPES) {
+      const result = await admin.post('/api/holdings', { ...draft, type, maturityOn: '2027-01-01' });
+      expect(result.statusCode).toBe(201);
+      expect(result.json().holding).toMatchObject({
+        type,
+        maturityOn: type === 'fixed' ? '2027-01-01' : null,
+        summary: { currentMarketCents: 1234 },
+      });
+    }
+    expect((await admin.post('/api/holdings', { ...draft, type: 'unknown' })).statusCode).toBe(400);
   });
 
   it('Section 5.6 + TF10 + TF11: 6-step calculation, excess redeem blocked, settle/delete/restore, idempotency, and zero impact on daily/monthly ledger', async () => {

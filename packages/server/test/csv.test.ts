@@ -38,6 +38,41 @@ describe('csv export & import module', () => {
     }
   });
 
+  it('enforces whole yen on the ledger, holdings, and CSV import without rescaling stored values', async () => {
+    const app = await makeApp();
+    const { admin, member, institutions, categories } = await setupAdminAndMember(app, {
+      currency: 'JPY',
+      institutionPreset: 'US',
+    });
+    const draft = { type: 'expense', categoryId: categories.find((c) => c.type === 'expense')!.id };
+    expect((await member.post('/api/transactions', { ...draft, amount: '10.50' })).statusCode).toBe(400);
+    const tx = (await admin.post('/api/transactions', { ...draft, amount: '1500' })).json().transaction;
+    expect(tx.amountCents).toBe(150000);
+    const txPath = `/api/transactions/${tx.id}`;
+    expect((await admin.patch(txPath, { version: 1, amount: '2.01' })).statusCode).toBe(400);
+    expect((await admin.patch(txPath, { version: 1, note: 'Lunch' })).statusCode).toBe(200);
+
+    const stock = { type: 'stock', name: 'Sample', institutionId: institutions[0]!.id };
+    const invalid = await admin.post('/api/holdings', { ...stock, initialAmount: '1.10' });
+    expect(invalid.statusCode).toBe(400);
+    const purchase = (await admin.post('/api/holdings', { ...stock, initialAmount: '1200' })).json();
+    const events = `/api/holdings/${purchase.holding.id}/events`;
+    const invalidValuation = await admin.post(events, { type: 'valuation', amount: '20.01' });
+    expect(invalidValuation.statusCode).toBe(400);
+    const first = `${events}/${purchase.events[0].id}`;
+    expect((await admin.patch(first, { version: 1, amount: '12.50' })).statusCode).toBe(400);
+    expect((await admin.patch(first, { version: 1, occurredOn: '2026-05-01' })).statusCode).toBe(200);
+
+    const csv = (await admin.get('/api/transactions/export.csv')).body;
+    expect(csv).toContain(',1500,Lunch,');
+    const english = (await admin.get('/api/transactions/export.csv?locale=en')).body;
+    expect(english).toContain(',Expense,餐饮,1500,Lunch,');
+    const path = '/api/transactions/import/csv';
+    const copy = english.replace(tx.id, 'csv-copy');
+    expect((await admin.post(path, { csv: copy.replace(',1500,', ',1500.01,') })).statusCode).toBe(400);
+    expect((await admin.post(path, { csv: copy })).json().importedCount).toBe(1);
+  });
+
   it('T16: exports 8-column UTF-8 BOM CSV with recorder nickname for any active member', async () => {
     const app = await makeApp();
     const { admin, member, categories } = await setupAdminAndMember(app);
@@ -85,6 +120,17 @@ describe('csv export & import module', () => {
     expect(lines[2]).toContain('2026-05-10');
     expect(lines[2]).toContain('收入,工资,1000.00,补贴');
     expect(lines[2]).toContain(',妈妈');
+
+    const english = await member.get('/api/transactions/export.csv?locale=en');
+    expect(english.headers['content-disposition']).toContain('family-finance-transactions-20260510.csv');
+    expect(english.body).toContain('\uFEFFDate,Time,Type,Category,Amount,Note,Record ID,Recorded By\r\n');
+    expect(english.body).toContain('Expense,餐饮,28.50,"早茶,含逗号"');
+    expect(english.body).toContain('Income,工资,1000.00,补贴');
+    const other = await setupAdminAndMember(await makeApp());
+    const imported = await other.admin.post('/api/transactions/import/csv', { csv: english.body });
+    expect(imported.json()).toEqual({ importedCount: 2, skippedDuplicateCount: 0 });
+    expect((await other.admin.get('/api/transactions/export.csv?locale=en')).body).toBe(english.body);
+    expect((await other.admin.get('/api/transactions/export.csv')).body).toBe(csvText);
   });
 
   it('TF8: imports v1 7-column & 8-column CSV with deduplication, auto-created custom categories, multipart upload, and atomic rollback on error', async () => {

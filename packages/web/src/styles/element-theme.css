@@ -195,6 +195,12 @@
   line-height: 18px;
 }
 
+.el-form--label-top .el-form-item__label:has(.label-full) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
 .el-form-item {
   margin-bottom: 16px;
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  INSTITUTION_PRESETS,
+  MAX_INSTITUTION_NAME_LENGTH,
   MESSAGES,
   PRESET_CATEGORIES,
   familyInitInputSchema,
@@ -10,6 +12,7 @@ import {
   validateHoldingDraft,
   validateNote,
   validateTransactionDraft,
+  validateValuationAmount,
   type CategoryRecord,
 } from '../src/index';
 
@@ -23,6 +26,37 @@ const sampleCategories: CategoryRecord[] = PRESET_CATEGORIES.map((preset) => ({
 }));
 
 describe('validation rules', () => {
+  it('does not treat decimal commas as thousands separators', () => {
+    expect(validateAmount('12,50', 'EUR')).toBe(MESSAGES.amountFormat);
+    expect(validateValuationAmount('12，50', 'EUR')).toBe(MESSAGES.amountFormat);
+    expect(validateAmount('1,234,567.80', 'USD')).toBe('');
+  });
+
+  it.each(['JPY', 'KRW', 'VND'] as const)('requires whole amounts for %s', (currency) => {
+    expect(validateAmount('12,345', currency)).toBe('');
+    expect(validateAmount('12.00', currency)).toBe('');
+    expect(validateAmount('0', currency)).toBe(MESSAGES.amountPositive);
+    expect(validateValuationAmount('0', currency)).toBe('');
+    for (const input of ['12,50', '0.01', '1.234']) {
+      expect(validateAmount(input, currency)).toBe(MESSAGES.amountWhole);
+      expect(validateValuationAmount(input, currency)).toBe(MESSAGES.amountWhole);
+    }
+    expect(validateAmount('100000000', currency)).toBe(MESSAGES.amountWholeMax);
+    expect(validateValuationAmount('100000000', currency)).toBe(MESSAGES.holdingWholeValuationRange);
+  });
+
+  it('keeps institution presets optional and valid for each region', () => {
+    expect(INSTITUTION_PRESETS.none).toEqual([]);
+    for (const preset of Object.values(INSTITUTION_PRESETS)) {
+      expect(new Set(preset.map((item) => item.slug)).size).toBe(preset.length);
+      expect(new Set(preset.map((item) => item.name)).size).toBe(preset.length);
+      for (const item of preset) {
+        expect(item.name.trim().length).toBeGreaterThan(0);
+        expect(item.name.length).toBeLessThanOrEqual(MAX_INSTITUTION_NAME_LENGTH);
+      }
+    }
+  });
+
   it('rejects all invalid amounts from PRD T6 with exact error copy', () => {
     expect(validateAmount('')).toBe(MESSAGES.amountRequired);
     expect(validateAmount('   ')).toBe(MESSAGES.amountRequired);
@@ -134,6 +168,11 @@ describe('validation rules', () => {
     expect(parsedInit.success).toBe(true);
     if (parsedInit.success) {
       expect(parsedInit.data.email).toBe('admin@example.com');
+      expect(parsedInit.data.currency).toBe('CNY');
+      expect(parsedInit.data.institutionPreset).toBe('CN');
+      const setup = { ...parsedInit.data, institutionPreset: undefined };
+      expect(familyInitInputSchema.parse(setup).institutionPreset).toBe('none');
+      expect(familyInitInputSchema.parse({ ...setup, currency: 'USD' }).institutionPreset).toBe('none');
     }
 
     const missingFamilyName = familyInitInputSchema.safeParse({

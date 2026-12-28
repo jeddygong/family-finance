@@ -59,12 +59,12 @@ function writeTransaction(input: TransactionInput, today: string, existing?: Dem
 
   const draft: TransactionDraft = {
     type: input.type ?? existing?.type ?? 'expense',
-    amount: input.amount ?? (existing ? centsToDecimalString(existing.amountCents) : ''),
+    amount: input.amount ?? (existing ? centsToDecimalString(existing.amountCents, family.currency) : ''),
     date: input.date ?? existing?.occurredOn ?? today,
     categoryId: input.categoryId ?? existing?.categoryId ?? '',
     note: (input.note ?? existing?.note ?? '').trim(),
   };
-  const fieldErrors = validateTransactionDraft(draft, { today, categories });
+  const fieldErrors = validateTransactionDraft(draft, { today, categories, currency: family.currency });
   if (fieldErrors.length) {
     throw new ApiError({
       status: 400, code: 'VALIDATION_ERROR', message: fieldErrors[0]!.message, fieldErrors,

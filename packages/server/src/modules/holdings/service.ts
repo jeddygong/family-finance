@@ -483,7 +483,7 @@ export function createHolding(
   const nowIso = now.toISOString();
 
   return dbClient.transactionImmediate((tx) => {
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { familyInstitutions, familyUsers, institutionsById, usersById } = buildLookupContext(
       tx,
       authContext.user.familyId,
@@ -512,6 +512,7 @@ export function createHolding(
 
     const errors = validateHoldingDraft(draft, {
       today,
+      currency: family.currency,
       institutionIds,
       memberIds: activeMemberIds,
     });
@@ -787,7 +788,7 @@ export function createHoldingEvent(
     }
     assertCanEditHolding(authContext.user, holding);
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     if (parsed.id) {
@@ -823,6 +824,7 @@ export function createHoldingEvent(
 
     const errors = validateNewHoldingEvent({
       holding,
+      currency: family.currency,
       existingEvents: activeEvents,
       draft: {
         type: parsed.type,
@@ -887,15 +889,16 @@ export function updateHoldingEvent(
       throw new NotFoundError('变动记录不存在');
     }
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     const nextOccurredOn = parsed.occurredOn ?? target.occurredOn;
     const nextAmount =
-      parsed.amount !== undefined ? parsed.amount : centsToDecimalString(target.amountCents);
+      parsed.amount ?? centsToDecimalString(target.amountCents, family.currency);
 
     const errors = validateEditHoldingEvent({
       holding,
+      currency: family.currency,
       existingEvents: activeEvents,
       targetEventId: eventId,
       occurredOn: nextOccurredOn,

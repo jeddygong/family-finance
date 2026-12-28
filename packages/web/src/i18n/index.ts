@@ -1,7 +1,9 @@
 import { computed, ref } from 'vue';
+import { DEFAULT_CURRENCY } from '@family-finance/shared';
+import { useAuthStore } from '../stores/auth';
 import elEn from 'element-plus/es/locale/lang/en';
 import elZhCn from 'element-plus/es/locale/lang/zh-cn';
-import { en, type MessageKey } from './en';
+import { en, enSingular, type MessageKey } from './en';
 import { zhCN } from './zh-CN';
 
 export type Locale = 'en' | 'zh-CN';
@@ -56,7 +58,12 @@ export function toggleLocale(): void {
 
 export function t(key: MessageKey, params?: Record<string, string | number>): string {
   const dict = DICTIONARIES[locale.value] ?? en;
-  let template = dict[key] ?? en[key] ?? key;
+  const singular = locale.value === 'en' && Number(params?.count) === 1 ? enSingular[key] : undefined;
+  let template = singular ?? dict[key] ?? en[key] ?? key;
+  if (template.includes('{currency}')) {
+    const code = params?.currency ?? useAuthStore().family?.currency ?? DEFAULT_CURRENCY;
+    template = template.replaceAll('{currency}', String(code));
+  }
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       template = template.replaceAll(`{${k}}`, String(v));

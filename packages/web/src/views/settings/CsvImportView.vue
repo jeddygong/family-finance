@@ -179,7 +179,7 @@ async function handleImport() {
               type="textarea"
               :rows="8"
               class="mono"
-              placeholder="日期,时间,类型,分类,金额,备注,记录编号&#10;2026-05-01,09:00:00,支出,餐饮,28.00,早饭,rec-001"
+              :placeholder="t('csv.pasteExample')"
             />
           </el-form-item>
         </el-form>

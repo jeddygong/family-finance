@@ -1,4 +1,6 @@
 import {
+  DEFAULT_CURRENCY,
+  DEFAULT_GAIN_COLOR,
   DEFAULT_TIMEZONE,
   PRESET_CATEGORIES,
   addDays,
@@ -7,13 +9,17 @@ import {
   type HoldingEventType,
   type HoldingType,
 } from '@family-finance/shared';
+import type { FamilyInfo, UserPreferences } from '../api/auth';
 import type { CategoryItem } from '../api/categories';
 import type { FamilyMember } from '../api/family';
 import type { EnrichedHolding, EnrichedHoldingEvent, InstitutionItem } from '../api/holdings';
 import type { EnrichedTransaction } from '../api/transactions';
 
-export const family = { id: 'demo-family', name: '晨光演示账本', timezone: DEFAULT_TIMEZONE };
-export const preferences = {
+export const family: FamilyInfo = {
+  id: 'demo-family', name: '晨光演示账本', timezone: DEFAULT_TIMEZONE, currency: DEFAULT_CURRENCY,
+};
+export const preferences: UserPreferences = {
+  gainColor: DEFAULT_GAIN_COLOR,
   lastExpenseCategoryId: null,
   lastIncomeCategoryId: null,
   lastInstitutionId: null,

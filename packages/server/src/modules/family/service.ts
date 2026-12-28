@@ -42,6 +42,7 @@ const updateFamilySchema = zod
       .refine((value) => isValidTimeZone(value), { message: '时区格式无效' })
       .optional(),
   })
+  .strict()
   .refine((data) => data.name !== undefined || data.timezone !== undefined, {
     message: '请提供要修改的家庭名称或时区',
   });

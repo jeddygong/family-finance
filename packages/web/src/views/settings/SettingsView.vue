@@ -2,19 +2,28 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
+  DEFAULT_CURRENCY,
+  DEFAULT_GAIN_COLOR,
+  DEFAULT_TIMEZONE,
+  GAIN_COLORS,
+  type GainColor,
+} from '@family-finance/shared';
+import {
   Building2,
+  Check,
   ChevronRight,
   LogOut,
   Tags,
   Upload,
   Users,
 } from 'lucide-vue-next';
-import { changeMyPassword, updateMyProfile } from '../../api/auth';
+import { changeMyPassword, updateMyPreferences, updateMyProfile } from '../../api/auth';
 import { ApiError } from '../../api/client';
 import { updateFamilyInfo } from '../../api/family';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import LanguageToggle from '../../components/common/LanguageToggle.vue';
 import { useI18n } from '../../i18n';
+import { currencyLabel, timeZoneOptions } from '../../i18n/preferences';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -23,18 +32,11 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
-const { t } = useI18n();
+const { locale, t } = useI18n();
 
-const commonTimezones = [
-  'Asia/Shanghai',
-  'Asia/Hong_Kong',
-  'Asia/Taipei',
-  'Asia/Tokyo',
-  'Asia/Singapore',
-  'America/Los_Angeles',
-  'America/New_York',
-  'Europe/London',
-];
+const timezones = computed(() => timeZoneOptions(auth.family?.timezone ?? DEFAULT_TIMEZONE, locale.value));
+const gainColor = computed(() => auth.preferences?.gainColor ?? DEFAULT_GAIN_COLOR);
+const colorSaving = ref(false);
 
 const profileNickname = ref(auth.user?.nickname ?? '');
 const profileSaving = ref(false);
@@ -42,7 +44,7 @@ const profileError = ref('');
 
 const familyForm = reactive({
   name: auth.family?.name ?? '',
-  timezone: auth.family?.timezone ?? 'Asia/Shanghai',
+  timezone: auth.family?.timezone ?? DEFAULT_TIMEZONE,
 });
 const familySaving = ref(false);
 const familyError = ref('');
@@ -86,8 +88,22 @@ onMounted(async () => {
   await dict.loadMembers();
   profileNickname.value = auth.user?.nickname ?? '';
   familyForm.name = auth.family?.name ?? '';
-  familyForm.timezone = auth.family?.timezone ?? 'Asia/Shanghai';
+  familyForm.timezone = auth.family?.timezone ?? DEFAULT_TIMEZONE;
 });
+
+async function handleGainColor(value: GainColor) {
+  if (colorSaving.value || value === gainColor.value) return;
+  colorSaving.value = true;
+  try {
+    const { preferences } = await updateMyPreferences({ gainColor: value });
+    auth.setPreferences(preferences);
+    ui.showToast(t('preferences.gainSaved'), 'success');
+  } catch (error) {
+    ui.showToast(error instanceof ApiError ? error.message : t('common.saveFailed'), 'error');
+  } finally {
+    colorSaving.value = false;
+  }
+}
 
 async function handleSaveProfile() {
   profileError.value = '';
@@ -214,24 +230,23 @@ async function handleLogout() {
             </el-form-item>
 
             <el-form-item :label="t('settings.timezoneLabel')">
-              <el-select
+              <el-select-v2
                 v-model="familyForm.timezone"
                 :disabled="!auth.isAdmin"
+                :options="timezones"
                 filterable
-                style="width: 100%"
+              />
+            </el-form-item>
+
+            <el-form-item :label="t('preferences.currency')">
+              <el-input
+                :model-value="currencyLabel(auth.family?.currency ?? DEFAULT_CURRENCY, locale)"
+                readonly
               >
-                <el-option
-                  v-if="!commonTimezones.includes(familyForm.timezone)"
-                  :label="familyForm.timezone"
-                  :value="familyForm.timezone"
-                />
-                <el-option
-                  v-for="tz in commonTimezones"
-                  :key="tz"
-                  :label="tz"
-                  :value="tz"
-                />
-              </el-select>
+                <template #suffix>
+                  <span class="field-hint">{{ t('common.readOnly') }}</span>
+                </template>
+              </el-input>
             </el-form-item>
 
             <el-button
@@ -330,15 +345,48 @@ async function handleLogout() {
         </div>
       </el-card>
 
-      <!-- Display Language -->
+      <!-- Display Preferences -->
       <el-card shadow="never">
         <template #header>
-          <h2 class="section-title">{{ t('settings.languageTitle') }}</h2>
+          <h2 class="section-title">{{ t('preferences.display') }}</h2>
         </template>
 
-        <div class="row-between">
-          <p class="field-hint">{{ t('settings.languageHint') }}</p>
+        <div class="row-between row-wrap">
+          <span>{{ t('settings.languageTitle') }}</span>
           <LanguageToggle />
+        </div>
+
+        <div class="color-section stack-sm">
+          <div>
+            <span id="investment-colors">{{ t('preferences.gainColor') }}</span>
+            <p class="field-hint">{{ t('preferences.gainHint') }}</p>
+          </div>
+          <div
+            class="color-options"
+            role="group"
+            aria-labelledby="investment-colors"
+            :aria-busy="colorSaving"
+          >
+            <button
+              v-for="option in GAIN_COLORS"
+              :key="option"
+              type="button"
+              class="color-option"
+              :class="option"
+              :aria-pressed="gainColor === option"
+              :disabled="colorSaving"
+              @click="handleGainColor(option)"
+            >
+              <span class="option-title">
+                {{ t(option === 'red-up' ? 'preferences.redUp' : 'preferences.greenUp') }}
+                <Check v-if="gainColor === option" :size="16" aria-hidden="true" />
+              </span>
+              <span class="color-sample mono" aria-hidden="true">
+                <span class="profit">+2.50%</span>
+                <span class="loss">−1.20%</span>
+              </span>
+            </button>
+          </div>
         </div>
       </el-card>
     </div>
@@ -415,8 +463,67 @@ async function handleLogout() {
 
 .settings-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
+}
+
+.color-section {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.color-section p {
+  margin: 0.25rem 0 0;
+}
+
+.color-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+  gap: 0.6rem;
+}
+
+.color-option {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  text-align: left;
+  font-size: 13px;
+}
+
+.color-option[aria-pressed="true"] {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.option-title,
+.color-sample {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.option-title {
+  justify-content: space-between;
+}
+
+.option-title svg {
+  flex-shrink: 0;
+}
+
+.red-up .profit,
+.green-up .loss {
+  color: var(--color-rose);
+}
+
+.red-up .loss,
+.green-up .profit {
+  color: var(--color-emerald);
 }
 
 @media (min-width: 1024px) {

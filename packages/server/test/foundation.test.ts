@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z as zod } from 'zod';
 import { eq } from 'drizzle-orm';
 import { parseEnv } from '../src/config/env';
-import { createDatabase } from '../src/db/client';
+import { createDatabase, resolveMigrationsFolder } from '../src/db/client';
 import {
   categories,
   families,
@@ -85,6 +85,63 @@ describe('env config', () => {
 });
 
 describe('database layer & schema constraints', () => {
+  it('upgrades a v1.0 file without losing financial records or user preferences', () => {
+    const dir = makeTempDir('family-finance-upgrade-');
+    const databasePath = path.join(dir, 'ledger.db');
+    const migrations = resolveMigrationsFolder();
+    const journal = JSON.parse(fs.readFileSync(path.join(migrations, 'meta/_journal.json'), 'utf8'));
+    // Build the original schema using the published migration and its actual timestamp.
+    const first = journal.entries[0];
+    fs.mkdirSync(path.join(dir, 'meta'));
+    fs.writeFileSync(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries: [first] }));
+    fs.copyFileSync(path.join(migrations, `${first.tag}.sql`), path.join(dir, `${first.tag}.sql`));
+    const legacy = createDatabase({ databasePath, migrationsFolder: dir });
+    const records = (client: typeof legacy) => ({
+      holdings: client.db.select().from(holdings).orderBy(holdings.id).all(),
+      events: client.db.select().from(holdingEvents).orderBy(holdingEvents.id).all(),
+      transactions: client.db.select().from(transactions).all(),
+    });
+    let before: ReturnType<typeof records>;
+    try {
+      legacy.sqlite.exec(`
+        INSERT INTO families VALUES ('f', 1, 'Family', 'Asia/Shanghai', '2026-01-01', '2026-01-01');
+        INSERT INTO users VALUES ('u', 'f', 'test@example.org', 'hash', 'Admin', 'admin', 'active', '2026-01-01', NULL);
+        INSERT INTO categories VALUES ('c', 'f', 'expense', 'Food', 1, 0, 1);
+        INSERT INTO institutions VALUES ('i', 'f', 'Bank', 0, 1);
+        INSERT INTO user_preferences VALUES ('u', 'c', NULL, 'i');
+        INSERT INTO transactions VALUES
+          ('t', 'f', 'expense', 678, 'c', '2026-01-01', '2026-01-01T12:00:00', '', 'u', 'u', 1, NULL, '2026-01-01', '2026-01-01');
+        INSERT INTO holdings VALUES
+          ('a', 'f', 'Fund', 'i', 'fund', 'u', '2026-01-01', NULL, 'note', 'u', 'u', 2, NULL, '2026-01-01', '2026-01-05'),
+          ('b', 'f', 'Cash', 'i', 'demand', 'u', '2026-01-01', NULL, '', 'u', 'u', 1, '2026-01-06', '2026-01-01', '2026-01-06');
+        INSERT INTO holding_events VALUES
+          ('ea', 'a', 'buy_initial', 12345, '2026-01-01', 1, 'u', 1, NULL, '2026-01-01', '2026-01-01'),
+          ('ev', 'a', 'valuation', 12500, '2026-01-02', 2, 'u', 3, '2026-01-05', '2026-01-02', '2026-01-05'),
+          ('eb', 'b', 'buy_initial', 789, '2026-01-01', 1, 'u', 1, NULL, '2026-01-01', '2026-01-01');
+      `);
+      before = records(legacy);
+    } finally {
+      legacy.close();
+    }
+
+    const upgraded = createDatabase({ databasePath });
+    try {
+      expect(records(upgraded)).toEqual(before);
+      expect(upgraded.db.select().from(families).get()?.currency).toBe('CNY');
+      expect(upgraded.db.select().from(userPreferences).get()).toMatchObject({
+        gainColor: 'red-up',
+        lastExpenseCategoryId: 'c',
+        lastInstitutionId: 'i',
+      });
+      expect(upgraded.sqlite.pragma('foreign_key_check')).toEqual([]);
+      expect(upgraded.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(() => upgraded.sqlite.exec("UPDATE holdings SET type='invalid'")).toThrow();
+      upgraded.sqlite.exec("UPDATE holdings SET type='etf' WHERE id='a'");
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it('migrates all 11 tables on :memory: and enforces WAL/PRAGMAs on file database', () => {
     const memoryClient = createDatabase({ databasePath: ':memory:' });
     try {

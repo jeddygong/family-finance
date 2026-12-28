@@ -1,4 +1,6 @@
 import {
+  MAX_HOLDING_NAME_LENGTH,
+  MAX_INSTITUTION_NAME_LENGTH,
   MESSAGES,
   addDays,
   dayTitle as zhDayTitle,
@@ -9,7 +11,7 @@ import {
   type TransactionType,
 } from '@family-finance/shared';
 import { isDemo } from '../demo-mode';
-import { useI18n } from './index';
+import { useI18n, type Locale } from './index';
 
 const CATEGORY_EN_MAP: Record<string, string> = {
   餐饮: 'Dining',
@@ -36,6 +38,17 @@ const INSTITUTION_EN_MAP: Record<string, string> = {
   晨光银行: 'Morningstar Bank',
 };
 
+const HOLDING_LABELS: Record<HoldingType, Record<Locale, string>> = {
+  demand: { en: 'Cash & Savings', 'zh-CN': '现金及储蓄' },
+  fixed: { en: 'Fixed Deposit', 'zh-CN': '定期存款' },
+  money_market: { en: 'Money Market Fund', 'zh-CN': '货币基金' },
+  fund: { en: 'Mutual Fund', 'zh-CN': '基金' },
+  stock: { en: 'Stock', 'zh-CN': '股票' },
+  etf: { en: 'ETF', 'zh-CN': 'ETF' },
+  bond: { en: 'Bond', 'zh-CN': '债券' },
+  other: { en: 'Other', 'zh-CN': '其他' },
+};
+
 const DEMO_TEXT_EN_MAP: Record<string, string> = {
   晨光演示账本: 'Morningstar Demo Ledger',
   小禾: 'Alex',
@@ -59,7 +72,10 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.amountRequired]: 'Please enter an amount',
   [MESSAGES.amountPositive]: 'Amount must be greater than 0',
   [MESSAGES.amountScale]: 'Amount can have at most 2 decimal places',
+  [MESSAGES.amountWhole]: 'Enter a whole amount for this currency',
+  [MESSAGES.amountFormat]: 'Use a decimal point, for example 12.50',
   [MESSAGES.amountMax]: 'Amount cannot exceed 99,999,999.99',
+  [MESSAGES.amountWholeMax]: 'Amount cannot exceed 99,999,999',
   [MESSAGES.categoryRequired]: 'Please select a category',
   [MESSAGES.categoryNameRequired]: 'Please enter a category name',
   [MESSAGES.categoryNameLength]: 'Category name must be 1–8 characters',
@@ -75,11 +91,19 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.sessionExpiredOnSave]: 'Session expired. Please sign in again before saving.',
   [MESSAGES.inviteInvalid]: 'Invite link has expired. Ask an admin to generate a new one.',
   [MESSAGES.holdingNameRequired]: 'Please enter a product name',
-  [MESSAGES.holdingNameMax]: 'Product name cannot exceed 20 characters',
+  [MESSAGES.holdingNameMax]: `Product name cannot exceed ${MAX_HOLDING_NAME_LENGTH} characters`,
+  [`机构名称需为 1–${MAX_INSTITUTION_NAME_LENGTH} 个字`]:
+    `Institution name must be 1–${MAX_INSTITUTION_NAME_LENGTH} characters`,
+  '请选择理财机构': 'Select an institution',
+  '这个理财机构已经存在': 'This institution already exists',
+  '理财机构不存在': 'Institution not found',
+  '该机构下还有理财产品，不能删除': 'Cannot delete an institution with existing holdings',
+  '请选择持有人': 'Select an owner',
   [MESSAGES.holdingBuyDateFuture]: 'Buy date cannot be in the future',
   [MESSAGES.holdingMaturityRequired]: 'Maturity date is required for fixed-term products',
   [MESSAGES.holdingMaturityOrder]: 'Maturity date must be after the first buy date',
   [MESSAGES.holdingValuationRange]: 'Market value must be between 0 and 99,999,999.99 (max 2 decimals)',
+  [MESSAGES.holdingWholeValuationRange]: 'Enter a whole market value between 0 and 99,999,999',
   [MESSAGES.holdingEventDateFuture]: 'Event date cannot be in the future',
   [MESSAGES.holdingEventDateBeforeInitial]: 'Event date cannot be before the first buy date',
   [MESSAGES.holdingRedeemExceedsMarket]: 'Redemption exceeds current market value. Update valuation first.',
@@ -88,6 +112,18 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.holdingBackdatedBeforeValuationHint]:
     'A later valuation exists; this backdated entry will not change the current market value.',
   [MESSAGES.holdingValuationStaleBadge]: 'Valuation stale >30d',
+  'CSV 引号未闭合': 'Unclosed quotation mark in CSV',
+  'CSV 格式无法解析': 'Unable to parse CSV',
+  'CSV 文件为空': 'The CSV file is empty',
+  'CSV 导入校验失败': 'CSV validation failed',
+  'CSV 表头不匹配，请使用 7 列或 8 列的中文或英文表头':
+    'Use the English or Chinese CSV header with 7 or 8 columns',
+  '缺少记录编号': 'Missing record ID',
+  '日期格式不合法': 'Use YYYY-MM-DD for the date',
+  '不能导入未来日期的记录': 'Dates cannot be in the future',
+  '时间格式不合法': 'Use HH:mm or HH:mm:ss for the time',
+  '类型必须为「收入」「支出」「Income」或「Expense」': 'Use Income or Expense for the type',
+  '上传文件不能超过 5MB': 'CSV file cannot exceed 5 MB',
 };
 
 const EN_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -110,7 +146,13 @@ const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function localizeMessage(msg: string): string {
   const { locale } = useI18n();
   if (locale.value === 'zh-CN') return msg;
-  return SHARED_MESSAGES_EN[msg] ?? msg;
+  const row = msg.match(/^第 (\d+) 行：(.+)$/);
+  if (!row) return SHARED_MESSAGES_EN[msg] ?? msg;
+  const reason = row[2]!;
+  const translated = SHARED_MESSAGES_EN[reason] ?? reason
+    .replace(/^列数不正确，期望 (\d+) 列，实际 (\d+) 列$/, 'Expected $1 columns, found $2')
+    .replace(/^单次最多导入 (\d+) 行记录$/, 'Import up to $1 rows at a time');
+  return `Row ${row[1]} — ${translated}`;
 }
 
 export function txTypeLabel(type: TransactionType): string {
@@ -121,14 +163,7 @@ export function txTypeLabel(type: TransactionType): string {
 
 export function holdingTypeLabel(type: HoldingType): string {
   const { locale } = useI18n();
-  if (locale.value === 'zh-CN') {
-    if (type === 'demand') return '活期类';
-    if (type === 'fixed') return '定期类';
-    return '基金';
-  }
-  if (type === 'demand') return 'Flexible';
-  if (type === 'fixed') return 'Fixed Term';
-  return 'Fund';
+  return HOLDING_LABELS[type][locale.value];
 }
 
 export function holdingEventLabel(type: HoldingEventType): string {

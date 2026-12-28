@@ -1,4 +1,4 @@
-import type { HoldingType, PresetCategoryDefinition, PresetInstitutionDefinition, TransactionType } from './types';
+import type { PresetCategoryDefinition, PresetInstitutionDefinition, TransactionType } from './types';
 
 export const MAX_CENTS = 9_999_999_999;
 export const UNDO_MS = 5_000;
@@ -7,9 +7,9 @@ export const MAX_NOTE_LENGTH = 50;
 export const MIN_CATEGORY_NAME_LENGTH = 1;
 export const MAX_CATEGORY_NAME_LENGTH = 8;
 export const MIN_HOLDING_NAME_LENGTH = 1;
-export const MAX_HOLDING_NAME_LENGTH = 20;
+export const MAX_HOLDING_NAME_LENGTH = 100;
 export const MIN_INSTITUTION_NAME_LENGTH = 1;
-export const MAX_INSTITUTION_NAME_LENGTH = 12;
+export const MAX_INSTITUTION_NAME_LENGTH = 64;
 export const MIN_FAMILY_NAME_LENGTH = 1;
 export const MAX_FAMILY_NAME_LENGTH = 20;
 export const MIN_NICKNAME_LENGTH = 1;
@@ -22,8 +22,22 @@ export const MAX_CSV_IMPORT_ROWS = 10_000;
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 export const DEFAULT_FAMILY_NAME = '我们的家';
 
+// Storage stays in hundredths. Only currencies with zero or two decimal places are supported.
+export const CURRENCY_CODES = [
+  'CNY', 'USD', 'EUR', 'GBP', 'HKD', 'TWD', 'JPY', 'KRW', 'SGD', 'CAD', 'AUD', 'NZD',
+  'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON', 'TRY', 'UAH', 'INR', 'IDR',
+  'MYR', 'PHP', 'THB', 'VND', 'BRL', 'MXN', 'ZAR', 'AED', 'SAR', 'ILS', 'RUB',
+] as const;
+export type CurrencyCode = (typeof CURRENCY_CODES)[number];
+export const DEFAULT_CURRENCY = 'CNY';
+export const GAIN_COLORS = ['red-up', 'green-up'] as const;
+export type GainColor = (typeof GAIN_COLORS)[number];
+export const DEFAULT_GAIN_COLOR = 'red-up';
+
 export const TRANSACTION_TYPES: readonly TransactionType[] = ['expense', 'income'];
-export const HOLDING_TYPES: readonly HoldingType[] = ['demand', 'fixed', 'fund'];
+export const HOLDING_TYPES = [
+  'demand', 'fixed', 'money_market', 'fund', 'stock', 'etf', 'bond', 'other',
+] as const;
 
 export const PRESET_CATEGORIES: readonly PresetCategoryDefinition[] = [
   { slug: 'expense-food', type: 'expense', name: '餐饮', sort: 1 },
@@ -48,11 +62,34 @@ export const PRESET_INSTITUTIONS: readonly PresetInstitutionDefinition[] = [
   { slug: 'inst-icbc', name: '工商银行', sort: 3 },
 ];
 
+export const INSTITUTION_PRESET_KEYS = ['none', 'CN', 'US', 'GB', 'HK', 'TW'] as const;
+export type InstitutionPreset = (typeof INSTITUTION_PRESET_KEYS)[number];
+
+function institutionList(region: string, ...names: string[]): PresetInstitutionDefinition[] {
+  return names.map((name, index) => ({
+    slug: `inst-${region}-${index + 1}`,
+    name,
+    sort: index + 1,
+  }));
+}
+
+export const INSTITUTION_PRESETS: Record<InstitutionPreset, readonly PresetInstitutionDefinition[]> = {
+  none: [],
+  CN: PRESET_INSTITUTIONS,
+  US: institutionList('us', 'Chase', 'Fidelity', 'Vanguard'),
+  GB: institutionList('gb', 'Barclays', 'HSBC UK', 'Vanguard'),
+  HK: institutionList('hk', 'HSBC Hong Kong', 'Hang Seng Bank', 'BOC Hong Kong'),
+  TW: institutionList('tw', 'CTBC Bank', 'Cathay United Bank', 'E.SUN Bank'),
+};
+
 export const MESSAGES = {
   amountRequired: '请输入金额',
   amountPositive: '金额需大于 0',
   amountScale: '金额最多保留两位小数',
+  amountWhole: '该币种的金额必须为整数',
+  amountFormat: '请使用小数点输入金额，例如 12.50',
   amountMax: '单笔金额不能超过 99,999,999.99',
+  amountWholeMax: '单笔金额不能超过 99,999,999',
   categoryRequired: '请选择分类',
   categoryNameRequired: '请输入分类名称',
   categoryNameLength: '分类名称需为 1–8 个字',
@@ -68,11 +105,12 @@ export const MESSAGES = {
   sessionExpiredOnSave: '登录已过期，请重新登录后再保存',
   inviteInvalid: '邀请链接已失效，请联系管理员重新生成',
   holdingNameRequired: '请输入产品名称',
-  holdingNameMax: '产品名称最多 20 字',
+  holdingNameMax: `产品名称最多 ${MAX_HOLDING_NAME_LENGTH} 字`,
   holdingBuyDateFuture: '买入日期不能晚于今天',
   holdingMaturityRequired: '定期类需要填写到期日',
   holdingMaturityOrder: '到期日需晚于首次买入日期',
   holdingValuationRange: '市值需为 0 到 99,999,999.99 之间的金额，最多两位小数',
+  holdingWholeValuationRange: '市值需为 0 到 99,999,999 之间的整数',
   holdingEventDateFuture: '日期不能晚于今天',
   holdingEventDateBeforeInitial: '日期不能早于首次买入日期',
   holdingRedeemExceedsMarket: '赎回金额超过当前市值，请先更新市值',

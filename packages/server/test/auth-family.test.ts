@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { MESSAGES, PRESET_CATEGORIES, PRESET_INSTITUTIONS } from '@family-finance/shared';
+import { INSTITUTION_PRESETS, MESSAGES, PRESET_CATEGORIES, PRESET_INSTITUTIONS } from '@family-finance/shared';
 import { createTestApp, TEST_ORIGIN } from './helpers/create-test-app';
 import { createSessionClient, setupAdminAndMember } from './helpers/api-client';
 
@@ -58,7 +58,8 @@ describe('auth & family modules', () => {
     expect(guest.cookieHeader).toBeTruthy();
 
     const setupBody = setupRes.json();
-    expect(setupBody.family).toMatchObject({ name: '温暖小家', timezone: 'Asia/Shanghai' });
+    expect(setupBody.family).toMatchObject({ name: '温暖小家', timezone: 'Asia/Shanghai', currency: 'CNY' });
+    expect(setupBody.preferences.gainColor).toBe('red-up');
     expect(setupBody.user).toMatchObject({
       email: 'admin@example.com',
       nickname: '家长',
@@ -94,6 +95,54 @@ describe('auth & family modules', () => {
     });
     expect(secondSetup.statusCode).toBe(409);
     expect(secondSetup.json().code).toBe('VERSION_CONFLICT');
+  });
+
+  it('sets the currency and institution preset independently at setup only', async () => {
+    const admin = createSessionClient(await makeApp());
+    const setup = {
+      familyName: 'Home',
+      nickname: 'Alex',
+      email: 'alex@example.com',
+      password: 'Password123!',
+      timezone: 'America/New_York',
+      currency: 'EUR',
+      institutionPreset: 'US',
+    };
+    expect((await admin.post('/api/setup', { ...setup, currency: 'XXX' })).statusCode).toBe(400);
+    expect((await admin.post('/api/setup', { ...setup, institutionPreset: 'unknown' })).statusCode).toBe(400);
+    const result = await admin.post('/api/setup', setup);
+    expect(result.statusCode).toBe(201);
+    expect(result.json().family.currency).toBe('EUR');
+    const institutions = (await admin.get('/api/institutions')).json().items;
+    expect(institutions.map((item: { name: string }) => item.name)).toEqual(
+      INSTITUTION_PRESETS.US.map((item) => item.name),
+    );
+    expect((await admin.patch('/api/family', { name: 'Other', currency: 'USD' })).statusCode).toBe(400);
+    const renamed = await admin.patch('/api/family', { name: 'New Home' });
+    expect(renamed.json().family).toMatchObject({ name: 'New Home', currency: 'EUR' });
+    expect((await admin.get('/api/bootstrap')).json().family.currency).toBe('EUR');
+    expect((await admin.get('/api/family')).json().family.currency).toBe('EUR');
+  });
+
+  it('saves gain colors per member without overwriting their recent choices', async () => {
+    const app = await makeApp();
+    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const route = '/api/me/preferences';
+    const choice = { gainColor: 'green-up' };
+    expect((await createSessionClient(app).patch(route, choice)).statusCode).toBe(401);
+    expect((await member.patch(route, { gainColor: 'other' })).statusCode).toBe(400);
+    const institutionId = institutions[0]!.id;
+    await member.post('/api/holdings', { name: 'Cash', institutionId, initialAmount: '5' });
+    const saved = await member.patch(route, choice);
+    expect(saved.json().preferences).toMatchObject({ ...choice, lastInstitutionId: institutionId });
+    expect((await member.get('/api/bootstrap')).json().preferences.gainColor).toBe('green-up');
+    expect((await admin.get('/api/family')).json().preferences.gainColor).toBe('red-up');
+    await member.post('/api/auth/logout');
+    const login = await member.post('/api/auth/login', {
+      email: 'member@example.com',
+      password: 'MemberPass123!',
+    });
+    expect(login.json().preferences).toMatchObject(choice);
   });
 
   it('TF2: invite link is single-use, valid for 7 days, revocable, and creates member role', async () => {

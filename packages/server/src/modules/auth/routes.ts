@@ -78,6 +78,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.patch(
+    '/api/me/preferences',
+    { preHandler: requireAuthPreHandler },
+    async (request) => {
+      const auth = requireAuth(request);
+      return authService.updateMyPreferences(app.dbClient, auth, request.body);
+    },
+  );
+
   app.post(
     '/api/me/password',
     { preHandler: requireAuthPreHandler },

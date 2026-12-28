@@ -10,15 +10,16 @@ import {
   validateHoldingDraft,
   type FieldError,
   type HoldingDraft,
-  type HoldingType,
 } from '@family-finance/shared';
 import { ApiError, mapFieldErrors } from '../../api/client';
 import { createHolding } from '../../api/holdings';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import HoldingTypeSelect from '../../components/business/HoldingTypeSelect.vue';
+import InstitutionCreateForm from '../../components/business/InstitutionCreateForm.vue';
+import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
-  holdingTypeLabel,
   institutionLabel,
   localizeMessage,
 } from '../../i18n/domain';
@@ -31,18 +32,13 @@ const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode } = useMoney();
 
 const loading = ref(true);
 const submitting = ref(false);
 const errorSummary = ref('');
 const allErrors = ref<FieldError[]>([]);
 const fieldErrorMap = ref<Record<string, string>>({});
-
-const typeOptions = computed(() => [
-  { label: holdingTypeLabel('demand'), value: 'demand' },
-  { label: holdingTypeLabel('fixed'), value: 'fixed' },
-  { label: holdingTypeLabel('fund'), value: 'fund' },
-]);
 
 const form = reactive<HoldingDraft>({
   name: '',
@@ -86,6 +82,7 @@ async function handleSubmit() {
 
   const localErrors = validateHoldingDraft(form, {
     today: auth.today,
+    currency: currencyCode.value,
     institutionIds: new Set(dict.institutions.map((item) => item.id)),
     memberIds: new Set(dict.activeMembers.map((item) => item.id)),
   });
@@ -145,17 +142,17 @@ async function handleSubmit() {
     <el-card shadow="never">
       <el-skeleton v-if="loading" :rows="6" animated />
 
+      <InstitutionCreateForm
+        v-else-if="!errorSummary && !dict.institutions.length"
+        first-holding
+        @created="form.institutionId = $event"
+      />
       <div v-else class="stack-md">
         <FieldErrors :summary="errorSummary" :errors="allErrors" />
 
         <el-form label-position="top" @submit.prevent="handleSubmit">
           <el-form-item :label="t('holdingCreate.typeLabel')">
-            <el-segmented
-              v-model="form.type"
-              :options="typeOptions"
-              block
-              @change="(val) => (form.type = val as HoldingType)"
-            />
+            <HoldingTypeSelect v-model="form.type" />
           </el-form-item>
 
           <el-form-item
@@ -170,11 +167,11 @@ async function handleSubmit() {
             <el-input
               v-model="form.initialAmount"
               size="large"
-              inputmode="decimal"
-              placeholder="0.00"
+              :inputmode="amountInputMode"
+              :placeholder="amountPlaceholder"
               class="mono big-amount-el"
             >
-              <template #prefix><span class="mono big-currency">¥</span></template>
+              <template #prefix><span class="mono big-currency">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
 
@@ -281,11 +278,11 @@ async function handleSubmit() {
             >
               <el-input
                 v-model="form.initialValuation"
-                inputmode="decimal"
+                :inputmode="amountInputMode"
                 :placeholder="t('holdingCreate.initialValPlaceholder')"
                 class="mono"
               >
-                <template #prefix><span class="mono">¥</span></template>
+                <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
               </el-input>
             </el-form-item>
           </div>

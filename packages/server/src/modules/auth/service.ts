@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_TIMEZONE,
+  INSTITUTION_PRESETS,
   MESSAGES,
   PRESET_CATEGORIES,
-  PRESET_INSTITUTIONS,
   familyInitInputSchema,
+  gainColorSchema,
   inviteAcceptInputSchema,
   todayInTimeZone,
 } from '@family-finance/shared';
@@ -32,6 +33,7 @@ import {
   nicknameSchema,
   passwordSchema,
   serializeFamily,
+  serializePreferences,
   serializeUser,
 } from '../common';
 import * as authRepo from './repository';
@@ -48,6 +50,8 @@ const resetPasswordConfirmSchema = zod.object({
 const updateProfileSchema = zod.object({
   nickname: nicknameSchema,
 });
+
+const updatePreferencesSchema = zod.object({ gainColor: gainColorSchema }).strict();
 
 const changePasswordSchema = zod.object({
   currentPassword: zod.string().min(1, { message: '请输入原密码' }),
@@ -130,6 +134,7 @@ export async function setupFamily(
         singletonKey: 1,
         name: parsed.familyName,
         timezone: parsed.timezone,
+        currency: parsed.currency,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
@@ -149,7 +154,7 @@ export async function setupFamily(
 
       authRepo.insertInstitutions(
         tx,
-        PRESET_INSTITUTIONS.map((item) => ({
+        INSTITUTION_PRESETS[parsed.institutionPreset].map((item) => ({
           id: randomUUID(),
           familyId,
           name: item.name,
@@ -501,6 +506,16 @@ export function updateMyProfile(
       user: serializeUser(updated),
     };
   });
+}
+
+export function updateMyPreferences(
+  dbClient: DatabaseClient,
+  authContext: AuthContext,
+  input: unknown,
+) {
+  const { gainColor } = parseOrThrow(updatePreferencesSchema, input);
+  const prefs = authRepo.upsertGainColor(dbClient.db, authContext.user.id, gainColor);
+  return { preferences: serializePreferences(prefs) };
 }
 
 export async function changeMyPassword(

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watchEffect } from 'vue';
+import { DEFAULT_GAIN_COLOR } from '@family-finance/shared';
 import { useRoute } from 'vue-router';
 import AppShell from './components/layout/AppShell.vue';
 import LanguageToggle from './components/common/LanguageToggle.vue';
@@ -12,6 +13,10 @@ import { useAuthStore } from './stores/auth';
 const route = useRoute();
 const auth = useAuthStore();
 const { elLocale, t } = useI18n();
+
+watchEffect(() => {
+  document.documentElement.dataset.gainColor = auth.preferences?.gainColor ?? DEFAULT_GAIN_COLOR;
+});
 
 const isAuthLayout = computed(() => route.meta.layout === 'auth');
 const canRenderAppShell = computed(

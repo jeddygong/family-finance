@@ -224,6 +224,7 @@ export function createTransaction(
       },
       {
         today,
+        currency: family.currency,
         categories: familyCategories,
       },
     );
@@ -287,12 +288,12 @@ export function updateTransaction(
       throw new ForbiddenError('无权修改他人记录');
     }
 
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const { familyCategories, usersById } = buildLookupContext(tx, authContext.user.familyId);
 
     const nextType = parsed.type ?? existing.type;
     const nextAmount =
-      parsed.amount !== undefined ? parsed.amount : centsToDecimalString(existing.amountCents);
+      parsed.amount ?? centsToDecimalString(existing.amountCents, family.currency);
     const nextCategoryId = parsed.categoryId ?? existing.categoryId;
     const nextDate = parsed.occurredOn ?? parsed.date ?? existing.occurredOn;
     const nextNote = parsed.note !== undefined ? parsed.note : existing.note;
@@ -307,6 +308,7 @@ export function updateTransaction(
       },
       {
         today,
+        currency: family.currency,
         categories: familyCategories,
         originalCategoryId: existing.categoryId,
       },

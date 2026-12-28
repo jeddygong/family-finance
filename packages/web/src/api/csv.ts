@@ -1,6 +1,11 @@
 import { apiRequest } from './client';
+import type { Locale } from '../i18n';
 
-export const CSV_EXPORT_URL = '/api/transactions/export.csv';
+export function csvExportUrl(locale: Locale): string {
+  const url = '/api/transactions/export.csv';
+  return locale === 'en' ? url + '?locale=en' : url;
+}
+
 export const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export interface CsvImportResult {

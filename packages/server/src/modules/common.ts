@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  DEFAULT_GAIN_COLOR,
   MAX_NICKNAME_LENGTH,
   MAX_PASSWORD_LENGTH,
   MIN_NICKNAME_LENGTH,
@@ -80,6 +81,7 @@ export function serializeFamily(family: FamilyRow) {
     id: family.id,
     name: family.name,
     timezone: family.timezone,
+    currency: family.currency,
   };
 }
 
@@ -109,6 +111,7 @@ export function serializeMember(
 
 export function serializePreferences(prefs: UserPreferencesRow | undefined) {
   return {
+    gainColor: prefs?.gainColor ?? DEFAULT_GAIN_COLOR,
     lastExpenseCategoryId: prefs?.lastExpenseCategoryId ?? null,
     lastIncomeCategoryId: prefs?.lastIncomeCategoryId ?? null,
     lastInstitutionId: prefs?.lastInstitutionId ?? null,

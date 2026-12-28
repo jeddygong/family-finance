@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { DEFAULT_TIMEZONE, todayInTimeZone } from '@family-finance/shared';
+import { DEFAULT_GAIN_COLOR, DEFAULT_TIMEZONE, todayInTimeZone } from '@family-finance/shared';
 import {
   acceptInviteToken,
   fetchBootstrap,
@@ -9,6 +9,7 @@ import {
   setupFamily,
   type AuthSessionResponse,
   type FamilyInfo,
+  type FamilySetupInput,
   type UserPreferences,
   type UserProfile,
 } from '../api/auth';
@@ -50,13 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
     today.value = data.today;
   }
 
-  async function setup(payload: {
-    familyName: string;
-    timezone: string;
-    nickname: string;
-    email: string;
-    password: string;
-  }): Promise<AuthSessionResponse> {
+  async function setup(payload: FamilySetupInput): Promise<AuthSessionResponse> {
     const data = await setupFamily(payload);
     applySession(data);
     return data;
@@ -104,12 +99,17 @@ export const useAuthStore = defineStore('auth', () => {
     preferences.value = nextPreferences;
   }
 
-  function patchLastCategory(type: 'expense' | 'income', categoryId: string): void {
-    const current = preferences.value ?? {
+  function currentPreferences(): UserPreferences {
+    return preferences.value ?? {
+      gainColor: DEFAULT_GAIN_COLOR,
       lastExpenseCategoryId: null,
       lastIncomeCategoryId: null,
       lastInstitutionId: null,
     };
+  }
+
+  function patchLastCategory(type: 'expense' | 'income', categoryId: string): void {
+    const current = currentPreferences();
     preferences.value =
       type === 'expense'
         ? { ...current, lastExpenseCategoryId: categoryId }
@@ -117,12 +117,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function patchLastInstitution(institutionId: string): void {
-    const current = preferences.value ?? {
-      lastExpenseCategoryId: null,
-      lastIncomeCategoryId: null,
-      lastInstitutionId: null,
-    };
-    preferences.value = { ...current, lastInstitutionId: institutionId };
+    preferences.value = { ...currentPreferences(), lastInstitutionId: institutionId };
   }
 
   return {

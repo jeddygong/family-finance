@@ -1,51 +1,58 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { DEFAULT_TIMEZONE, familyInitInputSchema } from '@family-finance/shared';
+import {
+  CURRENCY_CODES,
+  DEFAULT_TIMEZONE,
+  INSTITUTION_PRESET_KEYS,
+  INSTITUTION_PRESETS,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  familyInitInputSchema,
+  type InstitutionPreset,
+} from '@family-finance/shared';
 import { ApiError, mapFieldErrors } from '../../api/client';
 import BrandLogo from '../../components/common/BrandLogo.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { useI18n } from '../../i18n';
+import { institutionLabel } from '../../i18n/domain';
+import { currencyLabel, timeZoneOptions } from '../../i18n/preferences';
 import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 
 const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
-const { isZh, t } = useI18n();
-
-const commonTimezones = computed(() =>
-  isZh.value
-    ? [
-        { value: 'Asia/Shanghai', label: '中国标准时间 (Asia/Shanghai)' },
-        { value: 'Asia/Hong_Kong', label: '香港时间 (Asia/Hong_Kong)' },
-        { value: 'Asia/Taipei', label: '台北时间 (Asia/Taipei)' },
-        { value: 'Asia/Tokyo', label: '东京时间 (Asia/Tokyo)' },
-        { value: 'Asia/Singapore', label: '新加坡时间 (Asia/Singapore)' },
-        { value: 'America/Los_Angeles', label: '太平洋时间 (America/Los_Angeles)' },
-        { value: 'America/New_York', label: '美东时间 (America/New_York)' },
-        { value: 'Europe/London', label: '伦敦时间 (Europe/London)' },
-      ]
-    : [
-        { value: 'Asia/Shanghai', label: 'China Standard Time (Asia/Shanghai)' },
-        { value: 'Asia/Hong_Kong', label: 'Hong Kong (Asia/Hong_Kong)' },
-        { value: 'Asia/Taipei', label: 'Taipei (Asia/Taipei)' },
-        { value: 'Asia/Tokyo', label: 'Tokyo (Asia/Tokyo)' },
-        { value: 'Asia/Singapore', label: 'Singapore (Asia/Singapore)' },
-        { value: 'America/Los_Angeles', label: 'Pacific Time (America/Los_Angeles)' },
-        { value: 'America/New_York', label: 'Eastern Time (America/New_York)' },
-        { value: 'Europe/London', label: 'London (Europe/London)' },
-      ],
-);
+const { locale, t } = useI18n();
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIMEZONE;
 
 const form = reactive({
   familyName: '',
-  timezone: DEFAULT_TIMEZONE,
+  timezone: browserTimeZone,
+  currency: '',
+  institutionPreset: 'none' as InstitutionPreset,
   nickname: '',
   email: '',
   password: '',
   confirmPassword: '',
 });
+
+const timezones = computed(() => timeZoneOptions(browserTimeZone, locale.value));
+const currencies = computed(() =>
+  CURRENCY_CODES.map((code) => ({ value: code, label: currencyLabel(code, locale.value) })),
+);
+const presets = computed(() => {
+  const regions = Intl.DisplayNames && new Intl.DisplayNames(locale.value, { type: 'region' });
+  return INSTITUTION_PRESET_KEYS.map((value) => ({
+    value,
+    label: value === 'none' ? t('preferences.noPreset') : regions?.of(value) ?? value,
+  }));
+});
+const presetHint = computed(() =>
+  INSTITUTION_PRESETS[form.institutionPreset]
+    .map(({ name }) => institutionLabel(name))
+    .join(' · ') || t('preferences.noPresetHint'),
+);
 
 const submitting = ref(false);
 const errorSummary = ref('');
@@ -58,6 +65,8 @@ async function handleSubmit() {
   const parsed = familyInitInputSchema.safeParse({
     familyName: form.familyName,
     timezone: form.timezone,
+    currency: form.currency,
+    institutionPreset: form.institutionPreset,
     nickname: form.nickname,
     email: form.email,
     password: form.password,
@@ -65,12 +74,20 @@ async function handleSubmit() {
 
   if (!parsed.success) {
     const mapped: Record<string, string> = {};
+    const labels: Record<string, string> = {
+      familyName: t('preferences.invalidName'),
+      nickname: t('preferences.invalidNickname'),
+      email: t('preferences.invalidEmail'),
+      timezone: t('preferences.invalidTimezone'),
+      currency: t('preferences.chooseCurrency'),
+      password: t('auth.passwordLengthRange', { min: MIN_PASSWORD_LENGTH, max: MAX_PASSWORD_LENGTH }),
+    };
     for (const issue of parsed.error.issues) {
       const key = String(issue.path[0] ?? '_root');
-      if (!mapped[key]) mapped[key] = issue.message;
+      if (!mapped[key]) mapped[key] = labels[key] ?? issue.message;
     }
     fieldErrors.value = mapped;
-    errorSummary.value = parsed.error.issues[0]?.message ?? t('common.checkInput');
+    errorSummary.value = Object.values(mapped)[0] ?? t('common.checkInput');
     return;
   }
 
@@ -118,7 +135,7 @@ async function handleSubmit() {
 
       <FieldErrors :summary="errorSummary" />
 
-      <el-form label-position="top" @submit.prevent="handleSubmit">
+      <el-form label-position="top" :disabled="submitting" @submit.prevent="handleSubmit">
         <div class="form-grid form-grid-2">
           <el-form-item :label="t('auth.familyName')" required :error="fieldErrors.familyName">
             <el-input
@@ -129,14 +146,38 @@ async function handleSubmit() {
           </el-form-item>
 
           <el-form-item :label="t('auth.timezone')" required :error="fieldErrors.timezone">
-            <el-select v-model="form.timezone" style="width: 100%">
+            <el-select-v2 v-model="form.timezone" filterable :options="timezones" />
+          </el-form-item>
+        </div>
+
+        <div class="form-grid form-grid-2">
+          <el-form-item :label="t('preferences.currency')" required :error="fieldErrors.currency">
+            <el-select
+              v-model="form.currency"
+              :placeholder="t('preferences.chooseCurrency')"
+              filterable
+              @change="fieldErrors.currency = ''"
+            >
               <el-option
-                v-for="tz in commonTimezones"
-                :key="tz.value"
-                :label="tz.label"
-                :value="tz.value"
+                v-for="option in currencies"
+                :key="option.value"
+                :value="option.value"
+                :label="option.label"
               />
             </el-select>
+            <p class="field-hint">{{ t('preferences.fixedCurrency') }}</p>
+          </el-form-item>
+
+          <el-form-item :label="t('preferences.preset')" :error="fieldErrors.institutionPreset">
+            <el-select v-model="form.institutionPreset">
+              <el-option
+                v-for="option in presets"
+                :key="option.value"
+                :value="option.value"
+                :label="option.label"
+              />
+            </el-select>
+            <p class="field-hint" aria-live="polite">{{ presetHint }}</p>
           </el-form-item>
         </div>
 
@@ -202,7 +243,22 @@ async function handleSubmit() {
 <style scoped>
 .auth-card {
   width: 100%;
-  max-width: 580px;
+  max-width: 630px;
+}
+
+.auth-card .form-grid {
+  row-gap: 0;
+}
+
+.auth-card .field-hint {
+  margin: 0.35rem 0 0;
+  line-height: 1.45;
+}
+
+@media (max-width: 800px) {
+  .auth-card {
+    margin-top: 1.75rem;
+  }
 }
 
 .auth-header {

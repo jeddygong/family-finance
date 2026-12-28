@@ -1,3 +1,4 @@
+import type { CurrencyCode, GainColor, HoldingType } from '@family-finance/shared';
 import { sql } from 'drizzle-orm';
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
@@ -8,6 +9,7 @@ export const families = sqliteTable(
     singletonKey: integer('singleton_key').notNull().default(1).unique(),
     name: text('name').notNull(),
     timezone: text('timezone').notNull().default('Asia/Shanghai'),
+    currency: text('currency').$type<CurrencyCode>().notNull().default('CNY'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -84,6 +86,7 @@ export const userPreferences = sqliteTable('user_preferences', {
   lastInstitutionId: text('last_institution_id').references(() => institutions.id, {
     onDelete: 'set null',
   }),
+  gainColor: text('gain_color').$type<GainColor>().notNull().default('red-up'),
 });
 
 export const sessions = sqliteTable(
@@ -187,7 +190,7 @@ export const holdings = sqliteTable(
     institutionId: text('institution_id')
       .notNull()
       .references(() => institutions.id),
-    type: text('type', { enum: ['demand', 'fixed', 'fund'] }).notNull(),
+    type: text('type').$type<HoldingType>().notNull(),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => users.id),
@@ -207,7 +210,10 @@ export const holdings = sqliteTable(
   },
   (table) => [
     index('holdings_family_institution_idx').on(table.familyId, table.institutionId),
-    check('holdings_type_check', sql`${table.type} in ('demand', 'fixed', 'fund')`),
+    check(
+      'holdings_type_check',
+      sql`${table.type} in ('demand', 'fixed', 'money_market', 'fund', 'stock', 'etf', 'bond', 'other')`,
+    ),
     check('holdings_version_positive_check', sql`${table.version} >= 1`),
   ],
 );

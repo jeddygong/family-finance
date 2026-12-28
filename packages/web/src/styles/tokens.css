@@ -60,11 +60,13 @@
   --color-ledger-expense-bg: var(--color-rose-bg);
   --color-ledger-expense-border: var(--color-rose-border);
 
-  /* Holdings Gain Semantics (PRD 5.5.8: Red Up / Green Down in China) */
+  /* Investment colors are separate from ledger income/expense colors. */
   --color-holding-gain-up: var(--color-rose);
+  --color-holding-gain-up-light: var(--color-rose-border);
   --color-holding-gain-up-bg: var(--color-rose-bg);
   --color-holding-gain-up-border: var(--color-rose-border);
   --color-holding-gain-down: var(--color-emerald);
+  --color-holding-gain-down-light: var(--color-emerald-border);
   --color-holding-gain-down-bg: var(--color-emerald-bg);
   --color-holding-gain-down-border: var(--color-emerald-border);
 
@@ -95,4 +97,15 @@
   --mobile-header-height: 56px;
   --tabbar-height: 64px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-gain-color='green-up'] {
+  --color-holding-gain-up: var(--color-emerald);
+  --color-holding-gain-up-light: var(--color-emerald-border);
+  --color-holding-gain-up-bg: var(--color-emerald-bg);
+  --color-holding-gain-up-border: var(--color-emerald-border);
+  --color-holding-gain-down: var(--color-rose);
+  --color-holding-gain-down-light: var(--color-rose-border);
+  --color-holding-gain-down-bg: var(--color-rose-bg);
+  --color-holding-gain-down-border: var(--color-rose-border);
 }

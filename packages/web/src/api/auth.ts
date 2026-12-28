@@ -1,4 +1,10 @@
-import type { MemberRole, MemberStatus } from '@family-finance/shared';
+import type {
+  CurrencyCode,
+  GainColor,
+  InstitutionPreset,
+  MemberRole,
+  MemberStatus,
+} from '@family-finance/shared';
 import { apiRequest } from './client';
 
 export interface UserProfile {
@@ -13,9 +19,11 @@ export interface FamilyInfo {
   id: string;
   name: string;
   timezone: string;
+  currency: CurrencyCode;
 }
 
 export interface UserPreferences {
+  gainColor: GainColor;
   lastExpenseCategoryId: string | null;
   lastIncomeCategoryId: string | null;
   lastInstitutionId: string | null;
@@ -42,13 +50,17 @@ export function fetchBootstrap(): Promise<BootstrapResponse> {
   });
 }
 
-export function setupFamily(payload: {
+export interface FamilySetupInput {
   familyName: string;
   timezone: string;
+  currency: CurrencyCode;
+  institutionPreset: InstitutionPreset;
   nickname: string;
   email: string;
   password: string;
-}): Promise<AuthSessionResponse> {
+}
+
+export function setupFamily(payload: FamilySetupInput): Promise<AuthSessionResponse> {
   return apiRequest<AuthSessionResponse>('/api/setup', {
     method: 'POST',
     body: payload,
@@ -122,6 +134,15 @@ export function updateMyProfile(payload: {
     method: 'PATCH',
     body: payload,
     suppressUnauthorizedHandler: true,
+  });
+}
+
+export function updateMyPreferences(payload: {
+  gainColor: GainColor;
+}): Promise<{ preferences: UserPreferences }> {
+  return apiRequest('/api/me/preferences', {
+    method: 'PATCH',
+    body: payload,
   });
 }
 

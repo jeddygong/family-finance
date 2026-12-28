@@ -1,4 +1,5 @@
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
+import type { CurrencyCode, InstitutionPreset } from '@family-finance/shared';
 import { TEST_ORIGIN } from './create-test-app';
 
 export interface SessionClient {
@@ -105,6 +106,8 @@ export async function setupAdminAndMember(
   options?: {
     familyName?: string;
     timezone?: string;
+    currency?: CurrencyCode;
+    institutionPreset?: InstitutionPreset;
     adminEmail?: string;
     adminPassword?: string;
     adminNickname?: string;
@@ -117,6 +120,8 @@ export async function setupAdminAndMember(
   const setupRes = await admin.post('/api/setup', {
     familyName: options?.familyName ?? '陈家账本',
     timezone: options?.timezone ?? 'Asia/Shanghai',
+    currency: options?.currency,
+    institutionPreset: options?.institutionPreset,
     nickname: options?.adminNickname ?? '爸爸',
     email: options?.adminEmail ?? 'admin@example.com',
     password: options?.adminPassword ?? 'AdminPass123!',
@@ -125,7 +130,7 @@ export async function setupAdminAndMember(
     throw new Error(`Setup failed: ${setupRes.statusCode} ${setupRes.body}`);
   }
   const setupBody = setupRes.json() as {
-    family: { id: string; name: string; timezone: string };
+    family: { id: string; name: string; timezone: string; currency: CurrencyCode };
     user: { id: string; email: string; nickname: string; role: 'admin'; status: 'active' };
     today: string;
   };

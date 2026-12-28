@@ -22,6 +22,7 @@ import {
   updateTransaction,
 } from '../../api/transactions';
 import { useI18n } from '../../i18n';
+import { useMoney } from '../../i18n/money';
 import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
 import FieldErrors from '../common/FieldErrors.vue';
 import { useAuthStore } from '../../stores/auth';
@@ -34,6 +35,7 @@ const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const { currencySymbol, currencyCode, amountPlaceholder, amountInputMode } = useMoney();
 
 const loading = ref(false);
 const submitting = ref(false);
@@ -113,7 +115,7 @@ async function hydrateModal() {
       currentVersion.value = tx.version;
       originalCategoryId.value = tx.categoryId;
       form.type = tx.type;
-      form.amount = centsToDecimalString(tx.amountCents);
+      form.amount = centsToDecimalString(tx.amountCents, currencyCode.value);
       form.categoryId = tx.categoryId;
       form.date = tx.occurredOn;
       form.note = tx.note;
@@ -155,7 +157,7 @@ async function refreshEditingRecord() {
     currentVersion.value = latest.version;
     originalCategoryId.value = latest.categoryId;
     form.type = latest.type;
-    form.amount = centsToDecimalString(latest.amountCents);
+    form.amount = centsToDecimalString(latest.amountCents, currencyCode.value);
     form.categoryId = latest.categoryId;
     form.date = latest.occurredOn;
     form.note = latest.note;
@@ -173,6 +175,7 @@ async function handleSubmit(addAnother = false) {
 
   const localErrors = validateTransactionDraft(form, {
     today: auth.today,
+    currency: currencyCode.value,
     categories: dict.categories,
     originalCategoryId: isEditMode.value ? originalCategoryId.value : null,
   });
@@ -317,19 +320,19 @@ watch(
         </div>
 
         <el-form-item
-          :label="t('common.amountYuan')"
+          :label="t('common.amountWithCurrency')"
           required
           :error="fieldErrorMap.amount ? localizeMessage(fieldErrorMap.amount) : undefined"
         >
           <el-input
             v-model="form.amount"
             size="large"
-            inputmode="decimal"
-            placeholder="0.00"
+            :inputmode="amountInputMode"
+            :placeholder="amountPlaceholder"
             class="mono amount-el-input"
           >
             <template #prefix>
-              <span class="mono currency-prefix">¥</span>
+              <span class="mono currency-prefix">{{ currencySymbol }}</span>
             </template>
           </el-input>
         </el-form-item>

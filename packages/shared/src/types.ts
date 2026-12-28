@@ -1,7 +1,9 @@
+import type { HOLDING_TYPES } from './constants';
+
 export type TransactionType = 'expense' | 'income';
 export type MemberRole = 'admin' | 'member';
 export type MemberStatus = 'active' | 'removed';
-export type HoldingType = 'demand' | 'fixed' | 'fund';
+export type HoldingType = (typeof HOLDING_TYPES)[number];
 export type HoldingStatus = 'active' | 'settled';
 export type HoldingEventType =
   | 'buy_initial'

@@ -13,7 +13,7 @@
   <a href="./SECURITY.md">Security</a>
 </p>
 
-Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. The web interface supports **English (default) and Simplified Chinese** with instant switching, and works seamlessly on desktop and mobile.
+Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. Use it on desktop or mobile.
 
 [![Family Finance dashboard showing income, expenses, savings and investment allocation](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
@@ -24,7 +24,6 @@ Keep a shared household ledger, see who spent what, and track investments separa
 ## Features
 
 - **Daily transactions** — Record income and expenses, filter by category or member, and undo any deletion within five seconds. Dates follow the household time zone.
-- **Bilingual UI (EN / 中文)** — Defaults to English with one-click switching to Simplified Chinese across all screens, modals, charts, and Element Plus controls.
 - **Family accounts** — An administrator initializes the household and shares one-time invite links or password reset links. Removing a member preserves their full historical ledger.
 - **Investment holdings** — Track purchases, valuations, and redemptions separately from daily cashflow. Review cumulative gains, allocation charts, and 30-day maturity or stale-valuation alerts—with no bank connection required.
 - **Data portability** — Import 7- or 8-column transaction CSV files with atomic validation and automatic deduplication, or export the ledger to CSV. Use online SQLite backups for full disaster recovery.
@@ -46,26 +45,34 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 </details>
 
+## International settings
+
+- **Currency** — Choose one of 35 currencies for all transactions and holdings. **This choice is permanent.** CSV imports use the household currency without conversion. Convert any foreign amounts before importing. Use whole amounts for JPY, KRW, and VND.
+- **Language and time zone** — Switch between English (default) and Simplified Chinese independently of currency. Setup suggests the browser’s time zone. An admin can change the household time zone later in Settings.
+- **CSV** — Export headers and transaction types in the current interface language. Import either language with 7 or 8 columns. Category names, notes and member nicknames retain their original text.
+- **Institutions** — The list starts empty by default. Choose a preset for mainland China, the US, the UK, Hong Kong, or Taiwan, or add banks and brokers as an admin in **Settings → Institutions**.
+- **Holdings** — Enter market values manually for cash and savings, fixed deposits, money market funds, mutual funds, stocks, ETFs, bonds, and other assets. The app fetches no market quotes. Each member can choose red or green for gains in **Settings → Display Preferences**.
+
 ## Docker Quick Start
 
 For a fresh installation, use Docker Engine with a Compose plugin that supports `up --wait`. Docker Engine 28 or later is recommended. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
 ### Use a prebuilt image
 
-Download the [standalone v1.0.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.1.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.0.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.1.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.0.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.0.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.1.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.1.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.0.0-linux-amd64.tar.gz
+docker load -i family-finance-1.1.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -130,7 +137,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-Verify a backup first. Database migrations run automatically on startup.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0 to v1.1.0 keeps existing households in CNY and preserves amounts, institutions, and holding history.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

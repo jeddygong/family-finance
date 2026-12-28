@@ -39,6 +39,35 @@ describe('CSV export and import (T16 & TF8)', () => {
     );
     expect(csv).toContain('2026-10-28,12:15:30,支出,餐饮,28.50,"面条,加""蛋""",rec-1,爸爸');
     expect(buildFamilyCsvFilename('2026-10-28')).toBe('日账-家庭记录-20261028.csv');
+
+    const english = formatFamilyTransactionsCsv(transactions, categories, { 'u-dad': '爸爸' }, 'USD', 'en');
+    expect(english).toBe(
+      '\uFEFFDate,Time,Type,Category,Amount,Note,Record ID,Recorded By\r\n' +
+      '2026-10-28,12:15:30,Expense,餐饮,28.50,"面条,加""蛋""",rec-1,爸爸',
+    );
+    expect(buildFamilyCsvFilename('2026-10-28', 'en')).toBe('family-finance-transactions-20261028.csv');
+    const options = { today: '2026-10-28', existingRecordIds: new Set<string>() };
+    expect(validateAndParseImportCsv(english, options)).toEqual(validateAndParseImportCsv(csv, options));
+  });
+
+  it('skips leading blanks and accepts both languages for types under either header', () => {
+    const header = 'Date,Time,Type,Category,Amount,Note,Record ID';
+    const csv = [
+      '\uFEFF', '   ', header,
+      '2026-10-27,09:00,Income,工资,1000.00,,a',
+      '2026-10-27,10:00,支出,Food,12.00,,b',
+    ].join('\r\n');
+    const options = { today: '2026-10-28', existingRecordIds: new Set<string>() };
+    const result = validateAndParseImportCsv(csv, options);
+    expect(result.ok).toBe(true);
+    expect(result.rows).toMatchObject([
+      { type: 'income', amountCents: 100000, recordedByNickname: null },
+      { type: 'expense', amountCents: 1200, recordedByNickname: null },
+    ]);
+    const chinese = csv.replace(header, '日期,时间,类型,分类,金额,备注,记录编号');
+    expect(validateAndParseImportCsv(chinese, options)).toEqual(result);
+    expect(validateAndParseImportCsv(csv.replace('Income', 'Transfer'), options).errors[0]?.line).toBe(4);
+    expect(validateAndParseImportCsv(csv.replace('Date,Time', 'Date,时间'), options).errors[0]?.line).toBe(3);
   });
 
   it('imports v1 7-column CSV and skips duplicate record IDs on re-import (TF8)', () => {

@@ -11,6 +11,9 @@
 !packages/server/drizzle/*.sql
 !packages/server/drizzle/meta/*.json
 !packages/web/index.html
+!packages/web/public/apple-touch-icon.png
+!packages/web/public/favicon.ico
+!packages/web/public/logo.png
 !packages/web/vite.config.ts
 
 # Exclude local artifacts even if accidentally placed next to source files.

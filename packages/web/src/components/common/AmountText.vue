@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatMoney, formatSignedProfit } from '@family-finance/shared';
+import { useMoney } from '../../i18n/money';
+
+const { formatMoney, formatSignedProfit } = useMoney();
 
 const props = withDefaults(
   defineProps<{

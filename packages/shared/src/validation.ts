@@ -1,7 +1,11 @@
 import { z as zod } from 'zod';
 import {
+  CURRENCY_CODES,
+  DEFAULT_CURRENCY,
   DEFAULT_TIMEZONE,
+  GAIN_COLORS,
   HOLDING_TYPES,
+  INSTITUTION_PRESET_KEYS,
   MAX_CATEGORY_NAME_LENGTH,
   MAX_CENTS,
   MAX_FAMILY_NAME_LENGTH,
@@ -18,9 +22,10 @@ import {
   MIN_NICKNAME_LENGTH,
   MIN_PASSWORD_LENGTH,
   TRANSACTION_TYPES,
+  type CurrencyCode,
 } from './constants';
 import { isIsoDate, isValidTimeZone, minRecordDate } from './date';
-import { normalizeAmountText, toCents } from './money';
+import { currencyFractionDigits, normalizeAmountText, toCents } from './money';
 import type {
   CategoryRecord,
   FieldError,
@@ -41,34 +46,40 @@ export function typeLabel(type: TransactionType): '收入' | '支出' {
   return type === 'income' ? '收入' : '支出';
 }
 
-export function validateAmount(raw: string | null | undefined): string {
+export function validateAmount(
+  raw: string | null | undefined,
+  currency: CurrencyCode = DEFAULT_CURRENCY,
+): string {
   const text = normalizeAmountText(raw);
   if (text === '') return MESSAGES.amountRequired;
   if (/[-−－]/.test(text)) return MESSAGES.amountPositive;
+  const wholeOnly = currencyFractionDigits(currency) === 0;
+  if (wholeOnly && !/^\d+(\.0{1,2})?$/.test(text)) return MESSAGES.amountWhole;
+  if (text.includes(',')) return MESSAGES.amountFormat;
   const fractionMatch = text.match(/\.(\d+)/);
   if (fractionMatch && (fractionMatch[1]?.length ?? 0) > 2) {
     return MESSAGES.amountScale;
   }
   if (!/^\d+(\.\d{1,2})?$/.test(text)) return MESSAGES.amountRequired;
-  const wholePart = (text.split('.')[0] ?? '').replace(/^0+(?=\d)/, '');
-  if (wholePart.length > 8) return MESSAGES.amountMax;
   const cents = toCents(text);
+  if (cents > MAX_CENTS) return wholeOnly ? MESSAGES.amountWholeMax : MESSAGES.amountMax;
   if (!Number.isInteger(cents) || cents <= 0) return MESSAGES.amountPositive;
-  if (cents > MAX_CENTS) return MESSAGES.amountMax;
   return '';
 }
 
-export function validateValuationAmount(raw: string | null | undefined): string {
+export function validateValuationAmount(
+  raw: string | null | undefined,
+  currency: CurrencyCode = DEFAULT_CURRENCY,
+): string {
   const text = normalizeAmountText(raw);
-  if (text === '') return MESSAGES.holdingValuationRange;
-  if (/[-−－]/.test(text)) return MESSAGES.holdingValuationRange;
-  if (!/^\d+(\.\d{1,2})?$/.test(text)) return MESSAGES.holdingValuationRange;
-  const wholePart = (text.split('.')[0] ?? '').replace(/^0+(?=\d)/, '');
-  if (wholePart.length > 8) return MESSAGES.holdingValuationRange;
+  const wholeOnly = currencyFractionDigits(currency) === 0;
+  const range = wholeOnly ? MESSAGES.holdingWholeValuationRange : MESSAGES.holdingValuationRange;
+  if (text === '' || /[-−－]/.test(text)) return range;
+  if (wholeOnly && !/^\d+(\.0{1,2})?$/.test(text)) return MESSAGES.amountWhole;
+  if (text.includes(',')) return MESSAGES.amountFormat;
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) return range;
   const cents = toCents(text);
-  if (!Number.isInteger(cents) || cents < 0 || cents > MAX_CENTS) {
-    return MESSAGES.holdingValuationRange;
-  }
+  if (!Number.isInteger(cents) || cents < 0 || cents > MAX_CENTS) return range;
   return '';
 }
 
@@ -124,12 +135,13 @@ export function validateTransactionDraft(
   draft: TransactionDraft,
   context: {
     today: string;
+    currency?: CurrencyCode;
     categories: ReadonlyArray<CategoryRecord>;
     originalCategoryId?: string | null;
   },
 ): FieldError[] {
   const errors: FieldError[] = [];
-  const amountError = validateAmount(draft.amount);
+  const amountError = validateAmount(draft.amount, context.currency);
   if (amountError) errors.push({ field: 'amount', message: amountError });
 
   const category = context.categories.find((item) => item.id === draft.categoryId);
@@ -154,6 +166,7 @@ export function validateHoldingDraft(
   draft: HoldingDraft,
   context: {
     today: string;
+    currency?: CurrencyCode;
     institutionIds?: ReadonlySet<string>;
     memberIds?: ReadonlySet<string>;
   },
@@ -174,7 +187,7 @@ export function validateHoldingDraft(
     errors.push({ field: 'owner', message: '请选择持有人' });
   }
 
-  const amountError = validateAmount(draft.initialAmount);
+  const amountError = validateAmount(draft.initialAmount, context.currency);
   if (amountError) {
     errors.push({ field: 'initial-amount', message: amountError });
   }
@@ -196,7 +209,7 @@ export function validateHoldingDraft(
   }
 
   if (normalizeAmountText(draft.initialValuation) !== '') {
-    const valuationError = validateValuationAmount(draft.initialValuation);
+    const valuationError = validateValuationAmount(draft.initialValuation, context.currency);
     if (valuationError) {
       errors.push({ field: 'initial-valuation', message: valuationError });
     }
@@ -210,7 +223,12 @@ export function validateHoldingDraft(
   return errors;
 }
 
+export const currencySchema = zod.enum(CURRENCY_CODES);
+export const gainColorSchema = zod.enum(GAIN_COLORS);
+
 export const familyInitInputSchema = zod.object({
+  currency: currencySchema.optional(),
+  institutionPreset: zod.enum(INSTITUTION_PRESET_KEYS).optional(),
   familyName: zod
     .string({
       required_error: '家庭名称需为 1–20 个字',
@@ -244,7 +262,12 @@ export const familyInitInputSchema = zod.object({
     .string()
     .min(MIN_PASSWORD_LENGTH, { message: '密码长度需为 8–64 位' })
     .max(MAX_PASSWORD_LENGTH, { message: '密码长度需为 8–64 位' }),
-});
+}).transform(({ currency, institutionPreset, ...family }) => ({
+  ...family,
+  currency: currency ?? DEFAULT_CURRENCY,
+  // Only legacy clients that omitted both fields expect the original three institutions.
+  institutionPreset: institutionPreset ?? (currency === undefined ? 'CN' : 'none'),
+} as const));
 
 export const loginInputSchema = zod.object({
   email: zod.string().trim().toLowerCase().email({ message: MESSAGES.invalidCredentials }),
@@ -278,10 +301,10 @@ export const institutionNameSchema = zod
       !hasControlChars(value) &&
       countChars(value) >= MIN_INSTITUTION_NAME_LENGTH &&
       countChars(value) <= MAX_INSTITUTION_NAME_LENGTH,
-    { message: '机构名称需为 1–12 个字' },
+    { message: `机构名称需为 1–${MAX_INSTITUTION_NAME_LENGTH} 个字` },
   );
 
 export const transactionTypeSchema = zod.enum(TRANSACTION_TYPES as [TransactionType, ...TransactionType[]]);
-export const holdingTypeSchema = zod.enum(HOLDING_TYPES as ['demand', 'fixed', 'fund']);
+export const holdingTypeSchema = zod.enum(HOLDING_TYPES);
 
 export { MIN_HOLDING_NAME_LENGTH };

@@ -85,6 +85,19 @@ button {
   gap: 0.9rem;
 }
 
+/* Keep each label and its localized amount together when a row runs out of room. */
+.mobile-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mobile-amounts > div {
+  flex: 1 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .hero-dark-subpanel {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.08);

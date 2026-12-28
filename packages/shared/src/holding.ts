@@ -1,4 +1,4 @@
-import { HOLDING_REMINDER_DAYS, MESSAGES } from './constants';
+import { HOLDING_REMINDER_DAYS, MESSAGES, type CurrencyCode } from './constants';
 import { daysBetween, isIsoDate } from './date';
 import { normalizeAmountText, toCents } from './money';
 import type {
@@ -167,6 +167,7 @@ export function validateNewHoldingEvent(options: {
   holding: Pick<HoldingRecord, 'id' | 'type' | 'firstBoughtOn' | 'maturityOn'>;
   existingEvents: ReadonlyArray<HoldingEventRecord>;
   draft: HoldingEventDraft;
+  currency?: CurrencyCode;
   today: string;
 }): FieldError[] {
   const { holding, existingEvents, draft, today } = options;
@@ -184,8 +185,8 @@ export function validateNewHoldingEvent(options: {
 
   const amountError =
     draft.type === 'valuation'
-      ? validateValuationAmount(draft.amount)
-      : validateAmount(draft.amount);
+      ? validateValuationAmount(draft.amount, options.currency)
+      : validateAmount(draft.amount, options.currency);
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }
@@ -226,6 +227,7 @@ export function validateEditHoldingEvent(options: {
   targetEventId: string;
   occurredOn: string;
   amount: string;
+  currency?: CurrencyCode;
   today: string;
 }): FieldError[] {
   const { holding, existingEvents, targetEventId, occurredOn, amount, today } = options;
@@ -255,8 +257,8 @@ export function validateEditHoldingEvent(options: {
 
   const amountError =
     target.type === 'valuation'
-      ? validateValuationAmount(amount)
-      : validateAmount(amount);
+      ? validateValuationAmount(amount, options.currency)
+      : validateAmount(amount, options.currency);
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }

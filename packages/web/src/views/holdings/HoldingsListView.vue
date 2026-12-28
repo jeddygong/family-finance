@@ -10,13 +10,12 @@ import {
   EyeOff,
   Plus,
   ShieldCheck,
+  TrendingDown,
   TrendingUp,
   Wallet,
 } from 'lucide-vue-next';
 import {
   MESSAGES,
-  formatMoney,
-  formatSignedProfit,
   getBackdatedBeforeValuationHint,
   validateNewHoldingEvent,
   type HoldingEventType,
@@ -32,9 +31,10 @@ import {
   type HoldingInstitutionGroup,
 } from '../../api/holdings';
 import AmountText from '../../components/common/AmountText.vue';
-import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
+import DonutChart from '../../components/common/DonutChart.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { isDemo } from '../../demo-mode';
+import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
@@ -43,6 +43,7 @@ import {
   institutionLabel,
   localizeMessage,
 } from '../../i18n/domain';
+import { holdingAllocation } from './allocation';
 import { useAuthStore } from '../../stores/auth';
 import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
@@ -52,6 +53,14 @@ const auth = useAuthStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const {
+  formatMoney,
+  formatSignedProfit,
+  currencySymbol,
+  currencyCode,
+  amountPlaceholder,
+  amountInputMode,
+} = useMoney();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -82,39 +91,21 @@ const attentionCount = computed(
   () => maturingOrOverdue.value.length + staleValuation.value.length,
 );
 
-const typeCounts = computed(() => ({
-  demand: activeItems.value.filter((item) => item.type === 'demand').length,
-  fixed: activeItems.value.filter((item) => item.type === 'fixed').length,
-  fund: activeItems.value.filter((item) => item.type === 'fund').length,
-}));
+const typeDonutSegments = computed(() => holdingAllocation(activeItems.value));
 
 const filterOptions = computed(() => [
   { label: t('holdings.filterAll', { count: activeItems.value.length }), value: 'all' },
-  { label: t('holdings.filterDemand', { count: typeCounts.value.demand }), value: 'demand' },
-  { label: t('holdings.filterFixed', { count: typeCounts.value.fixed }), value: 'fixed' },
-  { label: t('holdings.filterFund', { count: typeCounts.value.fund }), value: 'fund' },
+  ...typeDonutSegments.value.map(({ key, label, count }) => ({
+    label: `${label} (${count})`,
+    value: key,
+  })),
   { label: t('holdings.filterSettled', { count: settled.value.length }), value: 'settled' },
 ]);
 
-const typeDonutSegments = computed<DonutSegment[]>(() => {
-  const total = totals.value.totalMarketCents;
-  const buckets: Array<{ key: HoldingType; label: string; color: string }> = [
-    { key: 'demand', label: holdingTypeLabel('demand'), color: '#0051d5' },
-    { key: 'fixed', label: holdingTypeLabel('fixed'), color: '#069669' },
-    { key: 'fund', label: holdingTypeLabel('fund'), color: '#0b1c30' },
-  ];
-  return buckets.map((bucket) => {
-    const cents = activeItems.value
-      .filter((item) => item.type === bucket.key)
-      .reduce((sum, item) => sum + item.summary.currentMarketCents, 0);
-    return {
-      key: bucket.key,
-      label: bucket.label,
-      cents,
-      percent: total > 0 ? Math.round((cents * 100) / total) : 0,
-      color: bucket.color,
-    };
-  });
+const gainDirection = computed(() => {
+  if (totals.value.totalGainCents > 0) return 'up';
+  if (totals.value.totalGainCents < 0) return 'down';
+  return 'neutral';
 });
 
 const filteredHoldings = computed(() => {
@@ -158,7 +149,7 @@ function maturityBadgeText(item: EnrichedHolding): string {
 }
 
 function maskOrFormat(cents: number, signed = false): string {
-  if (hideAmounts.value) return '¥ ••••••';
+  if (hideAmounts.value) return `${currencySymbol.value} ••••••`;
   return signed ? formatSignedProfit(cents) : formatMoney(cents);
 }
 
@@ -231,6 +222,7 @@ async function handleSaveQuickEvent() {
         amount: eventForm.amount,
       },
       today: auth.today,
+      currency: currencyCode.value,
     });
     if (errs.length > 0) {
       eventError.value = errs[0]?.message ?? t('common.checkInput');
@@ -273,6 +265,9 @@ async function loadOverview() {
     staleValuation.value = res.attention.staleValuation;
     groups.value = res.groups;
     settled.value = res.settled;
+    if (!filterOptions.value.some(({ value }) => value === activeFilter.value)) {
+      activeFilter.value = 'all';
+    }
   } catch (error) {
     loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
   } finally {
@@ -310,17 +305,21 @@ onMounted(() => {
               <Eye v-else :size="15" :stroke-width="1.75" />
             </button>
           </div>
-          <span class="hero-pill">● {{ t('holdings.liveCalc') }}</span>
+          <span class="hero-pill">{{ t('holdings.liveCalc') }}</span>
         </div>
 
         <div class="hero-main-row">
           <span class="hero-amount mono">{{ maskOrFormat(totals.totalMarketCents) }}</span>
-          <span v-if="overallYieldPct" class="hero-yield-chip mono">
+          <span
+            v-if="overallYieldPct"
+            class="hero-yield-chip mono"
+            :class="`hero-gain-${gainDirection}`"
+          >
             {{ t('holdings.yieldPrefix', { pct: overallYieldPct }) }}
           </span>
         </div>
 
-        <div class="hero-subgrid">
+        <div class="mobile-amounts">
           <div class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.totalBought') }}</span>
             <strong class="subpanel-value mono">
@@ -329,16 +328,7 @@ onMounted(() => {
           </div>
           <div class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.activeGain') }}</span>
-            <strong
-              class="subpanel-value mono"
-              :class="
-                totals.totalGainCents > 0
-                  ? 'hero-gain-up'
-                  : totals.totalGainCents < 0
-                    ? 'hero-gain-down'
-                    : ''
-              "
-            >
+            <strong class="subpanel-value mono" :class="`hero-gain-${gainDirection}`">
               {{ maskOrFormat(totals.totalGainCents, true) }}
             </strong>
           </div>
@@ -422,26 +412,19 @@ onMounted(() => {
         <div class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiGain') }}</span>
-            <span
-              class="metric-icon"
-              :class="totals.totalGainCents >= 0 ? 'metric-icon-rose' : 'metric-icon-emerald'"
-            >
-              <TrendingUp :size="16" :stroke-width="1.75" />
+            <span class="metric-icon" :class="`badge-gain-${gainDirection}`">
+              <TrendingDown v-if="gainDirection === 'down'" :size="16" :stroke-width="1.75" />
+              <TrendingUp v-else :size="16" :stroke-width="1.75" />
             </span>
           </div>
           <AmountText :cents="totals.totalGainCents" mode="holding-gain" class="metric-value" />
           <div class="metric-foot">
-            <el-tag
-              v-if="overallYieldPct"
-              size="small"
-              effect="light"
-              round
-              :type="totals.totalGainCents >= 0 ? 'danger' : 'success'"
-              class="mono"
-            >
+            <span v-if="overallYieldPct" class="badge mono" :class="`badge-gain-${gainDirection}`">
               {{ overallYieldPct }}
-            </el-tag>
-            <span>{{ t('holdings.gainConvention') }}</span>
+            </span>
+            <span>
+              {{ t(auth.preferences?.gainColor === 'green-up' ? 'preferences.greenUp' : 'preferences.redUp') }}
+            </span>
           </div>
         </div>
 
@@ -653,11 +636,18 @@ onMounted(() => {
               </el-tag>
             </div>
 
-            <el-segmented
-              :model-value="activeFilter"
-              :options="filterOptions"
-              @change="(val) => (activeFilter = val as FilterKey)"
-            />
+            <el-select
+              v-model="activeFilter"
+              :aria-label="t('holdings.colType')"
+              style="width: 230px"
+            >
+              <el-option
+                v-for="option in filterOptions"
+                :key="option.value"
+                :value="option.value"
+                :label="option.label"
+              />
+            </el-select>
           </div>
 
           <el-empty
@@ -666,11 +656,16 @@ onMounted(() => {
             :image-size="60"
           />
 
-          <el-table v-else :data="filteredHoldings" style="width: 100%">
-            <el-table-column :label="t('holdings.colNameInst')" min-width="200">
+          <el-table v-else :data="filteredHoldings" class="holdings-table">
+            <el-table-column :label="t('holdings.colNameInst')" min-width="175">
               <template #default="{ row }">
                 <RouterLink :to="`/holdings/${row.id}`" class="table-name-link">
-                  <strong>{{ demoAwareLabel(row.name) }}</strong>
+                  <span class="row-wrap">
+                    <strong>{{ demoAwareLabel(row.name) }}</strong>
+                    <el-tag size="small" effect="light" round>
+                      {{ holdingTypeLabel(row.type as HoldingType) }}
+                    </el-tag>
+                  </span>
                   <span class="table-sub">
                     {{ institutionLabel(row.institutionName) }} ·
                     {{ demoAwareLabel(row.ownerNickname) }}
@@ -682,21 +677,13 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colType')" width="105">
-              <template #default="{ row }">
-                <el-tag size="small" effect="light" round>
-                  {{ holdingTypeLabel(row.type as HoldingType) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdings.colMarket')" align="right" width="135">
+            <el-table-column :label="t('holdings.colMarket')" align="right" width="140">
               <template #default="{ row }">
                 <AmountText :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colBought')" align="right" width="130">
+            <el-table-column :label="t('holdings.colBought')" align="right" width="134">
               <template #default="{ row }">
                 <AmountText
                   :cents="row.summary.totalBoughtCents"
@@ -706,7 +693,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colGain')" align="right" width="140">
+            <el-table-column :label="t('holdings.colGain')" align="right" width="148">
               <template #default="{ row }">
                 <div class="gain-cell">
                   <AmountText
@@ -719,7 +706,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colWeight')" width="130">
+            <el-table-column :label="t('holdings.colWeight')" width="76" align="center">
               <template #default="{ row }">
                 <div v-if="row.summary.status === 'active'" class="pos-cell">
                   <el-progress
@@ -736,7 +723,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colTermUpdate')" width="165">
+            <el-table-column :label="t('holdings.colTermUpdate')" width="154">
               <template #default="{ row }">
                 <div class="stack-xs">
                   <span v-if="row.summary.status === 'settled'" class="mono table-sub">
@@ -756,7 +743,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('common.actions')" align="center" width="195" fixed="right">
+            <el-table-column :label="t('common.actions')" align="center" width="185" fixed="right">
               <template #default="{ row }">
                 <div class="table-actions">
                   <template v-if="row.canEdit && row.summary.status === 'active'">
@@ -864,7 +851,7 @@ onMounted(() => {
                 </span>
               </div>
 
-              <div class="h5-metrics-strip">
+              <div class="mobile-amounts h5-metrics-strip">
                 <div class="stack-xs">
                   <span class="strip-label">{{ t('holdings.colMarket') }}</span>
                   <AmountText
@@ -937,7 +924,7 @@ onMounted(() => {
     >
       <template #header>
         <div v-if="eventTarget">
-          <h3 class="section-title">{{ demoAwareLabel(eventTarget.name) }}</h3>
+          <h3 class="section-title event-title">{{ demoAwareLabel(eventTarget.name) }}</h3>
           <p class="field-hint">
             {{
               t('holdings.quickEventCurrent', {
@@ -949,12 +936,14 @@ onMounted(() => {
       </template>
 
       <div v-if="eventTarget" class="stack-md">
-        <el-segmented
-          v-model="eventForm.type"
-          :options="eventTypeOptions"
-          block
-          @change="(val) => (eventForm.type = val as Exclude<HoldingEventType, 'buy_initial'>)"
-        />
+        <el-select v-model="eventForm.type" :aria-label="t('holdingDetail.colEventType')">
+          <el-option
+            v-for="option in eventTypeOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
 
         <FieldErrors :summary="eventError" />
 
@@ -991,18 +980,18 @@ onMounted(() => {
           >
             <el-input
               v-model="eventForm.amount"
-              inputmode="decimal"
-              placeholder="0.00"
+              :inputmode="amountInputMode"
+              :placeholder="amountPlaceholder"
               class="mono"
             >
-              <template #prefix><span class="mono">¥</span></template>
+              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
         </el-form>
       </div>
 
       <template #footer>
-        <div class="row-between">
+        <div class="row-between row-wrap">
           <el-button
             v-if="eventTarget"
             link
@@ -1052,8 +1041,9 @@ onMounted(() => {
 .hero-pill {
   padding: 0.18rem 0.6rem;
   border-radius: 9999px;
-  background: rgba(16, 185, 129, 0.18);
-  color: #6ee7b7;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 600;
 }
@@ -1081,12 +1071,6 @@ onMounted(() => {
   color: #e2e8f0;
 }
 
-.hero-subgrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.65rem;
-}
-
 .subpanel-label {
   display: block;
   font-size: 11px;
@@ -1101,11 +1085,11 @@ onMounted(() => {
 }
 
 .hero-gain-up {
-  color: #fda4af;
+  color: var(--color-holding-gain-up-light);
 }
 
 .hero-gain-down {
-  color: #6ee7b7;
+  color: var(--color-holding-gain-down-light);
 }
 
 .hero-footer {
@@ -1220,6 +1204,7 @@ onMounted(() => {
 
 .inst-bar-right {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.65rem;
 }
@@ -1259,6 +1244,10 @@ onMounted(() => {
   margin-top: 1px;
 }
 
+.holdings-table :deep(.cell) {
+  padding-inline: 8px;
+}
+
 .table-name-link {
   display: flex;
   flex-direction: column;
@@ -1290,12 +1279,12 @@ onMounted(() => {
 }
 
 .table-amt {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
 }
 
 .table-sub-amt {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--color-ink-variant);
 }
 
@@ -1313,8 +1302,9 @@ onMounted(() => {
 
 .pos-cell {
   display: inline-flex;
+  flex-direction: column-reverse;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.2rem;
 }
 
 .pos-pct {
@@ -1325,7 +1315,34 @@ onMounted(() => {
 .table-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 0.25rem;
+}
+
+.table-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.attention-item,
+.table-name-link,
+.event-title,
+.h5-holding-card,
+.inst-bar-row,
+.hero-amount,
+.subpanel-value {
+  overflow-wrap: anywhere;
+}
+
+.inst-bar-row .row-between,
+.h5-holding-card .row-between,
+.metric-foot,
+.mobile-quick-actions {
+  flex-wrap: wrap;
+}
+
+.h5-filter-scroll .el-check-tag {
+  flex-shrink: 0;
 }
 
 .h5-filter-scroll {
@@ -1343,6 +1360,7 @@ onMounted(() => {
 
 .h5-holding-title {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   font-size: 15px;
@@ -1351,18 +1369,27 @@ onMounted(() => {
 
 .h5-holding-meta {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
   justify-content: space-between;
   font-size: 12px;
   color: var(--color-muted);
 }
 
 .h5-metrics-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
   padding: 0.7rem 0.75rem;
   border-radius: var(--radius-md);
   background: var(--color-canvas);
+}
+
+@media (max-width: 520px) {
+  .h5-metrics-strip > .stack-xs {
+    flex-basis: 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
 }
 
 .strip-label {

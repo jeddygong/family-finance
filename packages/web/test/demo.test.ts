@@ -6,6 +6,20 @@ afterEach(() => {
   vi.resetModules();
 });
 
+it('keeps gain colors when remembering categories and institutions in the demo session', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { createPinia } = await import('pinia');
+  const { useAuthStore } = await import('../src/stores/auth');
+  const auth = useAuthStore(createPinia());
+  await auth.bootstrap();
+  auth.setPreferences({ ...auth.preferences!, gainColor: 'green-up' });
+  auth.patchLastInstitution('demo-bank');
+  auth.patchLastCategory('income', 'income-salary');
+  expect(auth.preferences).toMatchObject({
+    gainColor: 'green-up', lastInstitutionId: 'demo-bank', lastIncomeCategoryId: 'income-salary',
+  });
+});
+
 it('uses a synthetic in-memory ledger and keeps demo requests off the network', async () => {
   vi.stubEnv('MODE', 'demo');
   const network = vi.fn(() => { throw new Error('Unexpected network request'); });
@@ -20,6 +34,8 @@ it('uses a synthetic in-memory ledger and keeps demo requests off the network', 
 
   const session = await fetchBootstrap();
   expect(session.user?.email).toBe('he@example.test');
+  expect(session.family?.currency).toBe('CNY');
+  expect(session.preferences?.gainColor).toBe('red-up');
   const original = await fetchDayTransactions();
   const { transaction } = await createTransaction({
     type: 'expense', amount: '12.34', categoryId: 'expense-food', date: original.today, note: '测试样例',

@@ -12,18 +12,18 @@ import {
 import {
   addMonths,
   buildCalendar,
-  formatMoney,
   type ExpenseBreakdown,
   type TotalsSummary,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
-import { CSV_EXPORT_URL } from '../../api/csv';
+import { csvExportUrl } from '../../api/csv';
 import { fetchMonthTransactions } from '../../api/transactions';
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
+import { useMoney } from '../../i18n/money';
 import { calendarWeekdays, categoryLabel, localizeMessage, monthLabel } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -33,7 +33,8 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
-const { t } = useI18n();
+const { locale, t } = useI18n();
+const { formatMoney } = useMoney();
 
 const currentMonth = ref(auth.today.slice(0, 7));
 const selectedMemberId = ref('');
@@ -112,7 +113,7 @@ function openDay(isoDate: string) {
 }
 
 function triggerCsvExport() {
-  window.location.href = CSV_EXPORT_URL;
+  window.location.href = csvExportUrl(locale.value);
 }
 
 watch([currentMonth, selectedMemberId, () => modals.ledgerVersion], () => {
@@ -455,6 +456,9 @@ onMounted(async () => {
 
 .h5-ring-line {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
   justify-content: space-between;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.78);

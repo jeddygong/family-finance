@@ -1,3 +1,4 @@
+import type { GainColor } from '@family-finance/shared';
 import { and, eq, gt, isNull, ne } from 'drizzle-orm';
 import type { DbExecutor } from '../../db/client';
 import {
@@ -80,6 +81,18 @@ export function insertUserPreferences(
     })
     .onConflictDoNothing()
     .run();
+}
+
+export function upsertGainColor(executor: DbExecutor, userId: string, gainColor: GainColor) {
+  return executor
+    .insert(userPreferences)
+    .values({ userId, gainColor })
+    .onConflictDoUpdate({
+      target: userPreferences.userId,
+      set: { gainColor },
+    })
+    .returning()
+    .get();
 }
 
 export function insertSession(

@@ -16,15 +16,9 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-vue-next';
-import {
-  formatMoney,
-  formatSignedProfit,
-  type ExpenseBreakdown,
-  type HoldingType,
-  type TotalsSummary,
-} from '@family-finance/shared';
+import type { ExpenseBreakdown, TotalsSummary } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
-import { CSV_EXPORT_URL } from '../../api/csv';
+import { csvExportUrl } from '../../api/csv';
 import {
   fetchHoldingsOverview,
   type EnrichedHolding,
@@ -36,16 +30,17 @@ import {
   type EnrichedTransaction,
 } from '../../api/transactions';
 import AmountText from '../../components/common/AmountText.vue';
-import DonutChart, { type DonutSegment } from '../../components/common/DonutChart.vue';
+import DonutChart from '../../components/common/DonutChart.vue';
 import { isDemo } from '../../demo-mode';
+import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   categoryLabel,
   demoAwareLabel,
-  holdingTypeLabel,
   institutionLabel,
   localizeMessage,
 } from '../../i18n/domain';
+import { holdingAllocation } from '../holdings/allocation';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
@@ -53,7 +48,8 @@ import { useModalsStore } from '../../stores/modals';
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
-const { t } = useI18n();
+const { locale, t } = useI18n();
+const { formatMoney, currencySymbol } = useMoney();
 
 const loading = ref(true);
 const loadError = ref('');
@@ -77,30 +73,11 @@ const savingsRatePct = computed(() => {
   );
 });
 
-const holdingDonutSegments = computed<DonutSegment[]>(() => {
-  const total = holdingsTotals.value.totalMarketCents;
-  const buckets: Array<{ key: HoldingType; label: string; color: string }> = [
-    { key: 'demand', label: holdingTypeLabel('demand'), color: '#0051d5' },
-    { key: 'fixed', label: holdingTypeLabel('fixed'), color: '#069669' },
-    { key: 'fund', label: holdingTypeLabel('fund'), color: '#0b1c30' },
-  ];
-  return buckets.map((bucket) => {
-    const cents = activeHoldings.value
-      .filter((item) => item.type === bucket.key)
-      .reduce((sum, item) => sum + item.summary.currentMarketCents, 0);
-    return {
-      key: bucket.key,
-      label: bucket.label,
-      cents,
-      percent: total > 0 ? Math.round((cents * 100) / total) : 0,
-      color: bucket.color,
-    };
-  });
-});
+const holdingDonutSegments = computed(() => holdingAllocation(activeHoldings.value));
 
-function maskOrFormat(cents: number, signed = false): string {
-  if (hideAmounts.value) return '¥ ••••••';
-  return signed ? formatSignedProfit(cents) : formatMoney(cents);
+function maskOrFormat(cents: number): string {
+  if (hideAmounts.value) return `${currencySymbol.value} ••••••`;
+  return formatMoney(cents);
 }
 
 function maturityText(item: EnrichedHolding): string {
@@ -137,7 +114,7 @@ async function loadDashboard() {
 }
 
 function exportCsv() {
-  window.location.href = CSV_EXPORT_URL;
+  window.location.href = csvExportUrl(locale.value);
 }
 
 watch([() => modals.ledgerVersion, () => modals.holdingsVersion], () => {
@@ -184,7 +161,7 @@ onMounted(() => {
 
         <div class="hero-balance mono">{{ maskOrFormat(monthTotals.balance) }}</div>
 
-        <div class="hero-three-cols hero-dark-subpanel">
+        <div class="mobile-amounts hero-dark-subpanel">
           <div>
             <span class="hero-col-label">{{ t('overview.h5Inflow') }}</span>
             <strong class="hero-col-val mono">{{ maskOrFormat(monthTotals.income) }}</strong>
@@ -594,12 +571,6 @@ onMounted(() => {
   letter-spacing: -0.025em;
 }
 
-.hero-three-cols {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.5rem;
-}
-
 .hero-col-label {
   display: block;
   font-size: 11px;
@@ -789,8 +760,15 @@ onMounted(() => {
   font-weight: 700;
 }
 
+.hero-balance,
+.hero-col-val,
+.reminder-row {
+  overflow-wrap: anywhere;
+}
+
 .reminder-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
@@ -798,6 +776,10 @@ onMounted(() => {
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+
+.metric-foot {
+  flex-wrap: wrap;
 }
 
 .reminder-row:hover {

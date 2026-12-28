@@ -3,6 +3,7 @@ import {
   buildFamilyCsvFilename,
   formatFamilyTransactionsCsv,
   validateAndParseImportCsv,
+  type CsvLocale,
   type TransactionType,
 } from '@family-finance/shared';
 import type { DatabaseClient } from '../../db/client';
@@ -16,8 +17,9 @@ export function exportFamilyCsv(
   dbClient: DatabaseClient,
   authContext: AuthContext,
   now: Date,
+  locale: CsvLocale = 'zh-CN',
 ): { filename: string; content: string } {
-  const { today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
+  const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const activeTransactions = txRepo.listAllActiveFamilyTransactions(
     dbClient.db,
     authContext.user.familyId,
@@ -27,11 +29,13 @@ export function exportFamilyCsv(
   const memberNicknamesById = new Map(familyUsers.map((user) => [user.id, user.nickname]));
 
   return {
-    filename: buildFamilyCsvFilename(today),
+    filename: buildFamilyCsvFilename(today, locale),
     content: formatFamilyTransactionsCsv(
       activeTransactions,
       familyCategories,
       memberNicknamesById,
+      family.currency,
+      locale,
     ),
   };
 }
@@ -45,11 +49,12 @@ export function importFamilyCsv(
   const nowIso = now.toISOString();
 
   return dbClient.transactionImmediate((tx) => {
-    const { today } = getFamilyToday(tx, authContext.user.familyId, now);
+    const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
     const existingRecordIds = new Set(txRepo.listAllTransactionIds(tx));
 
     const parsed = validateAndParseImportCsv(rawCsv, {
       today,
+      currency: family.currency,
       existingRecordIds,
     });
 

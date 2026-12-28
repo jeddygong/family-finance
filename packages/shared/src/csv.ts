@@ -2,6 +2,7 @@ import {
   MAX_CATEGORY_NAME_LENGTH,
   MAX_CSV_IMPORT_ROWS,
   MIN_CATEGORY_NAME_LENGTH,
+  type CurrencyCode,
 } from './constants';
 import { isIsoDate } from './date';
 import { categoryName } from './ledger';
@@ -9,8 +10,12 @@ import { centsToDecimalString, normalizeAmountText, toCents } from './money';
 import type { CategoryRecord, TransactionRecord, TransactionType } from './types';
 import { countChars, typeLabel, validateAmount, validateNote } from './validation';
 
-const V1_CSV_HEADERS = ['日期', '时间', '类型', '分类', '金额', '备注', '记录编号'] as const;
-const FAMILY_CSV_HEADERS = [...V1_CSV_HEADERS, '记账人'] as const;
+const CSV_HEADERS = {
+  'zh-CN': ['日期', '时间', '类型', '分类', '金额', '备注', '记录编号', '记账人'],
+  en: ['Date', 'Time', 'Type', 'Category', 'Amount', 'Note', 'Record ID', 'Recorded By'],
+} as const;
+export type CsvLocale = keyof typeof CSV_HEADERS;
+const EN_TYPE_LABELS = { income: 'Income', expense: 'Expense' } as const;
 
 export interface ParsedImportCsvRow {
   id: string;
@@ -44,14 +49,17 @@ export function csvEscape(value: unknown): string {
   return text;
 }
 
-export function buildFamilyCsvFilename(today: string): string {
-  return `日账-家庭记录-${today.replace(/-/g, '')}.csv`;
+export function buildFamilyCsvFilename(today: string, locale: CsvLocale = 'zh-CN'): string {
+  const prefix = locale === 'en' ? 'family-finance-transactions' : '日账-家庭记录';
+  return `${prefix}-${today.replace(/-/g, '')}.csv`;
 }
 
 export function formatFamilyTransactionsCsv(
   transactions: ReadonlyArray<TransactionRecord>,
   categories: ReadonlyArray<Pick<CategoryRecord, 'id' | 'name'>>,
   memberNicknamesById: ReadonlyMap<string, string> | Record<string, string>,
+  currency?: CurrencyCode,
+  locale: CsvLocale = 'zh-CN',
 ): string {
   const lookupNickname = (userId?: string): string => {
     if (!userId) return '';
@@ -74,14 +82,14 @@ export function formatFamilyTransactionsCsv(
       return left.id < right.id ? -1 : 1;
     });
 
-  const lines: string[] = [FAMILY_CSV_HEADERS.join(',')];
+  const lines: string[] = [CSV_HEADERS[locale].join(',')];
   for (const transaction of sorted) {
     const fields = [
       transaction.occurredOn,
       transaction.occurredAt.slice(11, 19),
-      typeLabel(transaction.type),
+      locale === 'en' ? EN_TYPE_LABELS[transaction.type] : typeLabel(transaction.type),
       categoryName(categories, transaction.categoryId),
-      centsToDecimalString(transaction.amountCents),
+      centsToDecimalString(transaction.amountCents, currency),
       transaction.note,
       transaction.id,
       lookupNickname(transaction.createdBy),
@@ -167,9 +175,21 @@ function normalizeCsvTime(rawTime: string): string | null {
   return null;
 }
 
-function headersMatch(actual: readonly string[], expected: readonly string[]): boolean {
-  if (actual.length !== expected.length) return false;
-  return expected.every((header, index) => (actual[index] ?? '').trim() === header);
+function isCsvHeader(row: readonly string[]): boolean {
+  // Legacy files omit the final recorder column.
+  return (row.length === 7 || row.length === 8) && Object.values(CSV_HEADERS).some(
+    (headers) => row.every((field, index) => field.trim() === headers[index]),
+  );
+}
+
+function parseCsvType(value: string): TransactionType | null {
+  if (value === typeLabel('income') || value === EN_TYPE_LABELS.income) return 'income';
+  if (value === typeLabel('expense') || value === EN_TYPE_LABELS.expense) return 'expense';
+  return null;
+}
+
+function isBlankRow(row: readonly string[]): boolean {
+  return row.length === 1 && (row[0] ?? '').trim() === '';
 }
 
 export function validateAndParseImportCsv(
@@ -177,6 +197,7 @@ export function validateAndParseImportCsv(
   options: {
     today: string;
     existingRecordIds: ReadonlySet<string>;
+    currency?: CurrencyCode;
   },
 ): CsvImportValidationResult {
   let allRows: string[][];
@@ -193,11 +214,8 @@ export function validateAndParseImportCsv(
     };
   }
 
-  const nonEmptyRows = allRows.filter(
-    (row) => !(row.length === 1 && (row[0] ?? '').trim() === ''),
-  );
-
-  if (nonEmptyRows.length === 0) {
+  const headerIndex = allRows.findIndex((row) => !isBlankRow(row));
+  if (headerIndex === -1) {
     return {
       ok: false,
       rows: [],
@@ -207,11 +225,8 @@ export function validateAndParseImportCsv(
     };
   }
 
-  const headerRow = nonEmptyRows[0] ?? [];
-  const isV1Format = headersMatch(headerRow, V1_CSV_HEADERS);
-  const isFamilyFormat = headersMatch(headerRow, FAMILY_CSV_HEADERS);
-
-  if (!isV1Format && !isFamilyFormat) {
+  const headerRow = allRows[headerIndex]!;
+  if (!isCsvHeader(headerRow)) {
     return {
       ok: false,
       rows: [],
@@ -219,15 +234,15 @@ export function validateAndParseImportCsv(
       totalErrorCount: 1,
       errors: [
         {
-          line: 1,
-          message: 'CSV 表头不匹配，应为「日期,时间,类型,分类,金额,备注,记录编号」',
+          line: headerIndex + 1,
+          message: 'CSV 表头不匹配，请使用 7 列或 8 列的中文或英文表头',
         },
       ],
     };
   }
 
-  const expectedColumnCount = isFamilyFormat ? 8 : 7;
-  const dataRowCount = nonEmptyRows.length - 1;
+  const expectedColumnCount = headerRow.length;
+  const dataRowCount = allRows.filter((row) => !isBlankRow(row)).length - 1;
   if (dataRowCount > MAX_CSV_IMPORT_ROWS) {
     return {
       ok: false,
@@ -243,9 +258,9 @@ export function validateAndParseImportCsv(
   const allErrors: CsvImportRowError[] = [];
   let skippedDuplicateCount = 0;
 
-  for (let rowIndex = 1; rowIndex < allRows.length; rowIndex += 1) {
+  for (let rowIndex = headerIndex + 1; rowIndex < allRows.length; rowIndex += 1) {
     const row = allRows[rowIndex] ?? [];
-    if (row.length === 1 && (row[0] ?? '').trim() === '') continue;
+    if (isBlankRow(row)) continue;
     const lineNumber = rowIndex + 1;
 
     if (row.length !== expectedColumnCount) {
@@ -263,7 +278,7 @@ export function validateAndParseImportCsv(
     const rawAmount = (row[4] ?? '').trim();
     const rawNote = (row[5] ?? '').trim();
     const rawId = (row[6] ?? '').trim();
-    const rawRecorder = isFamilyFormat ? (row[7] ?? '').trim() : '';
+    const rawRecorder = (row[7] ?? '').trim();
 
     if (!rawId) {
       allErrors.push({ line: lineNumber, message: '缺少记录编号' });
@@ -290,11 +305,11 @@ export function validateAndParseImportCsv(
       continue;
     }
 
-    if (rawType !== '收入' && rawType !== '支出') {
-      allErrors.push({ line: lineNumber, message: '类型必须为「收入」或「支出」' });
+    const parsedType = parseCsvType(rawType);
+    if (!parsedType) {
+      allErrors.push({ line: lineNumber, message: '类型必须为「收入」「支出」「Income」或「Expense」' });
       continue;
     }
-    const parsedType: TransactionType = rawType === '收入' ? 'income' : 'expense';
 
     const categoryLength = countChars(rawCategory);
     if (
@@ -306,7 +321,7 @@ export function validateAndParseImportCsv(
       continue;
     }
 
-    const amountError = validateAmount(rawAmount);
+    const amountError = validateAmount(rawAmount, options.currency);
     if (amountError) {
       allErrors.push({ line: lineNumber, message: amountError });
       continue;

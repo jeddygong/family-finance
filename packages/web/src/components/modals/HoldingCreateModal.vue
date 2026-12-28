@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import { CheckCircle2, TrendingUp } from 'lucide-vue-next';
 import {
   MAX_HOLDING_NAME_LENGTH,
@@ -9,14 +9,15 @@ import {
   validateHoldingDraft,
   type FieldError,
   type HoldingDraft,
-  type HoldingType,
 } from '@family-finance/shared';
 import { ApiError, mapFieldErrors } from '../../api/client';
 import { createHolding } from '../../api/holdings';
+import HoldingTypeSelect from '../business/HoldingTypeSelect.vue';
+import InstitutionCreateForm from '../business/InstitutionCreateForm.vue';
+import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
-  holdingTypeLabel,
   institutionLabel,
   localizeMessage,
 } from '../../i18n/domain';
@@ -31,18 +32,13 @@ const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const { t } = useI18n();
+const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode } = useMoney();
 
 const loading = ref(false);
 const submitting = ref(false);
 const errorSummary = ref('');
 const allFieldErrors = ref<FieldError[]>([]);
 const fieldErrorMap = ref<Record<string, string>>({});
-
-const typeOptions = computed(() => [
-  { label: holdingTypeLabel('demand'), value: 'demand' },
-  { label: holdingTypeLabel('fixed'), value: 'fixed' },
-  { label: holdingTypeLabel('fund'), value: 'fund' },
-]);
 
 const form = reactive<HoldingDraft>({
   name: '',
@@ -67,7 +63,7 @@ async function hydrateModal() {
   fieldErrorMap.value = {};
   loading.value = true;
   try {
-    await Promise.all([dict.loadInstitutions(), dict.loadMembers()]);
+    await Promise.all([dict.loadInstitutions(!dict.institutions.length), dict.loadMembers()]);
     const preferredInst = auth.preferences?.lastInstitutionId;
     const hasPreferred = dict.institutions.some((inst) => inst.id === preferredInst);
     form.name = '';
@@ -94,6 +90,7 @@ async function handleSubmit() {
 
   const localErrors = validateHoldingDraft(form, {
     today: auth.today,
+    currency: currencyCode.value,
     institutionIds: new Set(dict.institutions.map((item) => item.id)),
     memberIds: new Set(dict.activeMembers.map((item) => item.id)),
   });
@@ -167,17 +164,17 @@ watch(
 
     <el-skeleton v-if="loading" :rows="5" animated />
 
+    <InstitutionCreateForm
+      v-else-if="!errorSummary && !dict.institutions.length"
+      first-holding
+      @created="form.institutionId = $event"
+    />
     <div v-else class="stack-md">
       <FieldErrors :summary="errorSummary" :errors="allFieldErrors" />
 
       <el-form label-position="top" @submit.prevent="handleSubmit">
         <el-form-item :label="t('holdingCreate.typeLabel')">
-          <el-segmented
-            v-model="form.type"
-            :options="typeOptions"
-            block
-            @change="(val) => (form.type = val as HoldingType)"
-          />
+          <HoldingTypeSelect v-model="form.type" />
         </el-form-item>
 
         <div class="form-grid form-grid-2">
@@ -234,11 +231,11 @@ watch(
           >
             <el-input
               v-model="form.initialAmount"
-              inputmode="decimal"
-              placeholder="10000.00"
+              :inputmode="amountInputMode"
+              :placeholder="amountPlaceholder"
               class="mono"
             >
-              <template #prefix><span class="mono">¥</span></template>
+              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
 
@@ -252,11 +249,11 @@ watch(
           >
             <el-input
               v-model="form.initialValuation"
-              inputmode="decimal"
+              :inputmode="amountInputMode"
               :placeholder="t('holdingCreate.initialValPlaceholder')"
               class="mono"
             >
-              <template #prefix><span class="mono">¥</span></template>
+              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
         </div>
@@ -344,7 +341,12 @@ watch(
         </span>
         <div class="row-wrap">
           <el-button @click="modals.closeHoldingCreate()">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" :loading="submitting" @click="handleSubmit">
+          <el-button
+            v-if="!loading && dict.institutions.length"
+            type="primary"
+            :loading="submitting"
+            @click="handleSubmit"
+          >
             {{ t('holdingCreate.confirmAdd') }}
           </el-button>
         </div>

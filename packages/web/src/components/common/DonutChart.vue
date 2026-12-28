@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatMoney } from '@family-finance/shared';
+import { useMoney } from '../../i18n/money';
+
+const { formatMoney } = useMoney();
 
 export interface DonutSegment {
   key: string;
@@ -142,6 +144,7 @@ const arcs = computed(() => {
 
 .legend-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -165,7 +168,7 @@ const arcs = computed(() => {
 .legend-label {
   font-weight: 600;
   color: var(--color-ink);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .legend-pct {
@@ -174,6 +177,7 @@ const arcs = computed(() => {
 }
 
 .legend-amt {
+  margin-left: auto;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-ink-secondary);
