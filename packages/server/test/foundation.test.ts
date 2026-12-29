@@ -136,7 +136,7 @@ describe('database layer & schema constraints', () => {
     }
   });
 
-  it.each([0, 1, 2, 3, 4])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
+  it.each([0, 1, 2, 3, 4, 5])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
     const dir = makeTempDir('family-finance-upgrade-');
     const databasePath = path.join(dir, 'ledger.db');
     const migrations = resolveMigrationsFolder();
@@ -151,7 +151,7 @@ describe('database layer & schema constraints', () => {
     const legacy = createDatabase({ databasePath, migrationsFolder: dir });
     // Use original columns for all versions and populate newer columns when present.
     const records = (client: typeof legacy) => ({
-      holdings: client.sqlite.prepare<[], object>('SELECT * FROM holdings ORDER BY id').all(),
+      holdings: client.sqlite.prepare<[], { id: string }>('SELECT * FROM holdings ORDER BY id').all(),
       events: client.sqlite.prepare<[], object>('SELECT * FROM holding_events ORDER BY id').all(),
       transactions: client.sqlite.prepare<[], object>('SELECT * FROM transactions ORDER BY id').all(),
     });
@@ -203,6 +203,14 @@ describe('database layer & schema constraints', () => {
           INSERT INTO account_movements VALUES ('adj','f','adjustment',NULL,'bank',200,'2026-01-03','','u','2026-01-03');
         `);
       }
+      if (minor >= 5) {
+        legacy.sqlite.exec(`
+          UPDATE holding_events SET account_id='bank', fee_cents=25 WHERE id='ea';
+          UPDATE holdings SET deleted_at=NULL WHERE id='b';
+          INSERT INTO holding_events (id,holding_id,type,amount_cents,occurred_on,seq,created_by,version,created_at,updated_at,account_id)
+            VALUES ('extra','b','buy_more',100,'2026-01-02',2,'u',1,'2026-01-02','2026-01-02','bank');
+        `);
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -211,7 +219,9 @@ describe('database layer & schema constraints', () => {
     const upgraded = createDatabase({ databasePath });
     try {
       expect(records(upgraded)).toEqual({
-        holdings: before.holdings.map((row) => ({ symbol: '', exchange: '', ...row })),
+        holdings: before.holdings.map((row) => ({
+          symbol: '', exchange: '', default_account_id: minor >= 5 && row.id === 'a' ? 'bank' : null, ...row,
+        })),
         events: before.events.map((row) => ({
           quantity: null, unit_price: null, provider: null, account_id: null, fee_cents: 0, reinvest: 0, ...row,
         })),

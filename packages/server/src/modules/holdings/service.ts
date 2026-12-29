@@ -50,7 +50,7 @@ import {
   isWithinRestoreGrace,
 } from '../common';
 import * as holdingsRepo from './repository';
-import { resolveFunding, touchInvestmentAccounts } from './funding';
+import { checkDefaultAccount, resolveFunding, touchInvestmentAccounts } from './funding';
 import { listFamilyAccounts } from '../accounts/repository';
 import { canManageAccount } from '../accounts/service';
 import { statusReader } from '../market/settings';
@@ -79,6 +79,7 @@ const fundingFields = {
 };
 
 const createHoldingSchema = zod.object({
+  defaultAccountId: fundingFields.accountId,
   ...fundingFields,
   id: zod.string().uuid({ message: '记录编号格式不正确' }).optional(),
   name: zod.string().optional().default(''),
@@ -97,6 +98,7 @@ const createHoldingSchema = zod.object({
 });
 
 const updateHoldingSchema = zod.object({
+  defaultAccountId: fundingFields.accountId,
   version: zod
     .number({ required_error: '缺少记录版本号' })
     .int()
@@ -169,10 +171,12 @@ function enrichHolding(
   summary: HoldingComputedSummary,
   institutionsById: ReadonlyMap<string, InstitutionRow>,
   usersById: ReadonlyMap<string, UserRow>,
+  accountsById: ReadonlyMap<string, AccountRow>,
   actor: AuthenticatedUser,
 ) {
   const institution = institutionsById.get(holding.institutionId);
   const owner = usersById.get(holding.ownerUserId);
+  const account = holding.defaultAccountId ? accountsById.get(holding.defaultAccountId) : undefined;
   return {
     id: holding.id,
     name: holding.name,
@@ -184,6 +188,9 @@ function enrichHolding(
     ownerUserId: holding.ownerUserId,
     ownerNickname: owner?.nickname ?? '未知成员',
     ownerStatus: owner?.status ?? 'removed',
+    defaultAccountId: holding.defaultAccountId,
+    defaultAccountName: account?.name ?? null,
+    defaultAccountArchived: Boolean(account?.archivedAt),
     firstBoughtOn: holding.firstBoughtOn,
     maturityOn: holding.maturityOn,
     note: holding.note,
@@ -412,7 +419,7 @@ export function listHoldingsOverview(
   now: Date,
 ) {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
-  const { familyInstitutions, institutionsById, usersById } = buildLookupContext(
+  const { familyInstitutions, institutionsById, usersById, accountsById } = buildLookupContext(
     dbClient.db,
     family.id,
   );
@@ -422,7 +429,7 @@ export function listHoldingsOverview(
   const enrichedAll = histories.map(({ holding, events }) => {
     const summary = computeHoldingSummary(holding, events, today, family.currency);
     return {
-      ...enrichHolding(holding, summary, institutionsById, usersById, authContext.user),
+      ...enrichHolding(holding, summary, institutionsById, usersById, accountsById, authContext.user),
       market: readMarket(holding, summary),
     };
   });
@@ -533,7 +540,7 @@ export function getHoldingDetail(
   return {
     today,
     holding: {
-      ...enrichHolding(holding, summary, institutionsById, usersById, authContext.user),
+      ...enrichHolding(holding, summary, institutionsById, usersById, accountsById, authContext.user),
       market: statusReader(dbClient.db, family)(holding, summary),
     },
     summary,
@@ -581,6 +588,10 @@ function assertEventRetry(
   ) throw new ConflictError(retryConflict);
 }
 
+function initialDefaultAccount(input: zod.infer<typeof createHoldingSchema>) {
+  return input.defaultAccountId === undefined ? input.accountId ?? null : input.defaultAccountId;
+}
+
 function assertHoldingRetry(
   holding: HoldingRow,
   events: readonly SavedEvent[],
@@ -592,6 +603,7 @@ function assertHoldingRetry(
     holding.institutionId !== input.institutionId || holding.note !== input.note.trim() ||
     holding.symbol !== input.symbol || holding.exchange !== input.exchange ||
     holding.ownerUserId !== (input.ownerUserId || holding.createdBy) ||
+    holding.defaultAccountId !== initialDefaultAccount(input) ||
     holding.maturityOn !== (input.type === 'fixed' ? input.maturityOn : null)
   ) throw new ConflictError(retryConflict);
   assertEventRetry(events.find(event => event.type === 'buy_initial'), {
@@ -675,6 +687,10 @@ export function createHolding(
     touchInvestmentAccounts(tx, authContext.user, draft.ownerUserId, [
       { accountId: funding.accountId, occurredOn: draft.firstBoughtOn },
     ]);
+    const defaultAccountId = initialDefaultAccount(parsed);
+    if (defaultAccountId && defaultAccountId !== funding.accountId) {
+      checkDefaultAccount(authContext.user, draft.ownerUserId, accountsById.get(defaultAccountId));
+    }
     const holdingId = parsed.id ?? randomUUID();
     const createdHolding = holdingsRepo.insertHolding(tx, {
       id: holdingId,
@@ -685,6 +701,7 @@ export function createHolding(
       institutionId: draft.institutionId,
       type: draft.type,
       ownerUserId: draft.ownerUserId,
+      defaultAccountId,
       firstBoughtOn: draft.firstBoughtOn,
       maturityOn: draft.type === 'fixed' ? draft.maturityOn : null,
       note: draft.note.trim(),
@@ -745,7 +762,7 @@ export function createHolding(
     return {
       statusCode: 201,
       body: {
-        holding: enrichHolding(createdHolding, summary, institutionsById, usersById, authContext.user),
+        holding: enrichHolding(createdHolding, summary, institutionsById, usersById, accountsById, authContext.user),
         summary,
         events: orderedEvents,
       },
@@ -771,7 +788,7 @@ export function updateHolding(
     assertCanEditHolding(authContext.user, existing);
 
     const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
-    const { familyInstitutions, familyUsers, institutionsById, usersById } = buildLookupContext(
+    const { familyInstitutions, familyUsers, institutionsById, usersById, accountsById } = buildLookupContext(
       tx,
       authContext.user.familyId,
     );
@@ -821,6 +838,19 @@ export function updateHolding(
 
     throwIfFieldErrors(errors);
 
+    // Older clients omit the preference. Never carry it over to another owner.
+    const ownerChanged = nextOwnerUserId !== existing.ownerUserId;
+    const defaultAccountId = parsed.defaultAccountId === undefined
+      ? (ownerChanged ? null : existing.defaultAccountId)
+      : parsed.defaultAccountId;
+    if (ownerChanged || defaultAccountId !== existing.defaultAccountId) {
+      if (existing.defaultAccountId && !canManageAccount(authContext.user, existing)) {
+        throw new ForbiddenError('无权操作此账户');
+      }
+      if (defaultAccountId) {
+        checkDefaultAccount(authContext.user, nextOwnerUserId, accountsById.get(defaultAccountId));
+      }
+    }
     const updated = holdingsRepo.updateHoldingWithOptimisticLock(tx, {
       id: existing.id,
       familyId: authContext.user.familyId,
@@ -831,6 +861,7 @@ export function updateHolding(
       institutionId: nextInstitutionId,
       type: nextType,
       ownerUserId: nextOwnerUserId,
+      defaultAccountId,
       maturityOn: nextType === 'fixed' ? rawMaturity : null,
       note: nextNote,
       updatedBy: authContext.user.id,
@@ -845,7 +876,7 @@ export function updateHolding(
     const summary = computeHoldingSummary(updated, activeEvents, today, family.currency);
 
     return {
-      holding: enrichHolding(updated, summary, institutionsById, usersById, authContext.user),
+      holding: enrichHolding(updated, summary, institutionsById, usersById, accountsById, authContext.user),
       summary,
     };
   });
@@ -932,7 +963,7 @@ export function restoreHolding(
     );
 
     return {
-      holding: enrichHolding(target, summary, institutionsById, usersById, authContext.user),
+      holding: enrichHolding(target, summary, institutionsById, usersById, accountsById, authContext.user),
       summary,
       events: orderedEvents,
     };

@@ -1,4 +1,4 @@
-import type { AccountHistoryItem, AccountOption, AccountType, AccountView, WealthOverview } from '@family-finance/shared';
+import type { AccountHistoryItem, AccountOption, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
 import { apiRequest } from './client';
 
 export type { AccountHistoryItem, AccountView } from '@family-finance/shared';
@@ -22,6 +22,7 @@ export function fetchAccount(id: string): Promise<{
   today: string;
   account: AccountView;
   items: AccountHistoryItem[];
+  linkedHoldings: LinkedHolding[];
 }> {
   return apiRequest(path + '/' + encodeURIComponent(id));
 }
@@ -43,6 +44,7 @@ export function createAccount(payload: {
 export function updateAccount(id: string, payload: {
   version: number;
   name?: string;
+  openedOn?: string;
   archived?: boolean;
 }) {
   return save(path + '/' + encodeURIComponent(id), payload, 'PATCH');

@@ -7,7 +7,7 @@ import {
 } from 'lucide-vue-next';
 import {
   MESSAGES, accountGroup,
-  type AccountView, type AccountHistoryItem,
+  type AccountView, type AccountHistoryItem, type LinkedHolding,
 } from '@family-finance/shared';
 import { fetchAccount, fetchAccounts, updateAccount } from '../../api/accounts';
 import { ApiError } from '../../api/client';
@@ -23,6 +23,7 @@ import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
 import AccountEditor from '../accounts/AccountEditor.vue';
 import AccountHistory from '../accounts/AccountHistory.vue';
+import AccountHoldings from '../accounts/AccountHoldings.vue';
 import type { AccountAction, AccountFilter } from '../accounts/accountForm';
 
 const route = useRoute();
@@ -42,6 +43,7 @@ const accountId = computed(() => typeof route.query.accountId === 'string' ? rou
 const accounts = ref<AccountView[]>([]);
 const selected = ref<AccountView>();
 const history = ref<AccountHistoryItem[]>([]);
+const linkedHoldings = ref<LinkedHolding[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const archiving = ref(false);
@@ -83,6 +85,7 @@ async function reload() {
     auth.setToday(list.today);
     selected.value = detail?.account;
     history.value = detail?.items ?? [];
+    linkedHoldings.value = detail?.linkedHoldings ?? [];
     accounts.value = list.items;
   } catch (error) {
     if (request !== requestId) return;
@@ -178,7 +181,7 @@ watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], rel
             <button class="btn btn-secondary" :disabled="archiving || editable.length < 2" @click="action = 'transfer'">
               <ArrowRightLeft :size="16" /> {{ t('accounts.transfer') }}
             </button>
-            <button class="btn btn-secondary" :disabled="archiving" @click="action = 'rename'">
+            <button class="btn btn-secondary" :disabled="archiving" @click="action = 'edit'">
               <Pencil :size="16" /> {{ t('common.edit') }}
             </button>
           </template>
@@ -193,6 +196,7 @@ watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], rel
         </div>
       </div>
 
+      <AccountHoldings v-if="linkedHoldings.length" :items="linkedHoldings" :balance-cents="selected.balanceCents" />
       <AccountHistory :account="selected" :items="history" :today="auth.today" />
     </template>
 

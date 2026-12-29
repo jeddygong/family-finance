@@ -43,6 +43,13 @@
       "when": 1798515076104,
       "tag": "0005_investment_cash_flows",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798527303683,
+      "tag": "0006_holding_default_account",
+      "breakpoints": true
     }
   ]
 }

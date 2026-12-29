@@ -76,7 +76,7 @@ export function insertAccount(db: DbExecutor, account: typeof accounts.$inferIns
 export function touchAccount(
   db: DbExecutor,
   account: AccountRow,
-  patch: Partial<Pick<AccountRow, 'name' | 'archivedAt'>> = {},
+  patch: Partial<Pick<AccountRow, 'name' | 'openedOn' | 'archivedAt'>> = {},
 ) {
   return db.update(accounts)
     .set({ ...patch, version: sql`${accounts.version} + 1` })

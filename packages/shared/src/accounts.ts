@@ -26,6 +26,15 @@ export interface AccountView extends AccountRecord {
   canEdit: boolean;
 }
 
+/** Display only. The market value is already included in household assets. */
+export interface LinkedHolding {
+  id: string;
+  name: string;
+  institutionName: string;
+  marketCents: number;
+  cumulativeGainCents: number;
+}
+
 export type AccountOption = Pick<AccountView, 'id' | 'name' | 'type' | 'ownerUserId' | 'ownerNickname' | 'openedOn'>;
 
 export function isInvestmentAccount(type: AccountType) {

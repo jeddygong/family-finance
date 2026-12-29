@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ACCOUNT_TYPES,
   buildAccountHistory,
+  computeHoldingSummary,
   computeWealth,
   countChars,
   normalizeAmountText,
@@ -13,6 +14,7 @@ import {
   type AccountOption,
   type AccountView,
   type CurrencyCode,
+  type LinkedHolding,
   type WealthOverview,
 } from '@family-finance/shared';
 import { z } from 'zod';
@@ -22,7 +24,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { parseOrThrow } from '../../http/parse';
 import type { AuthenticatedUser } from '../../security/auth-hook';
 import { getFamilyToday, hasControlChars, isSqliteUniqueError } from '../common';
-import { familyHoldingHistories } from '../holdings/repository';
+import { accountHoldingHistories, familyHoldingHistories } from '../holdings/repository';
 import { listFamilyUsers } from '../transactions/repository';
 import * as repo from './repository';
 
@@ -43,10 +45,11 @@ const createSchema = z.object({
 const updateSchema = z.object({
   version,
   name: name.optional(),
+  openedOn: z.string().trim().optional(),
   archived: z.boolean().optional(),
 }).strict().refine(
-  (value) => value.name !== undefined || value.archived !== undefined,
-  '请提供账户名称或归档状态',
+  (value) => value.name !== undefined || value.openedOn !== undefined || value.archived !== undefined,
+  '请提供账户名称、期初日期或归档状态',
 );
 
 const movement = z.object({
@@ -175,9 +178,22 @@ export function getAccount(client: DatabaseClient, actor: AuthenticatedUser, id:
     const { balances } = computeWealth({
       today, currency: family.currency, accounts: [account], ...changes,
     });
+    // These positions are shown alongside cash, never posted to the account.
+    const linkedHoldings: LinkedHolding[] = [];
+    for (const { holding, events } of accountHoldingHistories(db, family.id, id)) {
+      const current = events.filter(event => event.occurredOn <= today);
+      if (!current.length) continue;
+      const summary = computeHoldingSummary(holding, current, today, family.currency);
+      if (summary.status === 'settled') continue;
+      linkedHoldings.push({
+        id: holding.id, name: holding.name, institutionName: holding.institutionName,
+        marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
+      });
+    }
     return {
       today,
       account: accountViews(db, actor, [account], balances)[0]!,
+      linkedHoldings,
       items: buildAccountHistory(id, accounts, changes.movements, changes.transactions, changes.investmentEvents, today),
     };
   });
@@ -227,6 +243,21 @@ export function updateAccount(
   const parsed = parseOrThrow(updateSchema, input);
   return client.transactionImmediate((db) => {
     const account = requireWritable(db, actor, id, parsed.version, true);
+    const openedOn = parsed.openedOn ?? account.openedOn;
+    if (openedOn !== account.openedOn) {
+      if (account.archivedAt) check('openedOn', '账户已归档，请先取消归档');
+      const { today } = getFamilyToday(db, actor.familyId, now);
+      check('openedOn', validateDate(openedOn, today));
+      // Moving the opening forward must never exclude an existing cash flow.
+      if (openedOn > account.openedOn) {
+        const changes = repo.readAccountChanges(db, actor.familyId, id);
+        const beforeOpening = (item: { occurredOn: string }) => item.occurredOn < openedOn;
+        if (changes.transactions.some(beforeOpening) || changes.movements.some(beforeOpening)
+          || changes.investmentEvents.some(beforeOpening)) {
+          check('openedOn', '期初日期不能晚于该账户的第一笔流水');
+        }
+      }
+    }
     if (parsed.archived && !account.archivedAt) {
       const { today, family } = getFamilyToday(db, actor.familyId, now);
       const changes = repo.readAccountChanges(db, family.id, id);
@@ -243,6 +274,7 @@ export function updateAccount(
     saveAccount(() => {
       const updated = repo.touchAccount(db, account, {
         name: parsed.name ?? account.name,
+        openedOn,
         archivedAt: parsed.archived === undefined ? account.archivedAt
           : parsed.archived ? account.archivedAt ?? now.toISOString() : null,
       });

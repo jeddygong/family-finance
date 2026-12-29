@@ -95,6 +95,8 @@ export interface InstitutionRecord {
 }
 
 export interface HoldingRecord {
+  /** Suggested settlement account. Only events with accountId move cash. */
+  defaultAccountId?: string | null;
   symbol?: string;
   exchange?: string;
   id: string;
@@ -142,6 +144,7 @@ export interface HoldingFundingDraft {
 }
 
 export interface HoldingDraft extends HoldingFundingDraft {
+  defaultAccountId?: string | null;
   symbol?: string;
   exchange?: string;
   initialQuantity?: string;

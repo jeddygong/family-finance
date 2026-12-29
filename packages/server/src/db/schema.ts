@@ -249,6 +249,7 @@ export const holdings = sqliteTable(
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => users.id),
+    defaultAccountId: text('default_account_id').references(() => accounts.id),
     firstBoughtOn: text('first_bought_on').notNull(),
     maturityOn: text('maturity_on'),
     note: text('note').notNull().default(''),
@@ -265,6 +266,7 @@ export const holdings = sqliteTable(
   },
   (table) => [
     index('holdings_family_institution_idx').on(table.familyId, table.institutionId),
+    index('holdings_default_account_id_idx').on(table.defaultAccountId),
     check(
       'holdings_type_check',
       sql`${table.type} in ('demand', 'fixed', 'money_market', 'fund', 'stock', 'etf', 'bond', 'other')`,

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AccountHistoryItem, AccountType, AccountView, WealthOverview } from '@family-finance/shared';
+import type { AccountHistoryItem, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setupAdminAndMember } from './helpers/api-client';
@@ -20,7 +20,7 @@ describe('holding cash flows', () => {
     const wealth = async (memberId?: string) =>
       (await admin.get(accounts + '/wealth' + (memberId ? '?memberId=' + memberId : ''))).json() as WealthOverview;
     const detail = async (id: string) => (await admin.get(accounts + '/' + id)).json() as {
-      account: AccountView; items: AccountHistoryItem[];
+      account: AccountView; items: AccountHistoryItem[]; linkedHoldings: LinkedHolding[];
     };
     async function open(name: string, type: AccountType, openingAmount: string, ownerUserId = adminUser.id) {
       const response = await admin.post(accounts, { name, type, ownerUserId, openingAmount, openedOn: '2026-04-01' });
@@ -48,12 +48,75 @@ describe('holding cash flows', () => {
     return { ...family, bank, draft, list, detail, wealth, open, create };
   }
 
+  it('links a backfilled holding independently of payments and moves or clears the link without moving money', async () => {
+    const { admin, bank, draft, open, detail, create, wealth } = await setup();
+    const wallet = await open('Wallet', 'wallet', '0');
+    const entry = {
+      ...draft, funding: 'historical', accountId: null, firstBoughtOn: '2026-03-01', defaultAccountId: bank,
+    };
+    const { holding, path, events, append } = await create(entry);
+    const link = { defaultAccountId: bank, defaultAccountName: 'Bank', defaultAccountArchived: false };
+    expect(holding).toMatchObject(link);
+    expect(events).toMatchObject([{ type: 'buy_initial', accountId: null }]);
+    expect((await admin.post(holdings, entry)).statusCode).toBe(200);
+    expect((await admin.post(holdings, { ...entry, defaultAccountId: wallet })).statusCode).toBe(409);
+    await append({ type: 'dividend', amount: '5', accountId: wallet });
+    const row = {
+      id: draft.id, name: draft.name, institutionName: holding.institutionName, marketCents: 30000, cumulativeGainCents: 500,
+    };
+    expect((await admin.get(holdings)).json().groups[0].items[0]).toMatchObject(link);
+    expect(await detail(bank)).toMatchObject({ items: [], linkedHoldings: [row], account: { balanceCents: 100000 } });
+    const paid = await detail(wallet);
+    expect(paid).toMatchObject({ items: [{ type: 'dividend', amountCents: 500 }], linkedHoldings: [] });
+    const history = (await wealth()).history;
+    expect(history.at(-1)?.totalAssetsCents).toBe(130500);
+    const version = (await admin.get(path)).json().holding.version;
+    const moved = await admin.patch(path, { version, defaultAccountId: wallet });
+    expect(moved.json().holding).toMatchObject({ defaultAccountId: wallet, defaultAccountName: 'Wallet' });
+    expect((await detail(bank)).linkedHoldings).toEqual([]);
+    expect(await detail(wallet)).toMatchObject({ items: paid.items, linkedHoldings: [row] });
+    expect((await wealth()).history).toEqual(history);
+    expect((await admin.delete(path)).statusCode).toBe(200);
+    expect((await detail(wallet)).linkedHoldings).toEqual([]);
+    const restored = await admin.post(path + '/restore');
+    expect(restored.json().holding.defaultAccountId).toBe(wallet);
+    expect((await detail(wallet)).linkedHoldings).toEqual([row]);
+    const cleared = await admin.patch(path, { version: restored.json().holding.version, defaultAccountId: null });
+    expect(cleared.json().holding).toMatchObject({
+      defaultAccountId: null, defaultAccountName: null, defaultAccountArchived: false,
+    });
+    expect(await detail(wallet)).toMatchObject({ items: paid.items, linkedHoldings: [] });
+    expect((await wealth()).history).toEqual(history);
+  });
+
+  it('checks default account ownership, permissions and availability without preventing archival', async () => {
+    const { admin, member, memberUser, adminUser, draft, bank, open, create } = await setup();
+    const cash = await open('Cash', 'cash', '0', memberUser.id);
+    const backfill = { ...draft, accountId: null, funding: 'historical' };
+    expect((await member.post(holdings, {
+      ...backfill, ownerUserId: adminUser.id, defaultAccountId: bank,
+    })).statusCode).toBe(403);
+    expect((await admin.post(holdings, { ...backfill, defaultAccountId: cash })).statusCode).toBe(400);
+    const { path } = await create({ ...backfill, ownerUserId: memberUser.id });
+    const credit = await open('Card', 'credit', '0', memberUser.id);
+    expect((await member.patch(path, { version: 1, defaultAccountId: credit })).statusCode).toBe(400);
+    expect((await member.patch(path, { version: 1, defaultAccountId: cash })).statusCode).toBe(200);
+    const url = accounts + '/' + cash;
+    expect((await member.patch(url, { version: 1, archived: true })).statusCode).toBe(200);
+    expect((await admin.get(path)).json().holding).toMatchObject({ defaultAccountId: cash, defaultAccountArchived: true });
+    const edited = await member.patch(path, { version: 2, name: 'Renamed', defaultAccountId: cash });
+    expect(edited.json().holding).toMatchObject({ name: 'Renamed', defaultAccountId: cash, defaultAccountArchived: true });
+    expect((await member.patch(path, { version: 3, defaultAccountId: null })).statusCode).toBe(200);
+    expect((await member.patch(path, { version: 4, defaultAccountId: cash })).statusCode).toBe(400);
+  });
+
   it('reconciles net proceeds, fees, account ledgers and month-end wealth without recording daily spending', async () => {
     const { admin, adminUser, memberUser, today, bank, draft, open, create, list, detail, wealth } = await setup();
     const wallet = await open('Wallet', 'wallet', '0');
     const purchase = { ...draft, fee: '1.20', funding: 'account' };
     const { holding, events, changes, append, path } = await create(purchase);
     expect(holding.id).toBe(purchase.id);
+    expect(holding).toMatchObject({ defaultAccountId: bank, defaultAccountName: 'Bank', defaultAccountArchived: false });
     expect(events).toMatchObject([{
       type: 'buy_initial', accountId: bank, accountName: 'Bank', amountCents: 30000, feeCents: 120, reinvest: false,
     }]);
@@ -70,6 +133,7 @@ describe('holding cash flows', () => {
     const beforeSale = (await wealth()).current;
     expect(beforeSale).toMatchObject({ liquidCents: 76700, holdingsCents: 24000, netWorthCents: 100700 });
     const sale = await append({ type: 'redeem_all', amount: '246', fee: '1.50', accountId: wallet, occurredOn: today });
+    expect((await detail(bank)).linkedHoldings).toEqual([]);
     expect(sale.summary).toMatchObject({
       status: 'settled', totalBoughtCents: 40200, totalRedeemedCents: 40350, totalDividendCents: 1025,
       totalFeeCents: 475, cumulativeGainCents: 1150, currentMarketCents: 0,
@@ -97,6 +161,7 @@ describe('holding cash flows', () => {
     }
     const redemption = changes + '/' + sale.event.id;
     expect((await admin.delete(redemption)).statusCode).toBe(200);
+    expect((await detail(bank)).linkedHoldings).toMatchObject([{ id: holding.id, marketCents: 24000 }]);
     expect((await wealth()).current).toEqual(beforeSale);
     expect((await detail(wallet)).account.balanceCents).toBe(15900);
     expect((await admin.post(redemption + '/restore')).statusCode).toBe(200);
@@ -193,7 +258,10 @@ describe('holding cash flows', () => {
     });
     const latestPrice = async () => (await admin.get(path)).json().events[0].amountCents;
     expect(await latestPrice()).toBe(12600);
-    expect(await detail(bank)).toEqual(initialBank);
+    expect(await detail(bank)).toMatchObject({
+      account: initialBank.account, items: initialBank.items,
+      linkedHoldings: [{ id: draft.id, marketCents: 12600, cumulativeGainCents: 2600 }],
+    });
     expect((await wealth()).current.totalAssetsCents).toBe(102600);
     const payout = changes + '/' + added.event.id;
     const asCash = await admin.patch(payout, {
@@ -257,8 +325,10 @@ describe('holding cash flows', () => {
       expect((await admin.post(holdings, { ...draft, ...patch })).statusCode, JSON.stringify(patch)).toBe(400);
     }
     expect((await list()).every(a => a.version === 1)).toBe(true);
-    const { changes, path, events } = await create(draft);
+    const { changes, path, events, holding } = await create({ ...draft, defaultAccountId: null });
     const before = await detail(bank);
+    expect(holding.defaultAccountId).toBeNull();
+    expect(before).toMatchObject({ linkedHoldings: [], items: [{ type: 'buy_initial', amountCents: -30000 }] });
     for (const invalid of [
       { type: 'buy_more', funding: 'account' }, { type: 'redeem_part' }, { type: 'dividend' },
       { type: 'valuation', accountId: bank },
@@ -280,12 +350,17 @@ describe('holding cash flows', () => {
   });
 
   it('lets a recorder maintain another member’s historical holding without control over their cash', async () => {
-    const { admin, adminUser, member, draft, bank, detail } = await setup();
+    const { admin, adminUser, member, memberUser, draft, bank, detail } = await setup();
     const response = await member.post(holdings, {
       ...draft, ownerUserId: adminUser.id, accountId: null, funding: 'historical',
     });
     expect(response.statusCode).toBe(201);
     const path = holdings + '/' + draft.id;
+    expect((await admin.patch(path, { version: 1, defaultAccountId: bank })).statusCode).toBe(200);
+    expect((await member.patch(path, { version: 2, defaultAccountId: null })).statusCode).toBe(403);
+    expect((await member.patch(path, { version: 2, ownerUserId: memberUser.id })).statusCode).toBe(403);
+    const edit = await member.patch(path, { version: 2, note: 'Reviewed' });
+    expect(edit.json().holding).toMatchObject({ note: 'Reviewed', defaultAccountId: bank });
     const linked = await admin.post(path + '/events', { type: 'buy_more', amount: '20', accountId: bank });
     expect(linked.statusCode).toBe(201);
     const history = (await member.get(path)).json();
@@ -301,15 +376,19 @@ describe('holding cash flows', () => {
 
   it('keeps historical additions off the account and rechecks the owner when restoring a linked trade', async () => {
     const { admin, memberUser, draft, create, detail, bank, wealth } = await setup();
-    const { append, path, changes } = await create({ ...draft, funding: 'historical', accountId: null });
+    const { append, path, changes } = await create({
+      ...draft, funding: 'historical', accountId: null, defaultAccountId: bank,
+    });
     await append({ type: 'buy_more', funding: 'historical', amount: '50', occurredOn: '2026-04-16' });
     expect((await detail(bank)).items).toEqual([]);
     const { event } = await append({ type: 'dividend', accountId: bank, amount: '10' });
     const payout = changes + '/' + event.id;
     expect((await admin.delete(payout)).statusCode).toBe(200);
     const version = (await admin.get(path)).json().holding.version;
-    expect((await admin.patch(path, { version, ownerUserId: memberUser.id })).statusCode).toBe(200);
+    const moved = await admin.patch(path, { version, ownerUserId: memberUser.id });
+    expect(moved.json().holding).toMatchObject({ ownerUserId: memberUser.id, defaultAccountId: null, defaultAccountName: null });
     const before = await detail(bank);
+    expect(before.linkedHoldings).toEqual([]);
     expect((await admin.post(payout + '/restore')).statusCode).toBe(400);
     expect(await detail(bank)).toEqual(before);
     expect((await wealth(memberUser.id)).current).toMatchObject({ holdingsCents: 35000, liquidCents: 0 });

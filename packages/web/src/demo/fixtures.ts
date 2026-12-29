@@ -200,6 +200,9 @@ export function sampleHoldings(today: string): Array<{
     const holding = {
       id, name, type, maturityOn, institutionId: institution.id, institutionName: institution.name,
       symbol: id === 'demo-index' ? 'DEMO' : '', exchange: '',
+      defaultAccountId: id === 'demo-index' ? wallet.accountId : null,
+      defaultAccountName: id === 'demo-index' ? wallet.accountName : null,
+      defaultAccountArchived: false,
       ownerUserId: owner.id, ownerNickname: owner.nickname, ownerStatus: owner.status,
       firstBoughtOn: initial.occurredOn, note: '演示产品', createdBy: owner.id, updatedBy: owner.id,
       version: 1, createdAt: initial.createdAt, updatedAt: events.at(-1)!.updatedAt, canEdit: false,

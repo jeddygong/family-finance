@@ -10,7 +10,7 @@ import {
   type CurrencyCode,
 } from '@family-finance/shared';
 
-export type AccountAction = 'create' | 'rename' | 'adjust' | 'transfer';
+export type AccountAction = 'create' | 'edit' | 'adjust' | 'transfer';
 export type AccountFilter = 'all' | AccountGroup | 'archived';
 
 /** History is newest first, so the first matching row includes all changes on that day. */

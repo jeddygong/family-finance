@@ -126,6 +126,21 @@
     width: calc(100vw - 24px) !important;
     padding: 1.1rem 1rem !important;
   }
+
+  /* Keep the save action visible as the account fields wrap on narrow phones. */
+  .el-dialog.holding-dialog {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .holding-dialog > .el-dialog__body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-inline: -4px;
+    padding-inline: 4px;
+  }
 }
 
 /* MessageBox */

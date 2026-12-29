@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { MESSAGES, type AccountOption } from '@family-finance/shared';
 import type { EnrichedHoldingEvent } from '../src/api/holdings';
 import {
-  accountReversals, cashAccounts, fundingPayload, fundingPreview, initialFundingMode,
+  accountReversals, cashAccounts, fundingAccountId, fundingPayload, fundingPreview, initialFundingMode,
+  openingAfterDate,
 } from '../src/views/holdings/investmentForm';
 
 const event: EnrichedHoldingEvent = {
@@ -11,6 +12,10 @@ const event: EnrichedHoldingEvent = {
   createdBy: 'user', createdByNickname: 'Alex', createdByStatus: 'active',
   createdAt: '2026-04-01', updatedAt: '2026-04-01', canEdit: true,
 };
+const bank: AccountOption = {
+  id: 'bank', name: 'Bank', ownerUserId: 'user', ownerNickname: 'Alex', openedOn: '2026-03-01', type: 'bank',
+};
+const wallet: AccountOption = { ...bank, id: 'wallet', openedOn: '2026-04-01', type: 'wallet' };
 
 describe('investment funding forms', () => {
   it('defaults to real purchases but keeps historical entries unlinked when edited', () => {
@@ -28,14 +33,51 @@ describe('investment funding forms', () => {
   });
 
   it('shows only the owner’s bank accounts, wallets and cash', () => {
-    const bank: AccountOption = {
-      id: 'bank', name: 'Bank', ownerUserId: 'user', ownerNickname: 'Alex', openedOn: '2026-03-01', type: 'bank',
-    };
     const options = cashAccounts([
       bank, { ...bank, type: 'wallet' }, { ...bank, type: 'cash' }, { ...bank, type: 'credit' },
       { ...bank, type: 'loan' }, { ...bank, type: 'asset' }, { ...bank, ownerUserId: 'other' },
     ], 'user');
     expect(options.map(item => item.type)).toEqual(['bank', 'wallet', 'cash']);
+  });
+
+  it('offers a backfill only before every available account opens, not on the opening date', () => {
+    expect(openingAfterDate([wallet, bank], '2026-02-28')).toBe('2026-03-01');
+    expect(openingAfterDate([wallet, bank], '2026-03-01')).toBeNull();
+    expect(openingAfterDate([], '2026-01-01')).toBeNull();
+    expect(openingAfterDate([bank], '')).toBeNull();
+  });
+
+  it('keeps a historical default separate from settlement when toggling between modes', () => {
+    expect(fundingPayload('historical', 'bank', '0.20', 'wallet')).toEqual({
+      funding: 'historical', defaultAccountId: 'wallet', accountId: null, fee: '0.20', reinvest: false,
+    });
+    expect(fundingPayload('account', 'bank', '', 'wallet')).toEqual({
+      funding: 'account', accountId: 'bank', fee: '0', reinvest: false,
+    });
+    expect(fundingPayload('reinvest', 'bank', '', 'wallet')).toEqual({
+      accountId: null, reinvest: true, fee: '0',
+    });
+    expect(fundingPayload('historical', null, '', null)).not.toHaveProperty('defaultAccountId');
+  });
+
+  it('prefills only valid defaults and never picks a substitute account', () => {
+    const options = [bank, wallet];
+    const holding = { defaultAccountId: 'wallet' };
+    expect(fundingAccountId(null, options, '2026-03-31', holding)).toBeNull();
+    expect(fundingAccountId(null, options, '2026-04-01', holding)).toBe('wallet');
+    expect(fundingAccountId(null, options, '2026-04-02', { ...holding, defaultAccountArchived: true })).toBeNull();
+    expect(fundingAccountId(null, [bank], '2026-04-02', holding)).toBeNull();
+    expect(fundingAccountId(null, cashAccounts(options, 'other'), '2026-04-02', holding)).toBeNull();
+    expect(fundingAccountId(null, options, '2026-04-02', {})).toBeNull();
+    expect(fundingAccountId(null, options, '2026-04-02')).toBeNull();
+  });
+
+  it('retains explicit selections for validation and lets users clear a default in the undated editor', () => {
+    const holding = { defaultAccountId: 'bank' };
+    expect(fundingAccountId('wallet', [bank, wallet], '2026-04-02', holding)).toBe('wallet');
+    expect(fundingAccountId('wallet', [bank, wallet], '2026-03-01', holding)).toBe('wallet');
+    expect(fundingAccountId('old', [bank], '2026-04-01')).toBe('old');
+    expect(fundingAccountId(null, [bank], '', holding)).toBeNull();
   });
 
   it('previews the net amount at household precision, rejecting invalid fees', () => {

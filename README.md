@@ -15,7 +15,7 @@
 
 Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. Use it on desktop or mobile.
 
-[![Household assets, holdings, expenses and net worth history in v1.5.0](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+[![Household assets, holdings, expenses and net worth history](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
 **[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
@@ -45,16 +45,20 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 </details>
 
-## Investments and accounts in v1.5.0
+## Investments and accounts in v1.5.1
 
-[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.4 databases automatically. Existing account links and adjustments are preserved. Earlier holding events stay unlinked with zero fees. Unlinked ledger entries and CSV imports still count toward income and expenses only.
+[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.5.0 databases automatically. An existing holding gets a default account only if its first purchase recorded a payment account. Balances, fees, adjustments and actual transactions are preserved. Unlinked ledger entries and CSV imports still count toward income and expenses only.
 
 1. Open **Accounts** from the sidebar or the mobile overview. Enter a balance and its start date for each bank account, wallet, cash balance or other asset. Enter credit card and loan balances as positive amounts owed. Exclude any money already tracked in Holdings.
 2. Each new income or expense entry requires an account. Saving the entry updates its balance. Use **Transfer** to move money or pay a credit card bill. Transfers and adjustments stay out of spending reports.
 3. For purchases, redemptions and cash dividends, select a bank, cash or wallet account belonging to the holder. Preview the amount paid or received. Purchases debit principal plus fees. Redemptions and cash dividends credit net proceeds. Changes, deletions and undo update balances and net worth history without creating daily income or expenses.
-4. **If your balance already reflects a trade**, select **Existing holding** when adding a position or **Backfill** when recording a later event. Leave events covered by a manual adjustment in v1.4 unlinked to avoid counting them twice.
+4. **If your balance already reflects a trade**, select **Existing holding** when adding a position or **Backfill** for a later event. An existing holding can have a default account even if you bought it before the account's opening date. This records the holding without moving cash.
 5. **Account activity** shows balances before and after each entry, fees and links to holdings. Filter by date or type and export the matching rows as CSV. Use **Adjust balance** to reconcile the selected day’s closing balance against your statement. Only the difference is recorded.
 6. Review the overview. Assets include available cash, other positive balances and the current value of holdings. Negative balances count as debt. Net worth equals assets minus debt. The trend uses each month’s closing balance and the current month to date. Changes to past entries recalculate later months.
+
+**Default account.** A new purchase sets the paying account as the default. You can change or remove it in holding details without affecting earlier transactions. For later purchases, redemptions and cash dividends, the form suggests the default if it is active and open on that date. You can choose another account for just that transaction.
+
+**Account details.** The combined value adds the balance to the market value of open linked holdings for reference. Household assets count each holding once. You can edit an active account's opening date up to today or its first transaction, whichever comes first. A default link alone does not limit this date.
 
 Member filters use the owner for accounts and holdings, and the person who recorded the entry for income and expenses. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
 
@@ -117,20 +121,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.5.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.5.1 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.5.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.5.1`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.1). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.0-linux-amd64.tar.gz
+docker load -i family-finance-1.5.1-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -195,7 +199,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.0 from v1.0 through v1.4 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.1 from v1.0 through v1.5.0 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

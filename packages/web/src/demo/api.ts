@@ -17,6 +17,7 @@ import {
   toCents,
   todayInTimeZone,
   validateTransactionDraft,
+  type LinkedHolding,
   type TransactionDraft,
 } from '@family-finance/shared';
 import { ApiError, type RequestOptions } from '../api/client';
@@ -182,7 +183,13 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
       const account = demoWealth(today, null).accounts.find(item => pathname === '/api/accounts/' + item.id);
       if (account) {
         const items = buildAccountHistory(account.id, accounts, movements, transactions, investmentEvents, today);
-        return { today, account, items };
+        const linkedHoldings: LinkedHolding[] = holdings
+          .filter(({ holding }) => holding.defaultAccountId === account.id && holding.summary.status === 'active')
+          .map(({ holding: { id, name, institutionName, summary } }) => ({
+            id, name, institutionName,
+            marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
+          }));
+        return { today, account, items, linkedHoldings };
       }
     }
     const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);

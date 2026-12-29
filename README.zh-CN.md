@@ -15,7 +15,7 @@
 
 和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。桌面和手机都可以用浏览器访问。
 
-[![v1.5.0 财务总览，展示总资产、持仓、支出构成和净资产趋势](./docs/screenshots/overview-zh-CN.png)](https://jeddygong.github.io/family-finance/)
+[![财务总览，展示总资产、持仓、支出构成和净资产趋势](./docs/screenshots/overview-zh-CN.png)](https://jeddygong.github.io/family-finance/)
 
 **[试记一笔](https://jeddygong.github.io/family-finance/#/ledger)**，然后到[月报](https://jeddygong.github.io/family-finance/#/month)查看支出占比。演示和截图均使用虚构数据。试玩修改仅保留在当前页面，刷新后重置，请勿输入真实账单或密码。
 
@@ -45,16 +45,20 @@
 
 </details>
 
-## v1.5.0 · 理财交易与资金账户联动
+## v1.5.1 · 理财持仓与默认账户
 
-升级前，请先[备份并核验数据库](#备份更新与恢复)。启动时自动迁移 v1.0 至 v1.4 的数据。保留已有的记账关联和余额调整。旧持仓的变动不自动关联账户，手续费默认为零。原本未关联的收支和 CSV 导入记录仍只计入收支报表。
+升级前，请先[备份并核验数据库](#备份更新与恢复)。启动时自动迁移 v1.0 至 v1.5.0 的数据。只有首次买入时明确记录了付款账户的旧持仓，才会自动关联该账户。原有余额、手续费、余额调整和交易流水保持不变。原本未关联的收支和 CSV 导入记录仍只计入收支报表。
 
 1. 在侧栏或手机总览打开「资金账户」，录入银行存款、现金、电子钱包和其他资产的期初日期与余额。信用卡和贷款按正数填写欠款。已经在理财持仓中记录的金额要从账户余额中扣除，避免重复计算。
 2. 新增收入或支出时必须选择关联账户，保存后同步增减余额。账户间调拨、信用卡还款请用「转账」。转账和余额调整不计入收支。
 3. 实际买入、加仓、赎回或现金分红时，选择持有人名下的银行账户、现金或电子钱包。买入扣除本金和手续费，赎回和现金分红按扣费后的金额入账。保存前可预览金额。修改、删除或撤销会同步更新关联余额和净资产趋势，理财收付不计入日常收支。
-4. **余额已包含这笔收付时**，新增产品选择「补录已有持仓」，添加变动选择「历史补录」。如果在 v1.4 中已经手动调整过余额，请保留原记录的未关联状态，避免重复收付。
+4. **余额已包含这笔收付时**，新增产品选择「补录已有持仓」，添加变动选择「历史补录」。即使买入日期早于账户期初日期，补录已有持仓时也可以选择默认账户。补录只记录持仓，不会再次扣款。
 5. 在「账户明细」查看每笔交易前后的余额、手续费和关联持仓。可按日期和交易类型筛选，再导出对应明细。用「调整余额」核对所选日期的账面余额和实际余额，系统只记录差额。
 6. 总资产包含可用资金、其他资产及理财持仓市值，负余额计入负债。总资产扣除负债后得到净资产。趋势图展示各月末和本月截至今天的余额，补记、修改或撤销旧账后会重新计算。
+
+**默认账户**。实际买入时，付款账户自动成为默认账户。可在持仓详情修改或解除关联，不影响历史收付款。后续加仓、赎回和现金分红时，系统会预选交易当日可用的默认账户，单笔交易也可改用其他账户。
+
+**账户明细**。「相关资产合计」展示当前余额与关联的在持理财市值之和。每笔持仓只计入家庭总资产一次。未归档账户可编辑期初日期，最晚为今天，且不能晚于该账户的第一笔流水。仅作默认关联的持仓不会限制期初日期。
 
 按成员筛选时，资产和持仓按持有人统计，收支按记账人统计。家庭成员可查看全部账户、管理自己的账户，管理员可管理所有账户。余额归零后可归档，历史明细保留。需要修改关联账单时，请先重新启用账户。
 
@@ -117,20 +121,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.5.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.5.1 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.1`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.1) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.0-linux-amd64.tar.gz
+docker load -i family-finance-1.5.1-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -191,7 +195,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0 至 v1.4 升级到 v1.5.0 时，保留原有金额、账户、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0 至 v1.5.0 升级到 v1.5.1 时，保留原有金额、账户、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。

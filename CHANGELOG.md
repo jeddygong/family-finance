@@ -2,6 +2,23 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.1 — 2026-12-29
+
+### Default accounts for holdings
+
+- Choose an optional default account when recording an existing holding, even if it was bought before the account's opening date. A prompt offers to switch to this mode when the purchase predates all eligible accounts.
+- New purchases use the paying account as the default. Additional purchases, redemptions and cash dividends suggest the default when eligible. Override it for a single transaction, or change or clear it in the holding details without rewriting past payments.
+- Account details show open linked holdings, their gains and the combined value of the account and holdings. Household assets count each holding once.
+- Edit the opening date of an active account up to its first transaction or today, whichever comes first. These changes support English and Simplified Chinese on desktop and mobile.
+
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.5.1/README.md#back-up) before starting the new version. The automatic migration supports v1.0 through v1.5.0. Only an explicitly linked initial purchase supplies a default. No account balances, transactions, fees or investment events are rewritten.
+
+**API** — `POST /api/holdings` and `PATCH /api/holdings/:id` accept an optional `defaultAccountId`. Send `null` to clear it. Actual cash movements still require an explicit `accountId`. For an existing position use `funding: "historical"` and omit the payment account. Account details include `linkedHoldings`. Account updates accept `openedOn`.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.1` supports Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.1/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.1/README.zh-CN.md)
+
 ## v1.5.0 — 2026-12-29
 
 ### Investment transactions and account reconciliation

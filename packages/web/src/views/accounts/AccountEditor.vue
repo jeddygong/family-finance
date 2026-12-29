@@ -36,7 +36,9 @@ const type = ref<AccountType>(props.group === 'debt' ? 'credit' : props.group ==
 const name = ref(props.account?.name ?? '');
 const owner = ref(auth.isAdmin && dict.activeMembers.some(member => member.id === props.memberId)
   ? props.memberId : auth.user?.id);
-const date = ref(auth.today);
+const date = ref(props.action === 'edit' && props.account ? props.account.openedOn : auth.today);
+// The full account history is newest first, independent of the visible filters.
+const firstActivity = computed(() => props.action === 'edit' ? props.history.at(-1)?.occurredOn : undefined);
 const recorded = computed(() => props.action === 'adjust' && props.account
   ? closingBalance(props.account, props.history, date.value, auth.today, currencyCode.value)
   : null);
@@ -48,6 +50,7 @@ const toId = ref('');
 const source = computed(() => props.editable.find(account => account.id === fromId.value));
 const target = computed(() => props.editable.find(account => account.id === toId.value));
 const earliest = computed(() => {
+  if (props.action === 'edit') return minRecordDate(auth.today);
   const accounts = props.action === 'transfer' ? [source.value, target.value] : [props.account];
   return accounts.reduce((min, item) => item && item.openedOn > min ? item.openedOn : min, minRecordDate(auth.today));
 });
@@ -76,13 +79,19 @@ const amountLabel = computed(() => {
 
 function disableDate(value: Date) {
   const iso = formatISODate(value);
-  return iso < earliest.value || iso > auth.today;
+  return iso < earliest.value || iso > auth.today || (firstActivity.value !== undefined && iso > firstActivity.value);
 }
 
 function validationError(): string {
-  if (props.action === 'create' || props.action === 'rename') {
+  if (props.action === 'create' || props.action === 'edit') {
     if (!name.value.trim() || countChars(name.value.trim()) > 32) return t('accounts.nameRequired');
-    if (props.action === 'rename') return '';
+    if (props.action === 'edit') {
+      if (date.value === props.account?.openedOn) return '';
+      if (firstActivity.value && date.value > firstActivity.value) {
+        return t('accounts.openingLimit', { date: firstActivity.value });
+      }
+      return validateDate(date.value, auth.today);
+    }
     if (!owner.value) return t('common.checkInput');
   }
   if (props.action === 'transfer' && (!source.value || !target.value || fromId.value === toId.value)) {
@@ -113,8 +122,8 @@ async function save() {
         name: name.value.trim(), type: type.value, ownerUserId: owner.value,
         openingAmount: amount.value, openedOn: date.value,
       });
-    } else if (action === 'rename' && account) {
-      await updateAccount(account.id, { version: account.version, name: name.value.trim() });
+    } else if (action === 'edit' && account) {
+      await updateAccount(account.id, { version: account.version, name: name.value.trim(), openedOn: date.value });
     } else if (action === 'adjust' && account && delta.value !== null) {
       await adjustAccount(account.id, {
         version: account.version, amount: centsToDecimalString(delta.value, currencyCode.value),
@@ -173,7 +182,7 @@ async function save() {
         </div>
       </template>
 
-      <el-form-item v-if="action === 'create' || action === 'rename'" :label="t('accounts.name')" required>
+      <el-form-item v-if="action === 'create' || action === 'edit'" :label="t('accounts.name')" required>
         <el-input v-model="name" :placeholder="t('accounts.nameHint')" />
       </el-form-item>
 
@@ -221,7 +230,7 @@ async function save() {
         />
       </div>
 
-      <template v-if="action !== 'rename'">
+      <template v-if="action !== 'edit'">
         <el-form-item :label="amountLabel" required>
           <el-input
             v-model="amount"
@@ -243,19 +252,22 @@ async function save() {
             <strong class="mono">{{ formatMoney(account.balanceCents + delta) }}</strong>
           </div>
         </div>
-        <el-form-item v-if="action !== 'adjust'" :label="action === 'create' ? t('accounts.openedOn') : t('common.date')" required>
-          <el-date-picker
-            v-model="date" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
-            :clearable="false" :disabled-date="disableDate"
-          />
-        </el-form-item>
-        <el-form-item v-if="action !== 'create'" :label="t('common.optionalNote')">
+      </template>
+      <el-form-item v-if="action !== 'adjust'" :label="action === 'transfer' ? t('common.date') : t('accounts.openedOn')" required>
+        <el-date-picker
+          v-model="date" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+          :clearable="false" :disabled-date="disableDate"
+        />
+        <span v-if="firstActivity" class="field-hint">{{ t('accounts.openingLimit', { date: firstActivity }) }}</span>
+      </el-form-item>
+      <p v-if="action === 'create'" class="field-hint">
+        {{ isDebtType(type) ? t('accounts.debtHint') : t('accounts.exclusion') }}
+      </p>
+      <template v-if="action === 'transfer' || action === 'adjust'">
+        <el-form-item :label="t('common.optionalNote')">
           <el-input v-model="note" clearable />
         </el-form-item>
-        <p v-if="action === 'create'" class="field-hint">
-          {{ isDebtType(type) ? t('accounts.debtHint') : t('accounts.exclusion') }}
-        </p>
-        <p v-else class="field-hint">{{ t('accounts.noIncome') }}</p>
+        <p class="field-hint">{{ t('accounts.noIncome') }}</p>
         <p v-if="action === 'adjust' && date < auth.today" class="field-hint">{{ t('accounts.backdated') }}</p>
         <p v-else-if="action === 'adjust' && account?.type !== 'asset'" class="field-hint">{{ t('accounts.reconcile') }}</p>
       </template>

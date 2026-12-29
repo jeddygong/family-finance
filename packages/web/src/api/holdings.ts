@@ -16,6 +16,9 @@ export interface InstitutionItem extends InstitutionRecord {
 }
 
 export interface EnrichedHolding {
+  defaultAccountId?: string | null;
+  defaultAccountName?: string | null;
+  defaultAccountArchived?: boolean;
   market?: HoldingMarketStatus;
   symbol: string;
   exchange: string;
@@ -151,6 +154,7 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 }
 
 export function createHolding(payload: HoldingFundingDraft & {
+  defaultAccountId?: string | null;
   id?: string;
   symbol?: string;
   exchange?: string;
@@ -181,6 +185,7 @@ export function updateHolding(
   id: string,
   payload: {
     version: number;
+    defaultAccountId?: string | null;
     name?: string;
     symbol?: string;
     exchange?: string;

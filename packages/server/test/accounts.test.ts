@@ -29,6 +29,70 @@ describe('household accounts', () => {
     return { ...context, expense, income, accounts, wealth, create };
   }
 
+  it('edits the opening date with the account version and recalculates month-end balances', async () => {
+    const { admin, member, create, wealth, today, expense, income } = await setup();
+    const bank = await create('Bank', 'bank', '100');
+    const url = path + '/' + bank.id;
+    expect((await member.patch(url, { version: 1, openedOn: today })).statusCode).toBe(403);
+    for (const openedOn of ['', '2026-02-30', '2026-05-12']) {
+      expect((await admin.patch(url, { version: 1, openedOn })).statusCode).toBe(400);
+    }
+    const openedOn = '2026-03-15';
+    expect((await admin.patch(url, { version: 1, openedOn, name: 'Savings' })).statusCode).toBe(200);
+    expect((await admin.patch(url, { version: 1, openedOn: today })).statusCode).toBe(409);
+    expect((await admin.get(path + '/options')).json().items).toMatchObject([{ name: 'Savings', openedOn }]);
+    const entry = await admin.post(ledger, { ...expense, accountId: bank.id, amount: '5', date: '2026-03-20' });
+    expect(entry.statusCode).toBe(201);
+    expect((await admin.post(ledger, { ...income, accountId: bank.id, amount: '1', date: today })).statusCode).toBe(201);
+    expect((await wealth()).history).toMatchObject([
+      { date: '2026-03-31', netWorthCents: 9500 },
+      { date: '2026-04-30', netWorthCents: 9500 },
+      { date: today, netWorthCents: 9600 },
+    ]);
+    const rejected = await admin.patch(url, { version: 4, name: 'Changed', openedOn: '2026-03-21' });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().fieldErrors).toMatchObject([{ field: 'openedOn' }]);
+    expect((await admin.get(url)).json().account).toMatchObject({
+      version: 4, name: 'Savings', openedOn, openingCents: 10000, balanceCents: 9600,
+    });
+    const transaction = ledger + '/' + entry.json().transaction.id;
+    expect((await admin.delete(transaction)).statusCode).toBe(200);
+    expect((await admin.patch(url, { version: 5, openedOn: today })).statusCode).toBe(200);
+    expect((await admin.post(transaction + '/restore')).statusCode).toBe(400);
+    expect((await wealth()).history).toMatchObject([{ date: today, netWorthCents: 10100 }]);
+  });
+
+  it('allows the date of the first transfer, adjustment or investment but never a later day', async () => {
+    const { admin, create, institutions } = await setup();
+    const from = await create('Bank', 'bank', '100');
+    const to = await create('Cash', 'cash', '0');
+    const asset = await create('Car', 'asset', '200');
+    const wallet = await create('Wallet', 'wallet', '100');
+    const first = '2026-04-20';
+    expect((await admin.post(path + '/transfers', {
+      fromAccountId: from.id, toAccountId: to.id, fromVersion: 1, toVersion: 1, amount: '5', occurredOn: first,
+    })).statusCode).toBe(201);
+    expect((await admin.post(path + '/' + asset.id + '/adjustments', {
+      version: 1, amount: '10', occurredOn: first,
+    })).statusCode).toBe(201);
+    const buy = await admin.post('/api/holdings', {
+      name: 'Fund', type: 'fund', institutionId: institutions[0]!.id, accountId: wallet.id,
+      firstBoughtOn: first, initialAmount: '30',
+    });
+    expect(buy.statusCode).toBe(201);
+    for (const { id } of [from, to, asset, wallet]) {
+      const url = path + '/' + id;
+      const before = (await admin.get(url)).json();
+      expect((await admin.patch(url, { version: 2, openedOn: '2026-04-21' })).statusCode).toBe(400);
+      expect((await admin.patch(url, { version: 2, openedOn: first })).statusCode).toBe(200);
+      expect((await admin.get(url)).json()).toEqual({
+        ...before, account: { ...before.account, openedOn: first, version: 3 },
+      });
+    }
+    expect((await admin.delete('/api/holdings/' + buy.json().holding.id)).statusCode).toBe(200);
+    expect((await admin.patch(path + '/' + wallet.id, { version: 4, openedOn: '2026-04-21' })).statusCode).toBe(200);
+  });
+
   it('requires an account for every new income and expense before changing the ledger or balances', async () => {
     const { admin, expense, income, create, wealth } = await setup();
     const account = await create('Bank', 'bank', '0');
@@ -203,6 +267,7 @@ describe('household accounts', () => {
     expect((await member.patch(entry, { version: 2, accountId: null })).statusCode).toBe(403);
     expect((await member.delete(entry)).statusCode).toBe(403);
     expect((await admin.patch(url, { version: 2, archived: true })).statusCode).toBe(200);
+    expect((await admin.patch(url, { version: 3, openedOn: '2026-03-31' })).statusCode).toBe(400);
     expect((await admin.patch(entry, { version: 2, accountId: null })).statusCode).toBe(400);
     expect((await admin.delete(entry)).statusCode).toBe(400);
     expect((await admin.post(url + '/adjustments', {

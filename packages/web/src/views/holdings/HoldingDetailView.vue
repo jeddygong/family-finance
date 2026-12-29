@@ -28,6 +28,7 @@ import {
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
 import HoldingInstrumentFields from '../../components/business/HoldingInstrumentFields.vue';
 import HoldingTypeSelect from '../../components/business/HoldingTypeSelect.vue';
+import InvestmentAccountField from '../../components/business/InvestmentAccountField.vue';
 import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { useMoney } from '../../i18n/money';
@@ -62,6 +63,9 @@ const holding = ref<EnrichedHolding | null>(null);
 const summary = ref<HoldingComputedSummary | null>(null);
 const events = ref<EnrichedHoldingEvent[]>([]);
 const hasLinkedAccounts = computed(() => events.value.some(event => event.accountId));
+const ownerLocked = computed(() => hasLinkedAccounts.value || (
+  !!holding.value?.defaultAccountId && !auth.isAdmin && auth.user?.id !== holding.value.ownerUserId
+));
 
 const blockedCashEntry = computed(() => events.value.some(event => event.accountId && !event.canEdit));
 const eventModalOpen = ref(false);
@@ -118,9 +122,15 @@ const infoForm = reactive({
   institutionId: '',
   type: 'demand' as HoldingType,
   ownerUserId: '',
+  defaultAccountId: null as string | null,
   maturityOn: '',
   note: '',
 });
+
+function resetDefaultForOwner(ownerId: string) {
+  infoForm.defaultAccountId = ownerId === holding.value?.ownerUserId
+    ? holding.value.defaultAccountId ?? null : null;
+}
 
 async function loadDetail() {
   loading.value = true;
@@ -198,6 +208,7 @@ async function openEditInfoModal() {
   infoForm.institutionId = holding.value.institutionId;
   infoForm.type = holding.value.type;
   infoForm.ownerUserId = holding.value.ownerUserId;
+  infoForm.defaultAccountId = holding.value.defaultAccountId ?? null;
   infoForm.maturityOn = holding.value.maturityOn ?? '';
   infoForm.note = holding.value.note;
   infoError.value = '';
@@ -219,6 +230,8 @@ async function handleSaveInfo() {
       institutionId: infoForm.institutionId,
       type: infoForm.type,
       ownerUserId: infoForm.ownerUserId,
+      ...(infoForm.defaultAccountId !== (holding.value.defaultAccountId ?? null)
+        ? { defaultAccountId: infoForm.defaultAccountId } : {}),
       maturityOn: infoForm.type === 'fixed' ? infoForm.maturityOn : null,
       note: infoForm.note.trim(),
     });
@@ -438,6 +451,20 @@ onMounted(() => {
             <dd class="mono">{{ holding.firstBoughtOn }}</dd>
           </div>
           <div>
+            <dt>{{ t('investment.default') }}</dt>
+            <dd>
+              <RouterLink
+                v-if="holding.defaultAccountId"
+                :to="{ path: '/accounts', query: { accountId: holding.defaultAccountId } }"
+                class="account-link"
+              >
+                {{ demoAwareLabel(holding.defaultAccountName, t('nav.accounts')) }}
+                <span v-if="holding.defaultAccountArchived" class="field-hint">· {{ t('common.archived') }}</span>
+              </RouterLink>
+              <span v-else>—</span>
+            </dd>
+          </div>
+          <div>
             <dt>{{ t('holdingDetail.lastValuation') }}</dt>
             <dd class="mono">{{ summary.lastValuationOn ?? '—' }}</dd>
           </div>
@@ -589,7 +616,7 @@ onMounted(() => {
       width="500px"
       align-center
       destroy-on-close
-      class="responsive-dialog"
+      class="responsive-dialog holding-dialog"
     >
       <div class="stack-md">
         <FieldErrors :summary="infoError" />
@@ -635,7 +662,12 @@ onMounted(() => {
           />
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>
-            <el-select v-model="infoForm.ownerUserId" :disabled="hasLinkedAccounts" style="width: 100%">
+            <el-select
+              v-model="infoForm.ownerUserId"
+              :disabled="ownerLocked"
+              style="width: 100%"
+              @change="resetDefaultForOwner"
+            >
               <el-option
                 v-for="member in dict.members"
                 :key="member.id"
@@ -644,8 +676,19 @@ onMounted(() => {
                 :disabled="member.status === 'removed' && member.id !== holding?.ownerUserId"
               />
             </el-select>
-            <span v-if="hasLinkedAccounts" class="field-hint">{{ t('investment.locked') }}</span>
+            <span v-if="ownerLocked" class="field-hint">{{ t('investment.locked') }}</span>
+            <span v-else-if="holding?.defaultAccountId && infoForm.ownerUserId !== holding.ownerUserId" class="field-hint">
+              {{ t('investment.ownerChanged') }}
+            </span>
           </el-form-item>
+
+          <InvestmentAccountField
+            v-if="holding && infoModalOpen"
+            v-model="infoForm.defaultAccountId"
+            purpose="default"
+            :owner-user-id="infoForm.ownerUserId"
+            :holding="infoForm.ownerUserId === holding.ownerUserId ? holding : undefined"
+          />
 
           <el-form-item
             v-if="infoForm.type === 'fixed'"
@@ -766,8 +809,8 @@ onMounted(() => {
 }
 
 .event-history .blocked { white-space: normal; }
+.account-link { color: var(--color-accent); }
 .event-history .account-link {
-  color: var(--color-accent);
   white-space: normal;
   margin-top: 0.25rem;
 }
@@ -780,7 +823,7 @@ onMounted(() => {
   line-height: 1.4;
 }
 
-.event-history .account-link:hover { text-decoration: underline; }
+.account-link:hover { text-decoration: underline; }
 .event-history .account-link .mono { display: block; }
 
 @media (min-width: 1140px) {

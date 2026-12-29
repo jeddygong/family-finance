@@ -54,6 +54,48 @@ it('shows a funded purchase and cash dividend without allowing demo holding chan
   })).rejects.toMatchObject({ code: 'NOT_FOUND' });
 });
 
+it('shows a linked fund without adding its value to cash or counting it twice', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { fetchAccount, fetchWealth } = await import('../src/api/accounts');
+  const { fetchHoldingDetail } = await import('../src/api/holdings');
+  const { account, linkedHoldings } = await fetchAccount('demo-wallet');
+  const { holding } = await fetchHoldingDetail('demo-index');
+  expect(holding).toMatchObject({
+    defaultAccountId: account.id, defaultAccountName: account.name, defaultAccountArchived: false, canEdit: false,
+  });
+  expect(linkedHoldings).toEqual([{
+    id: holding.id, name: holding.name, institutionName: holding.institutionName,
+    marketCents: 932600, cumulativeGainCents: 33800,
+  }]);
+  expect((await fetchAccount('demo-main')).linkedHoldings).toEqual([]);
+  expect(account.balanceCents).toBe(1000000);
+  expect((await fetchWealth()).current.totalAssetsCents).toBe(52000000);
+});
+
+it('renders the combined total and a localized link to the fund in both languages', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { createSSRApp } = await import('vue');
+  const { renderToString } = await import('vue/server-renderer');
+  const { createMemoryHistory, createRouter } = await import('vue-router');
+  const { createPinia } = await import('pinia');
+  const { setLocale } = await import('../src/i18n');
+  const { default: AccountHoldings } = await import('../src/views/accounts/AccountHoldings.vue');
+  const { fetchAccount } = await import('../src/api/accounts');
+  const { account, linkedHoldings } = await fetchAccount('demo-wallet');
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/holdings/:id', name: 'holding-detail', component: {} }],
+  });
+  for (const locale of ['en', 'zh-CN'] as const) {
+    setLocale(locale);
+    const app = createSSRApp(AccountHoldings, { items: linkedHoldings, balanceCents: account.balanceCents });
+    const html = await renderToString(app.use(createPinia()).use(router));
+    expect(html).toContain('19,326.00');
+    expect(html).toContain('href="/holdings/demo-index"');
+    expect(html).toContain(locale === 'en' ? 'Horizon Index Fund' : '远山指数基金');
+  }
+});
+
 it('keeps gain colors when remembering categories and institutions in the demo session', async () => {
   vi.stubEnv('MODE', 'demo');
   const { createPinia } = await import('pinia');

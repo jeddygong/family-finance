@@ -51,7 +51,8 @@ const conflict = ref(false);
 const errorMessage = ref('');
 const mutationId = crypto.randomUUID();
 const history = ref<EnrichedHoldingEvent[]>(props.events ?? []);
-const currentValue = ref(props.holding.summary.currentMarketCents);
+const latestHolding = ref(props.holding);
+const cashChoice = ref(props.editing?.accountId ?? null);
 const selected = ref(props.initialType);
 const type = computed(() => props.editing?.type ?? selected.value);
 const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
@@ -116,7 +117,7 @@ async function loadHistory() {
   try {
     const detail = await fetchHoldingDetail(props.holding.id);
     history.value = detail.events;
-    currentValue.value = detail.summary.currentMarketCents;
+    latestHolding.value = detail.holding;
     auth.setToday(detail.today);
     date.value = detail.today;
     unitsMode.value = detail.summary.quantity != null;
@@ -156,7 +157,7 @@ async function save() {
     return;
   }
   const context = {
-    holding: props.holding,
+    holding: latestHolding.value,
     existingEvents: records.value,
     today: auth.today,
     currency: currencyCode.value,
@@ -215,21 +216,21 @@ async function save() {
     width="480px"
     align-center
     destroy-on-close
-    class="responsive-dialog"
+    class="responsive-dialog holding-dialog"
     :close-on-click-modal="!submitting"
   >
     <template #header>
       <h3 class="section-title event-title">
         {{
           quick
-            ? demoAwareLabel(holding.name)
+            ? demoAwareLabel(latestHolding.name)
             : editing
               ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(type) })
               : holdingEventLabel(type)
         }}
       </h3>
       <p class="field-hint">
-        {{ t('holdings.quickEventCurrent', { amount: formatMoney(currentValue) }) }}
+        {{ t('holdings.quickEventCurrent', { amount: formatMoney(latestHolding.summary.currentMarketCents) }) }}
       </p>
     </template>
 
@@ -296,21 +297,23 @@ async function save() {
           v-if="type !== 'valuation'"
           :key="type"
           ref="funding"
+          v-model:cash-choice="cashChoice"
           :type="type"
           :amount="amount"
           :date="date"
-          :owner-user-id="holding.ownerUserId"
-          :owner-name="holding.ownerNickname"
+          :owner-user-id="latestHolding.ownerUserId"
+          :owner-name="latestHolding.ownerNickname"
+          :holding="latestHolding"
           :editing="editing"
         />
         <el-form-item v-if="type === 'dividend' && needsQuantity" :label="quantityLabel" required>
           <el-input v-model="quantity" inputmode="decimal" class="mono" :placeholder="t('position.precision')" />
         </el-form-item>
-        <p v-if="type === 'valuation' && holding.market?.mode === 'ready'" class="field-hint">
+        <p v-if="type === 'valuation' && latestHolding.market?.mode === 'ready'" class="field-hint">
           {{ t('quotes.priority') }}
         </p>
         <el-button
-          v-if="type === 'valuation' && !editing && !byUnit && !amount.trim() && holding.market?.mode === 'missing_units'"
+          v-if="type === 'valuation' && !editing && !byUnit && !amount.trim() && latestHolding.market?.mode === 'missing_units'"
           link
           type="primary"
           @click="unitsMode = true"

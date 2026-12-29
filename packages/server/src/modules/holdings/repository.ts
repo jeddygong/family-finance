@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { HoldingType } from '@family-finance/shared';
 import type { DbExecutor } from '../../db/client';
 import {
@@ -194,6 +194,7 @@ export function updateHoldingWithOptimisticLock(
     symbol: string;
     exchange: string;
     ownerUserId: string;
+    defaultAccountId: string | null;
     maturityOn: string | null;
     note: string;
     updatedBy: string;
@@ -209,6 +210,7 @@ export function updateHoldingWithOptimisticLock(
       symbol: options.symbol,
       exchange: options.exchange,
       ownerUserId: options.ownerUserId,
+      defaultAccountId: options.defaultAccountId,
       maturityOn: options.maturityOn,
       note: options.note,
       updatedBy: options.updatedBy,
@@ -468,7 +470,20 @@ export function upsertLastInstitutionPreference(
 
 export function familyHoldingHistories(db: DbExecutor, familyId: string, include?: (row: HoldingRow) => boolean) {
   const all = listActiveFamilyHoldings(db, familyId);
-  const activeHoldings = include ? all.filter(include) : all;
+  return holdingHistories(db, include ? all.filter(include) : all);
+}
+
+export function accountHoldingHistories(db: DbExecutor, familyId: string, accountId: string) {
+  const linked = db.select({ ...getTableColumns(holdings), institutionName: institutions.name })
+    .from(holdings)
+    .innerJoin(institutions, eq(institutions.id, holdings.institutionId))
+    .where(and(eq(holdings.familyId, familyId), eq(holdings.defaultAccountId, accountId), isNull(holdings.deletedAt)))
+    .orderBy(asc(holdings.name), asc(holdings.id))
+    .all();
+  return holdingHistories(db, linked);
+}
+
+function holdingHistories<T extends HoldingRow>(db: DbExecutor, activeHoldings: T[]) {
   const allEvents = listActiveEventsForHoldings(
     db,
     activeHoldings.map((item) => item.id),
