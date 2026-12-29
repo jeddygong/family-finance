@@ -6,7 +6,7 @@ import {
   ChevronRight, CreditCard, HandCoins, Landmark, Pencil, Plus, SlidersHorizontal, Wallet,
 } from 'lucide-vue-next';
 import {
-  MESSAGES, accountGroup, isDebtType,
+  MESSAGES, accountGroup,
   type AccountView, type AccountHistoryItem,
 } from '@family-finance/shared';
 import { fetchAccount, fetchAccounts, updateAccount } from '../../api/accounts';
@@ -15,13 +15,14 @@ import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
-import { demoAwareLabel, txTypeLabel } from '../../i18n/domain';
+import { demoAwareLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
 import AccountEditor from '../accounts/AccountEditor.vue';
+import AccountHistory from '../accounts/AccountHistory.vue';
 import type { AccountAction, AccountFilter } from '../accounts/accountForm';
 
 const route = useRoute();
@@ -31,7 +32,7 @@ const dict = useDictionaryStore();
 const ui = useUiStore();
 const modals = useModalsStore();
 const { t } = useI18n();
-const { formatMoney, formatSignedProfit } = useMoney();
+const { formatMoney } = useMoney();
 const icons = { bank: Landmark, cash: Banknote, wallet: Wallet, credit: CreditCard, asset: Building2, loan: HandCoins };
 const filters = ['all', 'liquid', 'other', 'debt', 'archived'] as const;
 const group = computed(() => filters.find(key => key === route.query.group) ?? 'all');
@@ -64,13 +65,6 @@ function setFilters(nextGroup: AccountFilter, nextMember: string) {
     group: nextGroup === 'all' ? undefined : nextGroup,
     memberId: nextMember || undefined,
   } });
-}
-
-function eventLabel(item: AccountHistoryItem) {
-  if (item.type === 'adjustment') return t('accounts.adjustment');
-  if (item.type !== 'transfer') return txTypeLabel(item.type);
-  if (!item.counterparty) return t('accounts.transfer');
-  return t(item.amountCents < 0 ? 'accounts.out' : 'accounts.in', { name: demoAwareLabel(item.counterparty) });
 }
 
 let requestId = 0;
@@ -124,14 +118,14 @@ async function archive(account: AccountView) {
   }
 }
 
-watch([accountId, () => modals.ledgerVersion], reload, { immediate: true });
+watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], reload, { immediate: true });
 </script>
 
 <template>
   <section class="stack-lg accounts">
     <header class="page-header">
       <div>
-        <RouterLink v-if="accountId" replace :to="{ query: { ...route.query, accountId: undefined } }" class="back">
+        <RouterLink v-if="accountId" replace :to="{ query: { group: route.query.group, memberId: route.query.memberId } }" class="back">
           <ArrowLeft :size="16" /> {{ t('accounts.back') }}
         </RouterLink>
         <template v-else>
@@ -199,29 +193,7 @@ watch([accountId, () => modals.ledgerVersion], reload, { immediate: true });
         </div>
       </div>
 
-      <div class="card">
-        <h2 class="accent-bar-title">{{ t('accounts.history') }}</h2>
-        <div v-for="item in history" :key="item.type + item.id" class="activity">
-          <div class="stack-xs">
-            <strong>{{ eventLabel(item) }}</strong>
-            <span class="field-hint">
-              {{ item.occurredOn }} <template v-if="item.note">· {{ demoAwareLabel(item.note) }}</template>
-            </span>
-          </div>
-          <strong class="mono" :class="{ incoming: item.type === 'income', outgoing: item.type === 'expense' }">
-            {{ formatSignedProfit(item.amountCents) }}
-          </strong>
-        </div>
-        <div class="activity">
-          <div class="stack-xs">
-            <strong>{{ t('accounts.opening') }}</strong>
-            <span class="field-hint">{{ selected.openedOn }}</span>
-          </div>
-          <strong class="mono">
-            {{ formatMoney(isDebtType(selected.type) ? -selected.openingCents : selected.openingCents) }}
-          </strong>
-        </div>
-      </div>
+      <AccountHistory :account="selected" :items="history" :today="auth.today" />
     </template>
 
     <template v-else>
@@ -287,7 +259,7 @@ watch([accountId, () => modals.ledgerVersion], reload, { immediate: true });
     </template>
 
     <AccountEditor
-      v-if="action" :action="action" :account="selected" :editable="editable"
+      v-if="action" :action="action" :account="selected" :editable="editable" :history="history"
       :group="group" :member-id="memberId"
       @close="action = undefined" @saved="saved" @reload="reload"
     />
@@ -362,26 +334,6 @@ watch([accountId, () => modals.ledgerVersion], reload, { immediate: true });
 }
 .detail-head .owed {
   color: #fda4af;
-}
-.activity {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 1rem 0;
-}
-.activity + .activity {
-  border-top: 1px solid var(--color-divider);
-}
-.activity > div {
-  flex: 1 1 130px;
-}
-.activity:last-child {
-  padding-bottom: 0;
-}
-.incoming {
-  color: var(--color-ledger-income);
 }
 .outgoing {
   color: var(--color-ledger-expense);

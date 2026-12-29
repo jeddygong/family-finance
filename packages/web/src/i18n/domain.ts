@@ -81,6 +81,15 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   '账户名称需为 1–32 个字': 'Account names must be 1–32 characters long',
   '该成员已有同名账户': 'This member already has an account with that name',
   '请选择账户': 'Select an account',
+  '估值和红利再投资不能关联资金账户': 'Valuations and reinvested dividends cannot use a cash account.',
+  '补录历史持仓不能同时关联资金账户': 'Historical entries cannot link to a cash account.',
+  '资金账户与持仓必须属于同一成员': 'Choose an account owned by the holder.',
+  '请选择银行账户、现金或电子钱包': 'Choose a bank account, cash or a digital wallet.',
+  '请先解除持仓变动与资金账户的关联再更换持有人': 'Remove the account links from this holding before changing its owner.',
+  [MESSAGES.invalidFee]: 'Enter a valid nonnegative fee.',
+  [MESSAGES.feeExceedsProceeds]: 'The fee must be less than the redemption or dividend.',
+  [MESSAGES.valuationFee]: 'You cannot charge a fee on a valuation.',
+  [MESSAGES.reinvestmentOnlyDividend]: 'Only dividends can be reinvested.',
   '账户不存在': 'Account not found',
   '无权操作此账户': 'You cannot edit this account',
   '账户已归档，请先取消归档': 'Reopen the archived account first',
@@ -155,6 +164,11 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   'CSV 导入校验失败': 'CSV validation failed',
   'CSV 表头不匹配，请使用 7 列或 8 列的中文或英文表头':
     'Use the English or Chinese CSV header with 7 or 8 columns',
+  '这笔记录已保存，但与本次提交内容不同，请刷新后核对': 'This entry was already saved with different details. Refresh and review it before continuing.',
+  '记录编号已被使用': 'This record ID is already in use.',
+  '变动编号已被使用': 'This event ID is already in use.',
+  '记录编号格式不正确': 'Invalid record ID.',
+  '变动编号格式不正确': 'Invalid event ID.',
   '缺少记录编号': 'Missing record ID',
   '日期格式不合法': 'Use YYYY-MM-DD for the date',
   '不能导入未来日期的记录': 'Dates cannot be in the future',
@@ -208,7 +222,7 @@ export function holdingEventLabel(type: HoldingEventType): string {
   if (locale.value === 'zh-CN') {
     const map: Record<HoldingEventType, string> = {
       buy_initial: '首次买入',
-      dividend: '现金分红',
+      dividend: '分红',
       buy_more: '追加买入',
       redeem_part: '部分赎回',
       redeem_all: '全部赎回',
@@ -217,11 +231,11 @@ export function holdingEventLabel(type: HoldingEventType): string {
     return map[type];
   }
   const map: Record<HoldingEventType, string> = {
-    buy_initial: 'Initial Buy',
-    dividend: 'Cash dividend',
-    buy_more: 'Add Position',
-    redeem_part: 'Partial Redeem',
-    redeem_all: 'Full Redeem',
+    buy_initial: 'Initial purchase',
+    dividend: 'Dividend',
+    buy_more: 'Additional purchase',
+    redeem_part: 'Partial redemption',
+    redeem_all: 'Full redemption',
     valuation: 'Valuation',
   };
   return map[type];

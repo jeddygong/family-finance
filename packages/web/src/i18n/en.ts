@@ -4,6 +4,7 @@ import { performanceEn } from './performance';
 import { marketSettingsEn } from './marketSettings';
 import { marketHoldingsEn } from './marketHoldings';
 import { accountsEn } from './accounts';
+import { investmentEn } from './investment';
 import { overviewEn } from './overview';
 
 export const en = {
@@ -13,6 +14,7 @@ export const en = {
   ...marketSettingsEn,
   ...marketHoldingsEn,
   ...accountsEn,
+  ...investmentEn,
   ...overviewEn,
   // Brand & common
   'brand.name': 'Family Finance',
@@ -256,9 +258,7 @@ export const en = {
   'holdings.holdingSummary': '{active} active · {settled} settled',
   'holdings.kpiMarketValue': 'Active Market Value',
   'holdings.activeCountTag': '{count} active',
-  'holdings.costPrefix': 'Cost {amount}',
   'holdings.kpiGain': 'Cumulative Gain',
-  'holdings.kpiCost': 'Active Cost Basis',
   'holdings.instCount': '{count} institutions',
   'holdings.settledCount': '{count} settled',
   'holdings.kpiAlerts': 'Needs Attention',
@@ -279,8 +279,6 @@ export const en = {
   'holdings.typeDistTitle': 'Allocation by Type',
   'holdings.liveStockTag': 'Active',
   'holdings.totalProducts': 'Active',
-  'holdings.disclaimer':
-    'Purchases and redemptions are not counted as daily income or expenses; investment gains are tracked separately.',
   'holdings.listTitle': 'Holdings Portfolio',
   'holdings.totalRecords': '{count} holdings',
   'holdings.filterAll': 'All ({count})',
@@ -289,7 +287,7 @@ export const en = {
   'holdings.colNameInst': 'Holding / Institution',
   'holdings.colType': 'Type',
   'holdings.colMarket': 'Market Value',
-  'holdings.colBought': 'Total Bought',
+  'holdings.colBought': 'Cost incl. fees',
   'holdings.colGain': 'Cumulative Gain',
   'holdings.colWeight': 'Weight',
   'holdings.colTermUpdate': 'Term / Valuation',
@@ -339,7 +337,7 @@ export const en = {
   'holdingCreate.maturityLabel': 'Maturity Date (Required for Fixed Term)',
   'holdingCreate.maturityPlaceholder': 'Select maturity date',
   'holdingCreate.notePlaceholder': 'e.g. ticker, target yield, purpose',
-  'holdingCreate.separateNote': 'Tracked separately from daily cashflow',
+  'holdingCreate.separateNote': 'Excluded from daily spending',
   'holdingCreate.confirmAdd': 'Add Holding',
   'holdingCreate.confirmCreatePage': 'Confirm & Create Holding',
   'holdingCreate.loadDepsFailed': 'Failed to load institutions and members',
@@ -348,8 +346,6 @@ export const en = {
   'holdingDetail.editInfo': 'Edit Info',
   'holdingDetail.deleteProduct': 'Delete',
   'holdingDetail.kpiMarket': 'Current Market Value',
-  'holdingDetail.kpiBought': 'Total Bought',
-  'holdingDetail.kpiRedeemed': 'Total Redeemed',
   'holdingDetail.kpiGain': 'Cumulative Gain',
   'holdingDetail.owner': 'Owner',
   'holdingDetail.firstBought': 'First Bought',

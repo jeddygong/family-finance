@@ -252,7 +252,7 @@ async function handleDelete(item: EnrichedTransaction) {
       message: t('ledger.deletedToast'),
       onRestore: async () => {
         await restoreTransaction(item.id);
-        await loadDayAndMonth();
+        modals.notifyLedgerChanged();
       },
     });
   } catch (error) {

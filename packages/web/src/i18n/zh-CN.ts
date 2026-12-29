@@ -4,6 +4,7 @@ import { performanceZh } from './performance';
 import { marketSettingsZh } from './marketSettings';
 import { marketHoldingsZh } from './marketHoldings';
 import { accountsZh } from './accounts';
+import { investmentZh } from './investment';
 import { overviewZh } from './overview';
 import type { MessageKey } from './en';
 
@@ -14,6 +15,7 @@ export const zhCN: Record<MessageKey, string> = {
   ...marketSettingsZh,
   ...marketHoldingsZh,
   ...accountsZh,
+  ...investmentZh,
   ...overviewZh,
   // Brand & common
   'brand.name': '日账 · 家庭理财版',
@@ -250,14 +252,12 @@ export const zhCN: Record<MessageKey, string> = {
   'holdings.h5MarketValue': '持有中当前市值（{currency}）',
   'holdings.liveCalc': '手动估值',
   'holdings.yieldPrefix': '收益率 {pct}',
-  'holdings.totalBought': '累计买入本金',
+  'holdings.totalBought': '累计投入（含费）',
   'holdings.activeGain': '持有中累计收益',
   'holdings.holdingSummary': '持有 {active} 只 · 已结清 {settled} 只',
   'holdings.kpiMarketValue': '持有中当前市值',
   'holdings.activeCountTag': '持有 {count} 只',
-  'holdings.costPrefix': '本金 {amount}',
   'holdings.kpiGain': '持有中累计收益',
-  'holdings.kpiCost': '累计买入本金',
   'holdings.instCount': '覆盖 {count} 个机构',
   'holdings.settledCount': '已结清 {count} 只',
   'holdings.kpiAlerts': '需要处理提醒',
@@ -278,7 +278,6 @@ export const zhCN: Record<MessageKey, string> = {
   'holdings.typeDistTitle': '产品类型配置分布',
   'holdings.liveStockTag': '持有中',
   'holdings.totalProducts': '总标的',
-  'holdings.disclaimer': '买入和赎回不计入收入和支出，理财收益不会自动记进账本。',
   'holdings.listTitle': '持仓产品明细清单',
   'holdings.totalRecords': '共 {count} 笔标的',
   'holdings.filterAll': '全部 ({count})',
@@ -287,7 +286,7 @@ export const zhCN: Record<MessageKey, string> = {
   'holdings.colNameInst': '产品名称 / 机构',
   'holdings.colType': '类型',
   'holdings.colMarket': '当前市值',
-  'holdings.colBought': '累计买入',
+  'holdings.colBought': '买入成本（含费）',
   'holdings.colGain': '累计收益',
   'holdings.colWeight': '仓位占比',
   'holdings.colTermUpdate': '期限 / 市值更新',
@@ -337,17 +336,15 @@ export const zhCN: Record<MessageKey, string> = {
   'holdingCreate.maturityLabel': '投资到期日（定期必填）',
   'holdingCreate.maturityPlaceholder': '选择到期日',
   'holdingCreate.notePlaceholder': '例如：现金流储备、产品代码、预期年化等',
-  'holdingCreate.separateNote': '数据独立于日常收支账本',
+  'holdingCreate.separateNote': '理财买入不计入日常支出',
   'holdingCreate.confirmAdd': '确认添加',
-  'holdingCreate.confirmCreatePage': '立即确认买入并建仓',
+  'holdingCreate.confirmCreatePage': '确认添加持仓',
   'holdingCreate.loadDepsFailed': '加载机构与成员失败',
 
   // Holding Detail
   'holdingDetail.editInfo': '编辑信息',
   'holdingDetail.deleteProduct': '删除产品',
   'holdingDetail.kpiMarket': '当前市值',
-  'holdingDetail.kpiBought': '累计买入',
-  'holdingDetail.kpiRedeemed': '累计赎回',
   'holdingDetail.kpiGain': '累计收益',
   'holdingDetail.owner': '持有人',
   'holdingDetail.firstBought': '首次买入日期',

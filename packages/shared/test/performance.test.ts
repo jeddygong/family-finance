@@ -4,12 +4,14 @@ import {
   aggregateHoldingReturns,
   computeHoldingReturns,
   computeHoldingSummary,
+  investmentCashDelta,
   quoteToValuation,
   replayHoldingEvents,
   unitValueCents,
   validateDeleteHoldingEvent,
   validateEditHoldingEvent,
   validateHoldingDraft,
+  validateInvestmentFee,
   validateNewHoldingEvent,
   type HoldingEventRecord,
   type MarketDataProvider,
@@ -167,6 +169,126 @@ describe('cash-flow adjusted returns', () => {
     expect(aggregateHoldingReturns([a, b, c], '2026-01-03').at(-1)).toMatchObject({
       expectedCount: 2, dailyCount: 1, intervalCount: 1, dailyGainCents: 100, dailyReturnPct: null,
     });
+  });
+});
+
+describe('investment cash flows and fees', () => {
+  const today = '2026-01-03';
+  const first = event(1, 1, 'buy_initial', 10000);
+  const options = { holding, today, existingEvents: [first] };
+
+  it('charges fees once and reconciles returns with cash on settlement', () => {
+    const events = [
+      { ...first, feeCents: 100 },
+      { ...event(2, 2, 'buy_more', 2000), feeCents: 30 },
+      { ...event(3, 2, 'redeem_part', 1500), feeCents: 20 },
+      { ...event(4, 2, 'dividend', 300), feeCents: 10 },
+      event(5, 2, 'valuation', 10900),
+      { ...event(6, 3, 'redeem_all', 11100), feeCents: 10 },
+    ];
+    const cash = events.map(investmentCashDelta);
+    expect(cash).toEqual([-10100, -2030, 1480, 290, 0, 11090]);
+    const replay = replayHoldingEvents(events);
+    expect(replay.errors).toEqual([]);
+    expect(replay.points[0]).toMatchObject({ marketCents: 10000, cumulativeGainCents: -100 });
+    expect(replay.points[1]).toMatchObject({
+      baseCents: 12030, marketCents: 10900, gainCents: 640, cumulativeGainCents: 540, returnPct: 64000 / 12030,
+    });
+    expect(computeHoldingSummary(holding, events, today)).toMatchObject({
+      status: 'settled', currentMarketCents: 0, totalBoughtCents: 12130, totalRedeemedCents: 12570,
+      totalDividendCents: 300, totalFeeCents: 170, dailyGainCents: 190,
+      cumulativeGainCents: cash.reduce((sum, amount) => sum + amount, 0), cumulativeReturnPct: 73000 / 12130,
+    });
+  });
+
+  it('reinvests the net dividend once and reprices later NAVs after a backfill or removal', () => {
+    const buy = { ...first, quantity: '10' };
+    const reinvestment = { ...event(3, 2, 'dividend', 1200, '1.00000001'), feeCents: 200, reinvest: true };
+    const later = event(2, 3, 'valuation', 10000, undefined, '10');
+    const events = [buy, later, reinvestment];
+    expect(investmentCashDelta(reinvestment)).toBe(0);
+    const replay = replayHoldingEvents(events);
+    expect(replay.errors).toEqual([]);
+    expect(replay.points[1]).toMatchObject({ kind: 'pending', marketCents: 11000, cumulativeGainCents: 1000 });
+    expect(replay.points[2]).toMatchObject({
+      quantity: '11.00000001', marketCents: 11000, cumulativeGainCents: 1000, returnPct: 10, baseCents: 10000,
+    });
+    expect(replay).toMatchObject({ totalFeeCents: 200, totalDividendCents: 1200, totalBoughtCents: 10000 });
+    expect(replay.events[2]?.amountCents).toBe(11000);
+    expect(later.amountCents).toBe(10000);
+    const removed = [buy, later, { ...reinvestment, deletedAt: today }];
+    expect(computeHoldingSummary(holding, removed, today)).toMatchObject({
+      currentMarketCents: 10000, totalFeeCents: 0, totalDividendCents: 0, quantity: '10', cumulativeGainCents: 0,
+    });
+    expect(computeHoldingSummary(holding, [...events, event(4, 3, 'redeem_all', 11000)], today))
+      .toMatchObject({ cumulativeGainCents: 1000, quantity: '0', cumulativeReturnPct: 10 });
+  });
+
+  it('treats reinvestment as an internal flow for amount-only positions and preserves old events', () => {
+    const dividend = event(2, 2, 'dividend', 300);
+    const legacy = computeHoldingSummary(holding, [first, dividend], today);
+    expect(legacy).toMatchObject({ currentMarketCents: 10000, totalFeeCents: 0, cumulativeGainCents: 300 });
+    const reinvested = { ...dividend, reinvest: true, feeCents: 30 };
+    expect(computeHoldingSummary(holding, [first, reinvested], today)).toMatchObject({
+      currentMarketCents: 10270, quantity: null, cumulativeGainCents: 270, cumulativeReturnPct: 2.7,
+    });
+    const points = computeHoldingReturns([first, reinvested, event(3, 2, 'valuation', 10100)]);
+    expect(points[1]).toMatchObject({ kind: 'daily', cumulativeGainCents: 100, gainCents: 100, returnPct: 1 });
+  });
+
+  it('validates optional fees using the household currency and rejects invalid event combinations', () => {
+    for (const value of [undefined, null, '', '  ', '0', '0.00', '0.01', '1,000.25']) {
+      expect(validateInvestmentFee(value)).toBe('');
+    }
+    for (const value of ['-1', '0.001', '100000000', 'abc', 'Infinity']) {
+      expect(validateInvestmentFee(value)).toBe(MESSAGES.invalidFee);
+    }
+    expect(validateInvestmentFee('0.01', 'JPY')).toBe(MESSAGES.amountWhole);
+    expect(validateInvestmentFee('100', 'JPY')).toBe('');
+    const initial = {
+      ...holding, name: 'Fund', maturityOn: '', institutionId: 'bank', ownerUserId: 'a',
+      initialAmount: '100', initialValuation: '', note: '', fee: '-1', reinvest: true,
+    };
+    expect(validateHoldingDraft(initial, { today })).toEqual([
+      { field: 'fee', message: MESSAGES.invalidFee },
+      { field: 'reinvest', message: MESSAGES.reinvestmentOnlyDividend },
+    ]);
+    const draft = { amount: '3', occurredOn: today };
+    for (const type of ['redeem_part', 'redeem_all', 'dividend'] as const) {
+      for (const fee of ['3', '3.01']) {
+        expect(validateNewHoldingEvent({ ...options, draft: { ...draft, type, fee } }))
+          .toEqual([{ field: 'fee', message: MESSAGES.feeExceedsProceeds }]);
+      }
+    }
+    const valuation = { ...draft, type: 'valuation' } as const;
+    expect(validateNewHoldingEvent({ ...options, draft: { ...valuation, fee: '0.01' } }))
+      .toEqual([{ field: 'fee', message: MESSAGES.valuationFee }]);
+    expect(validateNewHoldingEvent({ ...options, draft: { ...valuation, reinvest: true } }))
+      .toEqual([{ field: 'reinvest', message: MESSAGES.reinvestmentOnlyDividend }]);
+    expect(validateNewHoldingEvent({ ...options, draft: { ...draft, type: 'buy_more', fee: '0.123' } }))
+      .toEqual([{ field: 'fee', message: MESSAGES.invalidFee }]);
+  });
+
+  it('validates changes in reinvestment mode, recorded fees and the resulting share history', () => {
+    const buy = { ...first, quantity: '10' };
+    const draft = { type: 'dividend', amount: '5', occurredOn: today, reinvest: true } as const;
+    expect(validateNewHoldingEvent({ ...options, existingEvents: [buy], draft })[0]?.message)
+      .toBe(MESSAGES.quantityRequired);
+    expect(validateNewHoldingEvent({ ...options, draft: { ...draft, quantity: '1' } })[0]?.message)
+      .toBe(MESSAGES.trackingRequired);
+    const dividend = { ...event(2, 2, 'dividend', 500, '1'), reinvest: true, feeCents: 5 };
+    const edit = { ...options, existingEvents: [buy, dividend], targetEventId: '2', amount: '5', occurredOn: today };
+    expect(validateEditHoldingEvent({ ...edit, amount: '0.05' })[0]?.message).toBe(MESSAGES.feeExceedsProceeds);
+    expect(validateEditHoldingEvent({ ...edit, amount: '0.05', fee: '' })).toEqual([]);
+    expect(validateEditHoldingEvent({ ...edit, fee: '-1' })[0]?.message).toBe(MESSAGES.invalidFee);
+    expect(validateEditHoldingEvent({ ...edit, reinvest: false })[0]?.message).toBe(MESSAGES.unexpectedQuantity);
+    expect(validateEditHoldingEvent({ ...edit, reinvest: false, quantity: null })).toEqual([]);
+    const sale = event(3, 3, 'redeem_part', 1000, '10.2');
+    const existingEvents = [buy, dividend, sale];
+    expect(validateDeleteHoldingEvent({ ...options, existingEvents, targetEventId: '2' })[0]?.message)
+      .toBe(MESSAGES.quantityExceeded);
+    expect(validateEditHoldingEvent({ ...edit, existingEvents, quantity: '0.2' })[0]?.message)
+      .toBe(MESSAGES.quantityExceeded);
   });
 });
 

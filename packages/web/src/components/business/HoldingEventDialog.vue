@@ -25,6 +25,7 @@ import { useMoney } from '../../i18n/money';
 import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 import FieldErrors from '../common/FieldErrors.vue';
+import InvestmentFundingFields from './InvestmentFundingFields.vue';
 import ValuationMethod from './ValuationMethod.vue';
 
 type NewEventType = Exclude<HoldingEventType, 'buy_initial'>;
@@ -53,6 +54,8 @@ const history = ref<EnrichedHoldingEvent[]>(props.events ?? []);
 const currentValue = ref(props.holding.summary.currentMarketCents);
 const selected = ref(props.initialType);
 const type = computed(() => props.editing?.type ?? selected.value);
+const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
+const canSettle = computed(() => type.value === 'valuation' || funding.value?.canSave);
 const date = ref(props.editing?.occurredOn ?? auth.today);
 const amount = ref(props.editing && props.editing.unitPrice == null
   ? centsToDecimalString(props.editing.amountCents, currencyCode.value)
@@ -77,11 +80,13 @@ const priorQuantity = computed(() => {
 const startTracking = computed(() => byUnit.value && priorQuantity.value == null);
 const needsQuantity = computed(() => {
   if (type.value === 'buy_initial') return props.editing?.quantity != null;
+  if (type.value === 'dividend') return !!funding.value?.reinvest && priorQuantity.value != null;
   if (type.value === 'buy_more' || type.value === 'redeem_part') return priorQuantity.value != null;
   return startTracking.value;
 });
 const quantityLabel = computed(() => {
   if (type.value === 'buy_initial') return t('position.firstQuantity');
+  if (type.value === 'dividend') return t('investment.reinvestQuantity');
   if (type.value === 'buy_more') return t('position.unitsAdded');
   if (type.value === 'redeem_part') return t('position.unitsSold');
   return t('position.quantity');
@@ -90,9 +95,9 @@ const amountLabel = computed(() => {
   switch (type.value) {
     case 'buy_initial': return t('holdingCreate.initialAmountLabel');
     case 'buy_more': return t('holdings.buyMoreAmountLabel');
-    case 'dividend': return t('position.dividendAmount');
+    case 'dividend': return t('investment.dividendGross');
     case 'valuation': return t('holdings.valuationAmountLabel');
-    default: return t('holdings.redeemAmountLabel');
+    default: return t('investment.redemptionGross');
   }
 });
 const preview = computed(() => unitValueCents(
@@ -140,7 +145,7 @@ watch([unitsMode, date], () => {
 });
 
 async function save() {
-  if (loading.value || loadFailed.value || submitting.value || conflict.value) return;
+  if (loading.value || loadFailed.value || submitting.value || conflict.value || !canSettle.value) return;
   errorMessage.value = '';
   if (byUnit.value && !unitPrice.value.trim()) {
     errorMessage.value = MESSAGES.invalidUnitPrice;
@@ -157,6 +162,7 @@ async function save() {
     currency: currencyCode.value,
   };
   const fields = {
+    ...(type.value === 'valuation' ? {} : funding.value?.payload),
     occurredOn: date.value,
     amount: byUnit.value ? '' : amount.value.trim(),
     unitPrice: byUnit.value ? unitPrice.value.trim() : null,
@@ -259,7 +265,7 @@ async function save() {
           <strong class="mono">{{ priorQuantity }}</strong>
         </div>
 
-        <el-form-item v-if="needsQuantity" :label="quantityLabel" required>
+        <el-form-item v-if="needsQuantity && type !== 'dividend'" :label="quantityLabel" required>
           <el-input v-model="quantity" inputmode="decimal" class="mono" :placeholder="t('position.precision')" />
           <span v-if="startTracking" class="field-hint">{{ t('position.setUnits') }}</span>
         </el-form-item>
@@ -286,6 +292,20 @@ async function save() {
           </el-input>
         </el-form-item>
 
+        <InvestmentFundingFields
+          v-if="type !== 'valuation'"
+          :key="type"
+          ref="funding"
+          :type="type"
+          :amount="amount"
+          :date="date"
+          :owner-user-id="holding.ownerUserId"
+          :owner-name="holding.ownerNickname"
+          :editing="editing"
+        />
+        <el-form-item v-if="type === 'dividend' && needsQuantity" :label="quantityLabel" required>
+          <el-input v-model="quantity" inputmode="decimal" class="mono" :placeholder="t('position.precision')" />
+        </el-form-item>
         <p v-if="type === 'valuation' && holding.market?.mode === 'ready'" class="field-hint">
           {{ t('quotes.priority') }}
         </p>
@@ -297,7 +317,6 @@ async function save() {
         >
           {{ t('quotes.unitPrompt') }}
         </el-button>
-        <p v-if="type === 'dividend'" class="field-hint">{{ t('position.dividendNote') }}</p>
         <p v-if="type === 'redeem_all'" class="field-hint">{{ t('position.fullRedemption') }}</p>
         <el-alert
           v-if="backdated"
@@ -323,7 +342,7 @@ async function save() {
         <el-button @click="open = false">{{ t('common.cancel') }}</el-button>
         <el-button
           type="primary"
-          :disabled="loading || loadFailed || conflict"
+          :disabled="loading || loadFailed || conflict || !canSettle"
           :loading="submitting"
           @click="save"
         >

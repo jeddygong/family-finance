@@ -343,7 +343,7 @@ onMounted(() => {
               {{ t('holdings.activeCountTag', { count: activeItems.length }) }}
             </el-tag>
             <span class="mono">
-              {{ t('holdings.costPrefix', { amount: maskOrFormat(totalBoughtActiveCents) }) }}
+              {{ t('investment.cost', { amount: maskOrFormat(totalBoughtActiveCents) }) }}
             </span>
           </div>
         </div>
@@ -369,7 +369,7 @@ onMounted(() => {
 
         <div class="metric-card">
           <div class="metric-top">
-            <span class="metric-label">{{ t('holdings.kpiCost') }}</span>
+            <span class="metric-label">{{ t('investment.bought') }}</span>
             <span class="metric-icon">
               <Building2 :size="16" :stroke-width="1.75" />
             </span>
@@ -572,7 +572,7 @@ onMounted(() => {
 
             <div class="disclaimer-pill">
               <ShieldCheck :size="15" :stroke-width="1.75" class="disclaimer-icon" />
-              <span>{{ t('holdings.disclaimer') }}</span>
+              <span>{{ t('investment.cashflow') }}</span>
             </div>
           </div>
         </el-card>

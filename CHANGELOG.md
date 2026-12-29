@@ -2,6 +2,24 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.0 — 2026-12-29
+
+### Investment transactions and account reconciliation
+
+- Pay for purchases from a bank, wallet or cash account belonging to the holder. Receive partial or full redemption proceeds and cash dividends in an eligible account. Fees affect balances and returns once. These flows stay out of daily income and expenses.
+- Reinvest dividends directly in a holding. When tracking units, enter the additional units to update later price-based valuations. Editing, deleting or restoring events recalculates affected balances and net worth history.
+- Review account activity with balances before and after each entry, filter by date or type, open the linked holding and export the selected rows as CSV. Reconcile a statement against the balance at the end of the selected day.
+- The opening balance field now starts empty. Enter the amount directly or type zero for a new account with no funds.
+- The forms, history and CSV support English and Simplified Chinese. The read-only sample holdings illustrate a purchase with a fee and a cash dividend.
+
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.5.0/README.md#back-up) before upgrading. Startup migrates v1.0–v1.4 databases automatically. Existing investment events keep zero fees and no account links. Use **Existing holding** or **Backfill** for trades already reflected in your current balance. Linking an event covered by a previous manual adjustment would count it twice.
+
+**API change** — New purchases, redemptions and cash dividends require `accountId` unless explicitly recorded with `funding: "historical"`. Supply `fee` in the household currency, separately from the gross amount. Reinvest with `reinvest: true` and omit the account. Valuations remain independent of cash. Send the same optional UUID in `id` when retrying a holding or event creation. Reusing that ID with different details returns HTTP 409.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.0` supports Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.0/README.zh-CN.md)
+
 ## v1.4.0 — 2026-12-29
 
 ### Household assets and net worth

@@ -1,0 +1,352 @@
+import { randomUUID } from 'node:crypto';
+import type { AccountHistoryItem, AccountType, AccountView, WealthOverview } from '@family-finance/shared';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
+import { setupAdminAndMember } from './helpers/api-client';
+import { createTestApp } from './helpers/create-test-app';
+
+const accounts = '/api/accounts';
+const holdings = '/api/holdings';
+
+describe('holding cash flows', () => {
+  let app: FastifyInstance;
+  afterEach(async () => { await app.close(); });
+
+  async function setup(now = () => new Date('2026-05-10T04:00:00Z')) {
+    app = await createTestApp({ now });
+    const family = await setupAdminAndMember(app);
+    const { admin, adminUser, institutions } = family;
+    const list = async () => (await admin.get(accounts)).json().items as AccountView[];
+    const wealth = async (memberId?: string) =>
+      (await admin.get(accounts + '/wealth' + (memberId ? '?memberId=' + memberId : ''))).json() as WealthOverview;
+    const detail = async (id: string) => (await admin.get(accounts + '/' + id)).json() as {
+      account: AccountView; items: AccountHistoryItem[];
+    };
+    async function open(name: string, type: AccountType, openingAmount: string, ownerUserId = adminUser.id) {
+      const response = await admin.post(accounts, { name, type, ownerUserId, openingAmount, openedOn: '2026-04-01' });
+      expect(response.statusCode, response.body).toBe(201);
+      return (await list()).find(a => a.name === name)!.id;
+    }
+    const bank = await open('Bank', 'bank', '1000');
+    const draft = {
+      id: randomUUID(), name: 'Index', type: 'fund', institutionId: institutions[0]!.id,
+      firstBoughtOn: '2026-04-15', initialAmount: '300', accountId: bank,
+    };
+    async function create(payload: object) {
+      const response = await admin.post(holdings, payload);
+      expect(response.statusCode, response.body).toBe(201);
+      const { holding, events, summary } = response.json();
+      const path = holdings + '/' + holding.id;
+      const changes = path + '/events';
+      async function append(entry: object) {
+        const added = await admin.post(changes, entry);
+        expect(added.statusCode, added.body).toBe(201);
+        return added.json();
+      }
+      return { holding, events, summary, path, changes, append };
+    }
+    return { ...family, bank, draft, list, detail, wealth, open, create };
+  }
+
+  it('reconciles net proceeds, fees, account ledgers and month-end wealth without recording daily spending', async () => {
+    const { admin, adminUser, memberUser, today, bank, draft, open, create, list, detail, wealth } = await setup();
+    const wallet = await open('Wallet', 'wallet', '0');
+    const purchase = { ...draft, fee: '1.20', funding: 'account' };
+    const { holding, events, changes, append, path } = await create(purchase);
+    expect(holding.id).toBe(purchase.id);
+    expect(events).toMatchObject([{
+      type: 'buy_initial', accountId: bank, accountName: 'Bank', amountCents: 30000, feeCents: 120, reinvest: false,
+    }]);
+    expect((await admin.post(holdings, purchase)).statusCode).toBe(200);
+    expect((await detail(bank)).account).toMatchObject({ balanceCents: 69880, version: 2 });
+    const extra = {
+      id: randomUUID(), type: 'buy_more', accountId: bank, amount: '100', fee: '0.80', occurredOn: '2026-04-30',
+    };
+    await append(extra);
+    expect((await admin.post(changes, extra)).statusCode).toBe(200);
+    expect((await detail(bank)).account).toMatchObject({ balanceCents: 59800, version: 3 });
+    await append({ type: 'dividend', amount: '10.25', fee: '0.25', accountId: bank, occurredOn: '2026-05-02' });
+    await append({ type: 'redeem_part', amount: '160', fee: '1', accountId: wallet, occurredOn: '2026-05-03' });
+    const beforeSale = (await wealth()).current;
+    expect(beforeSale).toMatchObject({ liquidCents: 76700, holdingsCents: 24000, netWorthCents: 100700 });
+    const sale = await append({ type: 'redeem_all', amount: '246', fee: '1.50', accountId: wallet, occurredOn: today });
+    expect(sale.summary).toMatchObject({
+      status: 'settled', totalBoughtCents: 40200, totalRedeemedCents: 40350, totalDividendCents: 1025,
+      totalFeeCents: 475, cumulativeGainCents: 1150, currentMarketCents: 0,
+    });
+    const history = (await wealth()).history;
+    expect(history).toMatchObject([
+      { date: '2026-04-30', liquidCents: 59800, holdingsCents: 40000, totalAssetsCents: 99800 },
+      { date: today, liquidCents: 101150, holdingsCents: 0, totalAssetsCents: 101150, netWorthCents: 101150 },
+    ]);
+    expect((await wealth(adminUser.id)).history).toEqual(history);
+    expect((await wealth(memberUser.id)).current.netWorthCents).toBe(0);
+    expect((await list()).map(a => a.balanceCents)).toEqual([60800, 40350]);
+    expect((await detail(bank)).items).toMatchObject([
+      { type: 'dividend', amountCents: 1000, feeCents: 25, beforeCents: 59800, afterCents: 60800 },
+      { type: 'buy_more', amountCents: -10080, feeCents: 80, beforeCents: 69880, afterCents: 59800 },
+      { type: 'buy_initial', amountCents: -30120, feeCents: 120, beforeCents: 100000, afterCents: 69880 },
+    ]);
+    expect((await detail(wallet)).items).toMatchObject([
+      { type: 'redeem_all', amountCents: 24450, beforeCents: 15900, afterCents: 40350, holdingId: holding.id },
+      { type: 'redeem_part', amountCents: 15900, beforeCents: 0, afterCents: 15900, holdingName: draft.name },
+    ]);
+    for (const period of ['day', 'month?month=2026-04', 'month?month=2026-05']) {
+      expect((await admin.get('/api/transactions/' + period)).json().totals)
+        .toEqual({ income: 0, expense: 0, balance: 0 });
+    }
+    const redemption = changes + '/' + sale.event.id;
+    expect((await admin.delete(redemption)).statusCode).toBe(200);
+    expect((await wealth()).current).toEqual(beforeSale);
+    expect((await detail(wallet)).account.balanceCents).toBe(15900);
+    expect((await admin.post(redemption + '/restore')).statusCode).toBe(200);
+    const restoredWallet = await detail(wallet);
+    expect((await admin.post(redemption + '/restore')).statusCode).toBe(200);
+    expect(await detail(wallet)).toEqual(restoredWallet);
+    expect((await wealth()).history).toEqual(history);
+
+    expect((await admin.delete(path)).statusCode).toBe(200);
+    expect((await wealth()).current).toMatchObject({ holdingsCents: 0, liquidCents: 100000 });
+    expect(await detail(bank)).toMatchObject({ account: { balanceCents: 100000 }, items: [] });
+    expect(await detail(wallet)).toMatchObject({ account: { balanceCents: 0 }, items: [] });
+    expect((await admin.post(path + '/restore')).statusCode).toBe(200);
+    expect((await wealth()).history).toEqual(history);
+    expect((await detail(wallet)).items).toEqual(restoredWallet.items);
+  });
+
+  it('rejects a different purchase or cash movement under an existing UUID without touching either account', async () => {
+    const { admin, bank, memberUser, draft, open, create, detail } = await setup();
+    const cash = await open('Cash', 'cash', '500');
+    const purchase = { ...draft, fee: '1.20', initialQuantity: '30', initialUnitPrice: '10' };
+    const { path, changes, append } = await create(purchase);
+    const extra = {
+      id: randomUUID(), type: 'buy_more', amount: '50', fee: '0.50', accountId: bank,
+      occurredOn: '2026-04-16', quantity: '5',
+    };
+    await append(extra);
+    const before = (await admin.get(path)).json();
+    const originalBank = await detail(bank);
+    const originalCash = await detail(cash);
+    // This backdated addition repriced the opening NAV without changing its input.
+    expect(before.events[0].amountCents).toBe(35000);
+    expect((await admin.post(holdings, {
+      ...purchase, initialAmount: 300, fee: 1.2, initialQuantity: '30.00', initialUnitPrice: '10.000',
+    })).statusCode).toBe(200);
+    expect((await admin.post(changes, { ...extra, amount: '50.00', funding: 'account' })).statusCode).toBe(200);
+    for (const patch of [
+      { accountId: cash }, { accountId: null, funding: 'historical' }, { initialAmount: '310' },
+      { fee: '1.21' }, { initialQuantity: '30.00000001' }, { firstBoughtOn: undefined },
+      { type: 'stock' }, { symbol: 'ABC' }, { name: 'Other' }, { ownerUserId: memberUser.id },
+      { initialUnitPrice: '10.00000001' }, { initialUnitPrice: null },
+      { initialUnitPrice: null, initialValuation: '350' },
+    ]) {
+      const response = await admin.post(holdings, { ...purchase, ...patch });
+      expect(response.statusCode, JSON.stringify(patch)).toBe(409);
+    }
+    for (const patch of [
+      { accountId: cash }, { accountId: null, funding: 'historical' }, { amount: '51' },
+      { fee: '0.51' }, { fee: '0.501' }, { type: 'redeem_part' }, { quantity: '5.00000001' },
+      { occurredOn: '2026-04-18' }, { occurredOn: undefined },
+    ]) {
+      const response = await admin.post(changes, { ...extra, ...patch });
+      expect(response.statusCode, JSON.stringify(patch)).toBe(409);
+    }
+    expect((await admin.get(path)).json()).toEqual(before);
+    expect(await detail(bank)).toEqual(originalBank);
+    expect(await detail(cash)).toEqual(originalCash);
+  });
+
+  it('retries implicit dates across midnight and distinguishes reinvestment, historical cash and NAV amounts', async () => {
+    let now = '2026-05-10T15:59:00Z';
+    const { admin, draft, create } = await setup(() => new Date(now));
+    const purchase = { ...draft, firstBoughtOn: undefined, initialQuantity: '30', initialValuation: '310' };
+    const { changes, append, path } = await create(purchase);
+    const dividend = { id: randomUUID(), type: 'dividend', amount: '10', quantity: '1', reinvest: true };
+    const nav = { id: randomUUID(), type: 'valuation', unitPrice: '10' };
+    await append(dividend);
+    await append(nav);
+    now = '2026-05-10T16:01:00Z';
+    expect((await admin.post(holdings, purchase)).statusCode).toBe(200);
+    expect((await admin.post(holdings, { ...purchase, initialValuation: '311' })).statusCode).toBe(409);
+    expect((await admin.post(changes, dividend)).statusCode).toBe(200);
+    expect((await admin.post(changes, {
+      ...dividend, reinvest: false, funding: 'historical', quantity: null,
+    })).statusCode).toBe(409);
+    expect((await admin.post(changes, nav)).statusCode).toBe(200);
+    expect((await admin.post(changes, { ...nav, unitPrice: '10.00000001' })).statusCode).toBe(409);
+    expect((await admin.post(changes, { ...nav, unitPrice: null, amount: '310' })).statusCode).toBe(409);
+    expect((await admin.get(path)).json().events).toHaveLength(4);
+  });
+
+  it('replays reinvested units through later NAVs and moves cash only when a payout is selected', async () => {
+    const { admin, bank, draft, create, detail, wealth } = await setup();
+    const { append, changes, path } = await create({ ...draft, initialAmount: '100', initialQuantity: '10' });
+    const initialBank = await detail(bank);
+    const quote = await append({ type: 'valuation', unitPrice: '10.50', occurredOn: '2026-05-03' });
+    expect(quote.event.amountCents).toBe(10500);
+    const dividend = { type: 'dividend', amount: '21', fee: '1', reinvest: true, occurredOn: '2026-05-02' };
+    expect((await admin.post(changes, dividend)).statusCode).toBe(400);
+    const added = await append({ ...dividend, quantity: '2' });
+    expect(added.event).toMatchObject({ accountId: null, reinvest: true, feeCents: 100 });
+    expect(added.summary).toMatchObject({
+      currentMarketCents: 12600, totalBoughtCents: 10000, cumulativeGainCents: 2600, quantity: '12',
+    });
+    const latestPrice = async () => (await admin.get(path)).json().events[0].amountCents;
+    expect(await latestPrice()).toBe(12600);
+    expect(await detail(bank)).toEqual(initialBank);
+    expect((await wealth()).current.totalAssetsCents).toBe(102600);
+    const payout = changes + '/' + added.event.id;
+    const asCash = await admin.patch(payout, {
+      version: added.event.version, reinvest: false, quantity: null, funding: 'account', accountId: bank,
+    });
+    expect(asCash.statusCode, asCash.body).toBe(200);
+    expect(asCash.json().summary).toMatchObject({ quantity: '10', cumulativeGainCents: 2500 });
+    expect(await latestPrice()).toBe(10500);
+    expect((await detail(bank)).account.balanceCents).toBe(92000);
+    const back = await admin.patch(payout, {
+      version: asCash.json().event.version, reinvest: true, quantity: '2', accountId: null,
+    });
+    expect(back.statusCode, back.body).toBe(200);
+    expect((await detail(bank)).items).toEqual(initialBank.items);
+    expect((await admin.delete(payout)).statusCode).toBe(200);
+    expect(await latestPrice()).toBe(10500);
+    expect((await admin.post(payout + '/restore')).statusCode).toBe(200);
+    expect(await latestPrice()).toBe(12600);
+    expect((await wealth()).current.totalAssetsCents).toBe(102600);
+  });
+
+  it('preserves historical entries until explicitly linked and recalculates old and new accounts across months', async () => {
+    const { admin, bank, draft, create, detail, open, wealth } = await setup();
+    const cash = await open('Cash', 'cash', '500');
+    const { events, changes } = await create({ ...draft, funding: 'historical', accountId: null });
+    const initial = changes + '/' + events[0].id;
+    expect((await admin.patch(initial, { version: 1, amount: '250' })).statusCode).toBe(200);
+    expect((await detail(bank)).items).toEqual([]);
+    expect((await wealth()).current.totalAssetsCents).toBe(175000);
+    const linked = await admin.patch(initial, { version: 2, funding: 'account', accountId: bank, fee: '0.50' });
+    expect(linked.statusCode, linked.body).toBe(200);
+    expect((await detail(bank)).account).toMatchObject({ balanceCents: 74950, version: 2 });
+    expect((await wealth()).history[0]).toMatchObject({ liquidCents: 124950, holdingsCents: 25000 });
+    const correction = { version: 3, accountId: cash, amount: '200', fee: '0.75', occurredOn: '2026-05-02' };
+    expect((await admin.patch(initial, correction)).statusCode).toBe(200);
+    expect((await admin.patch(initial, correction)).statusCode).toBe(409);
+    expect(await detail(bank)).toMatchObject({ account: { balanceCents: 100000, version: 3 }, items: [] });
+    expect(await detail(cash)).toMatchObject({
+      account: { balanceCents: 29925, version: 2 },
+      items: [{ type: 'buy_initial', amountCents: -20075, feeCents: 75, occurredOn: correction.occurredOn }],
+    });
+    expect((await wealth()).history).toMatchObject([
+      { liquidCents: 150000, holdingsCents: 0, netWorthCents: 150000 },
+      { liquidCents: 129925, holdingsCents: 20000, netWorthCents: 149925 },
+    ]);
+  });
+
+  it('rejects unsupported accounts, dates, fees and conflicting modes without changing balances or versions', async () => {
+    const { admin, bank, member, memberUser, draft, create, detail, list, open } = await setup();
+    const other = await open('Other', 'wallet', '100', memberUser.id);
+    for (const type of ['credit', 'loan', 'asset'] as const) {
+      const accountId = await open(type, type, '0');
+      expect((await admin.post(holdings, { ...draft, accountId })).statusCode).toBe(400);
+    }
+    expect((await member.post(holdings, draft)).statusCode).toBe(403);
+    for (const patch of [
+      { accountId: other }, { accountId: undefined }, { accountId: null, funding: 'account' },
+      { firstBoughtOn: '2026-03-31' },
+      { funding: 'historical' }, { fee: '-1' }, { fee: '0.001' }, { reinvest: true },
+    ]) {
+      expect((await admin.post(holdings, { ...draft, ...patch })).statusCode, JSON.stringify(patch)).toBe(400);
+    }
+    expect((await list()).every(a => a.version === 1)).toBe(true);
+    const { changes, path, events } = await create(draft);
+    const before = await detail(bank);
+    for (const invalid of [
+      { type: 'buy_more', funding: 'account' }, { type: 'redeem_part' }, { type: 'dividend' },
+      { type: 'valuation', accountId: bank },
+      { type: 'valuation', fee: '0.10' }, { type: 'dividend', reinvest: true, accountId: bank },
+      { type: 'redeem_part', accountId: bank, fee: '3' }, { type: 'dividend', accountId: bank, fee: '4' },
+      { type: 'redeem_all', accountId: other }, { type: 'buy_more', accountId: bank, reinvest: true },
+    ]) {
+      const response = await admin.post(changes, { ...invalid, amount: '3' });
+      expect(response.statusCode, response.body).toBe(400);
+    }
+    const initial = changes + '/' + events[0].id;
+    expect((await admin.patch(path, { version: 1, ownerUserId: memberUser.id })).statusCode).toBe(400);
+    expect((await admin.patch(initial, { version: 1, accountId: other })).statusCode).toBe(400);
+    expect((await admin.patch(initial, { version: 1, accountId: null })).statusCode).toBe(400);
+    expect((await member.delete(path)).statusCode).toBe(403);
+    expect((await admin.get(path)).json().events).toHaveLength(1);
+    expect(await detail(bank)).toEqual(before);
+    expect((await detail(other)).account.version).toBe(1);
+  });
+
+  it('lets a recorder maintain another member’s historical holding without control over their cash', async () => {
+    const { admin, adminUser, member, draft, bank, detail } = await setup();
+    const response = await member.post(holdings, {
+      ...draft, ownerUserId: adminUser.id, accountId: null, funding: 'historical',
+    });
+    expect(response.statusCode).toBe(201);
+    const path = holdings + '/' + draft.id;
+    const linked = await admin.post(path + '/events', { type: 'buy_more', amount: '20', accountId: bank });
+    expect(linked.statusCode).toBe(201);
+    const history = (await member.get(path)).json();
+    expect(history.holding.canEdit).toBe(true);
+    expect(history.events).toMatchObject([
+      { accountId: bank, accountArchived: false, canEdit: false },
+      { type: 'buy_initial', canEdit: true },
+    ]);
+    expect((await member.delete(path + '/events/' + linked.json().event.id)).statusCode).toBe(403);
+    expect((await member.delete(path)).statusCode).toBe(403);
+    expect((await detail(bank)).account.balanceCents).toBe(98000);
+  });
+
+  it('keeps historical additions off the account and rechecks the owner when restoring a linked trade', async () => {
+    const { admin, memberUser, draft, create, detail, bank, wealth } = await setup();
+    const { append, path, changes } = await create({ ...draft, funding: 'historical', accountId: null });
+    await append({ type: 'buy_more', funding: 'historical', amount: '50', occurredOn: '2026-04-16' });
+    expect((await detail(bank)).items).toEqual([]);
+    const { event } = await append({ type: 'dividend', accountId: bank, amount: '10' });
+    const payout = changes + '/' + event.id;
+    expect((await admin.delete(payout)).statusCode).toBe(200);
+    const version = (await admin.get(path)).json().holding.version;
+    expect((await admin.patch(path, { version, ownerUserId: memberUser.id })).statusCode).toBe(200);
+    const before = await detail(bank);
+    expect((await admin.post(payout + '/restore')).statusCode).toBe(400);
+    expect(await detail(bank)).toEqual(before);
+    expect((await wealth(memberUser.id)).current).toMatchObject({ holdingsCents: 35000, liquidCents: 0 });
+  });
+
+  it('checks archived accounts on edits, deletion and undo, including multi-account holding deletion', async () => {
+    const { admin, bank, draft, open, create, detail } = await setup();
+    const cash = await open('Cash', 'cash', '10');
+    const { append, path, changes } = await create(draft);
+    const { event } = await append({ type: 'buy_more', accountId: cash, amount: '10' });
+    const purchase = changes + '/' + event.id;
+    const setArchived = async (archived: boolean) => {
+      const { account } = await detail(cash);
+      const response = await admin.patch(accounts + '/' + cash, { version: account.version, archived });
+      expect(response.statusCode, response.body).toBe(200);
+    };
+    await setArchived(true);
+    expect((await admin.get(path)).json().events).toMatchObject([
+      { id: event.id, accountArchived: true, canEdit: false },
+      { accountId: bank, accountArchived: false, canEdit: true },
+    ]);
+    const before = await detail(bank);
+    expect((await admin.patch(purchase, { version: 1, accountId: bank })).statusCode).toBe(400);
+    expect((await admin.delete(purchase)).statusCode).toBe(400);
+    expect((await admin.delete(path)).statusCode).toBe(400);
+    expect(await detail(bank)).toEqual(before);
+    expect((await detail(cash)).account.balanceCents).toBe(0);
+    await setArchived(false);
+    expect((await admin.delete(purchase)).statusCode).toBe(200);
+    const { account } = await detail(cash);
+    const adjustment = await admin.post(accounts + '/' + cash + '/adjustments', {
+      version: account.version, occurredOn: '2026-05-10', amount: '-10',
+    });
+    expect(adjustment.statusCode).toBe(201);
+    await setArchived(true);
+    expect((await admin.post(purchase + '/restore')).statusCode).toBe(400);
+    expect((await detail(cash)).account.balanceCents).toBe(0);
+    expect((await admin.get(path)).json().events).toHaveLength(1);
+  });
+});

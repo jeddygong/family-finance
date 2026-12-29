@@ -284,6 +284,9 @@ export const holdingEvents = sqliteTable(
       enum: ['buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation', 'dividend'],
     }).notNull(),
     amountCents: integer('amount_cents').notNull(),
+    accountId: text('account_id').references(() => accounts.id),
+    feeCents: integer('fee_cents').notNull().default(0),
+    reinvest: integer('reinvest', { mode: 'boolean' }).notNull().default(false),
     quantity: text('quantity'),
     unitPrice: text('unit_price'),
     provider: text('provider').$type<MarketProviderId>(),
@@ -299,6 +302,7 @@ export const holdingEvents = sqliteTable(
   },
   (table) => [
     index('holding_events_holding_date_seq_idx').on(table.holdingId, table.occurredOn, table.seq),
+    index('holding_events_account_id_idx').on(table.accountId),
     check(
       'holding_events_type_check',
       sql`${table.type} in ('buy_initial', 'buy_more', 'redeem_part', 'redeem_all', 'valuation', 'dividend')`,

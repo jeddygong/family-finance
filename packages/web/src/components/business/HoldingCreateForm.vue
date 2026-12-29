@@ -23,6 +23,7 @@ import FieldErrors from '../common/FieldErrors.vue';
 import HoldingInstrumentFields from './HoldingInstrumentFields.vue';
 import HoldingTypeSelect from './HoldingTypeSelect.vue';
 import InstitutionCreateForm from './InstitutionCreateForm.vue';
+import InvestmentFundingFields from './InvestmentFundingFields.vue';
 import ValuationMethod from './ValuationMethod.vue';
 
 defineProps<{ modal?: boolean }>();
@@ -39,6 +40,8 @@ const errorSummary = ref('');
 const errors = ref<FieldError[]>([]);
 const fields = computed(() => mapFieldErrors(errors.value));
 const unitsMode = ref(false);
+const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
+const mutationId = crypto.randomUUID();
 const form = reactive({
   name: '',
   symbol: '',
@@ -57,6 +60,7 @@ const form = reactive({
 const marketValue = computed(() =>
   unitValueCents(form.initialQuantity.trim(), form.initialUnitPrice.trim(), currencyCode.value),
 );
+const ownerName = computed(() => dict.activeMembers.find(member => member.id === form.ownerUserId)?.nickname ?? '');
 
 function fieldError(key: string) {
   const error = fields.value[key];
@@ -86,10 +90,11 @@ onMounted(async () => {
 });
 
 async function handleSubmit() {
-  if (submitting.value || loading.value) return;
+  if (submitting.value || loading.value || !funding.value?.canSave) return;
   resetErrors();
   const draft = {
     ...form,
+    ...funding.value.payload,
     name: form.name.trim(),
     symbol: form.symbol.trim(),
     exchange: form.exchange.trim(),
@@ -113,6 +118,7 @@ async function handleSubmit() {
   try {
     const result = await createHolding({
       ...draft,
+      id: mutationId,
       maturityOn: form.type === 'fixed' ? form.maturityOn : undefined,
       initialValuation: draft.initialValuation || undefined,
       initialQuantity: draft.initialQuantity || undefined,
@@ -293,6 +299,15 @@ async function handleSubmit() {
         </el-input>
       </el-form-item>
 
+      <InvestmentFundingFields
+        ref="funding"
+        type="buy_initial"
+        :amount="form.initialAmount"
+        :date="form.firstBoughtOn"
+        :owner-user-id="form.ownerUserId"
+        :owner-name="ownerName"
+      />
+
       <el-form-item :label="t('common.optionalNote')" :error="fieldError('note')">
         <el-input
           v-model="form.note"
@@ -310,7 +325,7 @@ async function handleSubmit() {
         </span>
         <div class="row-wrap">
           <el-button @click="emit('cancel')">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" native-type="submit" :loading="submitting">
+          <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!funding?.canSave">
             {{ t('holdingCreate.confirmAdd') }}
           </el-button>
         </div>
@@ -321,6 +336,7 @@ async function handleSubmit() {
         size="large"
         native-type="submit"
         :loading="submitting"
+        :disabled="!funding?.canSave"
         class="btn-block"
       >
         <CheckCircle2 :size="16" :stroke-width="2" style="margin-right: 4px" />

@@ -371,6 +371,9 @@ export function updateHoldingEventWithOptimisticLock(
     quantity: string | null;
     unitPrice: string | null;
     provider?: HoldingEventRow['provider'];
+    accountId?: string | null;
+    feeCents?: number;
+    reinvest?: boolean;
     updatedAt: string;
   },
 ): HoldingEventRow | undefined {
@@ -379,6 +382,9 @@ export function updateHoldingEventWithOptimisticLock(
     .set({
       occurredOn: options.occurredOn,
       amountCents: options.amountCents,
+      accountId: options.accountId,
+      feeCents: options.feeCents,
+      reinvest: options.reinvest,
       quantity: options.quantity,
       unitPrice: options.unitPrice,
       ...(options.provider === undefined ? {} : { provider: options.provider }),
@@ -458,4 +464,27 @@ export function upsertLastInstitutionPreference(
       set: { lastInstitutionId: institutionId },
     })
     .run();
+}
+
+export function familyHoldingHistories(db: DbExecutor, familyId: string, include?: (row: HoldingRow) => boolean) {
+  const all = listActiveFamilyHoldings(db, familyId);
+  const activeHoldings = include ? all.filter(include) : all;
+  const allEvents = listActiveEventsForHoldings(
+    db,
+    activeHoldings.map((item) => item.id),
+  );
+  const eventsByHoldingId = new Map<string, HoldingEventRow[]>();
+  for (const event of allEvents) {
+    const bucket = eventsByHoldingId.get(event.holdingId);
+    if (bucket) {
+      bucket.push(event);
+    } else {
+      eventsByHoldingId.set(event.holdingId, [event]);
+    }
+  }
+
+  return activeHoldings.map((holding) => ({
+    holding,
+    events: eventsByHoldingId.get(holding.id) ?? [],
+  }));
 }

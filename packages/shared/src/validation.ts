@@ -84,6 +84,17 @@ export function validateValuationAmount(
   return '';
 }
 
+export function validateInvestmentFee(
+  raw: string | null | undefined,
+  currency: CurrencyCode = DEFAULT_CURRENCY,
+): string {
+  if (!raw?.trim()) return '';
+  const error = validateValuationAmount(raw, currency);
+  return error === MESSAGES.holdingValuationRange || error === MESSAGES.holdingWholeValuationRange
+    ? MESSAGES.invalidFee
+    : error;
+}
+
 export function validateDate(isoDate: string, today: string): string {
   if (!isIsoDate(isoDate)) return MESSAGES.dateRange;
   if (isoDate > today || isoDate < minRecordDate(today)) return MESSAGES.dateRange;
@@ -219,6 +230,9 @@ export function validateHoldingDraft(
   if (amountError) {
     errors.push({ field: 'initial-amount', message: amountError });
   }
+  const feeError = validateInvestmentFee(draft.fee, context.currency);
+  if (feeError) errors.push({ field: 'fee', message: feeError });
+  if (draft.reinvest) errors.push({ field: 'reinvest', message: MESSAGES.reinvestmentOnlyDividend });
 
   const buyDateOk = isIsoDate(draft.firstBoughtOn) && draft.firstBoughtOn <= context.today;
   if (!buyDateOk) {

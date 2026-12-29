@@ -66,7 +66,7 @@ describe('household accounts', () => {
     await create('Car', 'asset', '600');
     await create('Card', 'credit', '200', memberUser.id);
     const holding = await admin.post('/api/holdings', {
-      name: 'Fund', type: 'fund', institutionId: institutions[0]!.id, initialAmount: '100',
+      name: 'Fund', type: 'fund', institutionId: institutions[0]!.id, funding: 'historical', initialAmount: '100',
       firstBoughtOn: '2026-03-16', ownerUserId: memberUser.id,
     });
     expect(holding.statusCode).toBe(201);
@@ -105,7 +105,8 @@ describe('household accounts', () => {
     const loan = await create('Loan', 'loan', '100');
     const options = (await member.get(path + '/options')).json().items;
     expect(options).toEqual([{
-      id: bank.id, name: 'Bank', openedOn: bank.openedOn, ownerNickname: bank.ownerNickname,
+      id: bank.id, name: 'Bank', type: 'bank', ownerUserId: memberUser.id,
+      openedOn: bank.openedOn, ownerNickname: bank.ownerNickname,
     }]);
     expect((await admin.get(path + '/options')).json().items).toHaveLength(2);
     const from = path + '/' + bank.id;

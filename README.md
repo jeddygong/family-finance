@@ -15,7 +15,7 @@
 
 Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. Use it on desktop or mobile.
 
-[![Household assets, holdings, expenses and net worth history in v1.4.0](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+[![Household assets, holdings, expenses and net worth history in v1.5.0](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
 **[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
@@ -25,7 +25,7 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 - **Daily transactions** — Record income and expenses, filter by category or member, and undo any deletion within five seconds. Dates follow the household time zone.
 - **Family accounts** — An administrator initializes the household and shares one-time invite links or password reset links. Removing a member preserves their full historical ledger.
-- **Investment holdings** — Track purchases, valuations, and redemptions separately from daily cashflow. Review cumulative gains, allocation charts, and 30-day maturity or stale-valuation alerts—with no bank connection required.
+- **Investment holdings** — Record purchases, valuations, redemptions and dividends. Review gains after fees, allocation charts and 30-day maturity or stale-valuation alerts. Account links work entirely within your ledger.
 - **Data portability** — Import 7- or 8-column transaction CSV files with atomic validation and automatic deduplication, or export the ledger to CSV. Use online SQLite backups for full disaster recovery.
 
 <details>
@@ -45,13 +45,16 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 </details>
 
-## Accounts and net worth in v1.4.0
+## Investments and accounts in v1.5.0
 
-[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.3 databases automatically. Earlier entries and CSV imports stay in the ledger without affecting account balances.
+[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.4 databases automatically. Existing account links and adjustments are preserved. Earlier holding events stay unlinked with zero fees. Unlinked ledger entries and CSV imports still count toward income and expenses only.
 
 1. Open **Accounts** from the sidebar or the mobile overview. Enter a balance and its start date for each bank account, wallet, cash balance or other asset. Enter credit card and loan balances as positive amounts owed. Exclude any money already tracked in Holdings.
-2. Each new income or expense entry requires an account. Saving the entry updates its balance. Use **Transfer** to move money or pay a credit card bill. Transfers and adjustments stay out of spending reports. After an investment purchase or redemption, adjust the cash account separately.
-3. Review the overview. Assets include available cash, other positive balances and the current value of holdings. Negative balances count as debt. Net worth equals assets minus debt. The trend uses each month’s closing balance and the current month to date. Changes to past entries recalculate later months.
+2. Each new income or expense entry requires an account. Saving the entry updates its balance. Use **Transfer** to move money or pay a credit card bill. Transfers and adjustments stay out of spending reports.
+3. For purchases, redemptions and cash dividends, select a bank, cash or wallet account belonging to the holder. Preview the amount paid or received. Purchases debit principal plus fees. Redemptions and cash dividends credit net proceeds. Changes, deletions and undo update balances and net worth history without creating daily income or expenses.
+4. **If your balance already reflects a trade**, select **Existing holding** when adding a position or **Backfill** when recording a later event. Leave events covered by a manual adjustment in v1.4 unlinked to avoid counting them twice.
+5. **Account activity** shows balances before and after each entry, fees and links to holdings. Filter by date or type and export the matching rows as CSV. Use **Adjust balance** to reconcile the selected day’s closing balance against your statement. Only the difference is recorded.
+6. Review the overview. Assets include available cash, other positive balances and the current value of holdings. Negative balances count as debt. Net worth equals assets minus debt. The trend uses each month’s closing balance and the current month to date. Changes to past entries recalculate later months.
 
 Member filters use the owner for accounts and holdings, and the person who recorded the entry for income and expenses. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
 
@@ -71,12 +74,12 @@ Existing holdings keep their history and can still use a total market value.
 
 1. In **Holdings**, enter a total value or choose **Units × price**. Enter units when creating the holding or at its first price-based valuation. Include units on subsequent purchases and partial redemptions. Units and prices accept up to eight decimal places. Only the resulting value is rounded to the household currency.
 2. Use **Batch Valuation** to update up to 100 active holdings for one date. Leave others blank. The entire batch is saved together. Backdated prices use the units held at that time. Editing a trade recalculates later price-based values and preserves manually entered totals.
-3. Record cash dividends separately from redemptions. Count each payment once. Holding events do not create daily ledger entries.
+3. Enter the gross dividend or redemption amount and the fee separately. Choose **Reinvest** to add the net dividend to the holding value. Include the units received when tracking units. Reinvestment leaves cash balances unchanged. Skip any dividend already included in redemption proceeds.
 4. Select a holding or the full portfolio in **Returns & Calendar**. Choose a date to review each gain. The chart retains gains on settled holdings. The overview totals only include active holdings.
 
-**Cumulative gain** equals market value plus redemption proceeds and cash dividends, less all purchases. The cumulative return divides this gain by total purchases.
+**Cumulative gain** equals market value plus net redemption proceeds and net cash dividends, less purchase costs including fees. Cumulative return divides this gain by total purchase costs.
 
-**Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchases, treating redemptions as end-of-day flows. These rates are not annualized.
+**Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
 
 For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
 
@@ -114,20 +117,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.4.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.5.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.4.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.4.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.5.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.4.0-linux-amd64.tar.gz
+docker load -i family-finance-1.5.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -192,7 +195,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0, v1.1.0, v1.2.0 or v1.3.0 to v1.4.0 preserves amounts, institutions, household currency, holding history and any units previously recorded. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.0 from v1.0 through v1.4 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

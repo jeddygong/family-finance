@@ -1,5 +1,6 @@
 import type {
   HoldingComputedSummary,
+  HoldingFundingDraft,
   HoldingReturnPoint,
   HoldingEventType,
   HoldingMarketStatus,
@@ -39,6 +40,11 @@ export interface EnrichedHolding {
 }
 
 export interface EnrichedHoldingEvent {
+  accountId?: string | null;
+  accountName?: string | null;
+  accountArchived?: boolean;
+  feeCents?: number;
+  reinvest?: boolean;
   provider?: MarketProviderId | null;
   quantity: string | null;
   unitPrice: string | null;
@@ -144,7 +150,8 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
   return apiRequest(`/api/holdings/${encodeURIComponent(id)}`);
 }
 
-export function createHolding(payload: {
+export function createHolding(payload: HoldingFundingDraft & {
+  id?: string;
   symbol?: string;
   exchange?: string;
   initialQuantity?: string;
@@ -211,7 +218,7 @@ export function restoreHolding(id: string): Promise<{
 
 export function createHoldingEvent(
   holdingId: string,
-  payload: {
+  payload: HoldingFundingDraft & {
     id?: string;
     type: Exclude<HoldingEventType, 'buy_initial'>;
     occurredOn: string;
@@ -234,7 +241,7 @@ export function createHoldingEvent(
 export function updateHoldingEvent(
   holdingId: string,
   eventId: string,
-  payload: {
+  payload: HoldingFundingDraft & {
     version: number;
     occurredOn?: string;
     amount?: string;

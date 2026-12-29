@@ -11,8 +11,8 @@ import {
 import { ForbiddenError, NotFoundError, ValidationError } from '../../http/errors';
 import type { AuthenticatedUser } from '../../security/auth-hook';
 import { findPrimaryFamily, findUserById } from '../auth/repository';
-import { findFamilyHolding, listFamilyUsers, touchHoldingHistory, updateHoldingEventWithOptimisticLock } from '../holdings/repository';
-import { appendHoldingEvent, familyHoldingHistories } from '../holdings/service';
+import { familyHoldingHistories, findFamilyHolding, listFamilyUsers, touchHoldingHistory, updateHoldingEventWithOptimisticLock } from '../holdings/repository';
+import { appendHoldingEvent } from '../holdings/service';
 import { MarketPreferences, eligibility, instrument, quoteIdentity, readConfig, type Config, type StatusRow } from './settings';
 import { QuoteClient } from './quotes';
 import { ProviderError } from './providers';
@@ -101,7 +101,7 @@ function applyQuotes(
       continue;
     }
     const created = appendHoldingEvent(db, {
-      holding, activeEvents, provider, actorId: actor.id, nowIso: now.toISOString(),
+      holding, activeEvents, provider, actor, nowIso: now.toISOString(),
       currency: family.currency, today: request.date, draft: { ...valuation, amount: '' },
     });
     activeEvents.push(created);

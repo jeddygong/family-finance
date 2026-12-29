@@ -46,7 +46,7 @@ describe('holdings, institutions & backup modules', () => {
     const draft = {
       name: 'Investment product with a longer name',
       institutionId,
-      initialAmount: '12.34',
+      funding: 'historical', initialAmount: '12.34',
     };
     for (const type of HOLDING_TYPES) {
       const result = await admin.post('/api/holdings', { ...draft, type, maturityOn: '2027-01-01' });
@@ -84,7 +84,7 @@ describe('holdings, institutions & backup modules', () => {
       name: '余额宝',
       institutionId: alipay.id,
       type: 'demand',
-      initialAmount: '10000.00',
+      funding: 'historical', initialAmount: '10000.00',
       firstBoughtOn: '2026-03-01',
     });
     expect(step1.statusCode).toBe(201);
@@ -119,7 +119,7 @@ describe('holdings, institutions & backup modules', () => {
     const step3Id = randomUUID();
     const step3 = await admin.post(`/api/holdings/${holdingId}/events`, {
       id: step3Id,
-      type: 'buy_more',
+      funding: 'historical', type: 'buy_more',
       occurredOn: '2026-04-02',
       amount: '1000.00',
     });
@@ -133,7 +133,7 @@ describe('holdings, institutions & backup modules', () => {
 
     const step3Retry = await admin.post(`/api/holdings/${holdingId}/events`, {
       id: step3Id,
-      type: 'buy_more',
+      funding: 'historical', type: 'buy_more',
       occurredOn: '2026-04-02',
       amount: '1000.00',
     });
@@ -142,7 +142,7 @@ describe('holdings, institutions & backup modules', () => {
 
     // Step 4: 2026-04-10 redeem_part 5,000.00
     const step4 = await admin.post(`/api/holdings/${holdingId}/events`, {
-      type: 'redeem_part',
+      funding: 'historical', type: 'redeem_part',
       occurredOn: '2026-04-10',
       amount: '5000.00',
     });
@@ -156,7 +156,7 @@ describe('holdings, institutions & backup modules', () => {
 
     // TF10: excess redeem_part 7,000.00 blocked
     const excessRedeem = await admin.post(`/api/holdings/${holdingId}/events`, {
-      type: 'redeem_part',
+      funding: 'historical', type: 'redeem_part',
       occurredOn: '2026-04-15',
       amount: '7000.00',
     });
@@ -179,7 +179,7 @@ describe('holdings, institutions & backup modules', () => {
 
     // Step 6: 2026-05-06 redeem_all 6,090.00 -> settled
     const step6 = await admin.post(`/api/holdings/${holdingId}/events`, {
-      type: 'redeem_all',
+      funding: 'historical', type: 'redeem_all',
       occurredOn: '2026-05-06',
       amount: '6090.00',
     });
@@ -259,7 +259,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'fixed',
       ownerUserId: adminUser.id,
-      initialAmount: '50000.00',
+      funding: 'historical', initialAmount: '50000.00',
       firstBoughtOn: '2026-05-01',
       maturityOn: '2026-05-30',
     });
@@ -273,7 +273,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'fund',
       ownerUserId: adminUser.id,
-      initialAmount: '20000.00',
+      funding: 'historical', initialAmount: '20000.00',
       firstBoughtOn: '2026-04-01',
     });
     expect(staleRes.statusCode).toBe(201);
@@ -328,7 +328,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'demand',
       ownerUserId: memberUser.id,
-      initialAmount: '3000.00',
+      funding: 'historical', initialAmount: '3000.00',
       firstBoughtOn: '2026-05-05',
       initialValuation: '3012.34',
     });
@@ -374,7 +374,7 @@ describe('holdings, institutions & backup modules', () => {
       name: '临时基金',
       institutionId: newInstId,
       type: 'fund',
-      initialAmount: '100.00',
+      funding: 'historical', initialAmount: '100.00',
       firstBoughtOn: '2026-05-10',
     });
     expect((await admin.delete(`/api/institutions/${newInstId}`)).statusCode).toBe(400);
@@ -390,7 +390,7 @@ describe('holdings, institutions & backup modules', () => {
     const draft = {
       name: 'Sample fund', type: 'fund', symbol: ' EX1 ', exchange: ' XNYS ',
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-09',
-      initialAmount: '1000', initialQuantity: '10', initialUnitPrice: '101.25000001',
+      funding: 'historical', initialAmount: '1000', initialQuantity: '10', initialUnitPrice: '101.25000001',
     };
     for (const invalid of [
       { symbol: 'A'.repeat(33) }, { exchange: 'A\nB' }, { initialValuation: '1013' },
@@ -410,7 +410,7 @@ describe('holdings, institutions & backup modules', () => {
     const edited = await admin.patch(path, { version: 1, exchange: 'XLON', symbol: 'ABC' });
     expect(edited.json().holding).toMatchObject({ symbol: 'ABC', exchange: 'XLON' });
     expect((await admin.patch(path, { version: 2, symbol: 'A'.repeat(33) })).statusCode).toBe(400);
-    const payout = await admin.post(path + '/events', { type: 'dividend', amount: '1.50' });
+    const payout = await admin.post(path + '/events', { funding: 'historical', type: 'dividend', amount: '1.50' });
     expect(payout.statusCode).toBe(201);
     expect(payout.json().summary).toMatchObject({
       totalRedeemedCents: 0, currentMarketCents: 101250, totalDividendCents: 150,
@@ -426,7 +426,7 @@ describe('holdings, institutions & backup modules', () => {
     expect(items[0].points.at(-1)).toMatchObject({
       date: today, kind: 'daily', gainCents: 1400, marketCents: 101250, returnPct: 1.4,
     });
-    await admin.post(path + '/events', { type: 'redeem_all', amount: '1010' });
+    await admin.post(path + '/events', { funding: 'historical', type: 'redeem_all', amount: '1010' });
     const settled = (await member.get(report)).json().items[0].points.at(-1);
     expect(settled).toMatchObject({ settled: true, cumulativeGainCents: 1150 });
     await admin.delete(path);
@@ -438,7 +438,7 @@ describe('holdings, institutions & backup modules', () => {
   it('revalues later prices after backdated changes, including delete and undo, and protects affected versions', async () => {
     const { admin, institutions } = await setupAdminAndMember(await makeApp());
     const created = await admin.post('/api/holdings', {
-      institutionId: institutions[0]!.id, name: 'Legacy', initialAmount: '25',
+      institutionId: institutions[0]!.id, name: 'Legacy', funding: 'historical', initialAmount: '25',
       firstBoughtOn: '2026-05-01',
     });
     const path = '/api/holdings/' + created.json().holding.id;
@@ -451,7 +451,7 @@ describe('holdings, institutions & backup modules', () => {
     const later = await admin.post(events, { ...price, unitPrice: '14', occurredOn: '2026-05-04' });
     expect(later.json().event.amountCents).toBe(3500);
     const inserted = await admin.post(events, {
-      type: 'buy_more', amount: '15', quantity: '1.5', occurredOn: '2026-05-03',
+      funding: 'historical', type: 'buy_more', amount: '15', quantity: '1.5', occurredOn: '2026-05-03',
     });
     expect(inserted.json().summary).toMatchObject({ quantity: '4', currentMarketCents: 5600 });
     const purchase = events + '/' + inserted.json().event.id;
@@ -465,7 +465,7 @@ describe('holdings, institutions & backup modules', () => {
     expect((await admin.delete(purchase)).json().summary.currentMarketCents).toBe(3500);
     expect((await admin.post(purchase + '/restore')).json().summary.currentMarketCents).toBe(5250);
     expect((await details()).events[0]).toMatchObject({ version: 5, amountCents: 5250 });
-    const partial = { type: 'redeem_part', amount: '7', quantity: '0.5' };
+    const partial = { funding: 'historical', type: 'redeem_part', amount: '7', quantity: '0.5' };
     expect((await admin.post(events, { ...partial, quantity: '5' })).statusCode).toBe(400);
     const redeemed = await admin.post(events, partial);
     expect(redeemed.json().summary.quantity).toBe('3.25');
@@ -479,7 +479,7 @@ describe('holdings, institutions & backup modules', () => {
     const app = await makeApp();
     const { admin, member, institutions } = await setupAdminAndMember(app);
     const base = {
-      institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-08', initialAmount: '100',
+      institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-08', funding: 'historical', initialAmount: '100',
     };
     const a = (await member.post('/api/holdings', { ...base, name: 'Cash' })).json().holding;
     const b = (await admin.post('/api/holdings', { ...base, name: 'ETF', initialQuantity: '2' })).json().holding;
@@ -499,7 +499,7 @@ describe('holdings, institutions & backup modules', () => {
     }
     const path = '/api/holdings/' + b.id;
     const added = await admin.post(path + '/events', {
-      type: 'buy_more', occurredOn: '2026-05-09', amount: '50', quantity: '1',
+      funding: 'historical', type: 'buy_more', occurredOn: '2026-05-09', amount: '50', quantity: '1',
     });
     expect(added.statusCode).toBe(201);
     expect((await admin.post(route, request)).statusCode).toBe(409);
@@ -526,7 +526,7 @@ describe('holdings, institutions & backup modules', () => {
       currency: 'JPY', institutionPreset: 'US',
     });
     const created = await admin.post('/api/holdings', {
-      name: 'Unit trust', initialAmount: '90', initialQuantity: '10.50',
+      name: 'Unit trust', funding: 'historical', initialAmount: '90', initialQuantity: '10.50',
       initialUnitPrice: '11.125', institutionId: institutions[0]!.id,
     });
     expect(created.statusCode).toBe(201);
@@ -543,7 +543,7 @@ describe('holdings, institutions & backup modules', () => {
     const { admin, institutions } = await setupAdminAndMember(await makeApp());
     const { holding, events } = (await admin.post('/api/holdings', {
       name: 'Backfill', institutionId: institutions[0]!.id,
-      firstBoughtOn: '2026-05-01', initialAmount: '50', initialQuantity: '5',
+      firstBoughtOn: '2026-05-01', funding: 'historical', initialAmount: '50', initialQuantity: '5',
     })).json();
     const path = '/api/holdings/' + holding.id;
     const eventPath = path + '/events';

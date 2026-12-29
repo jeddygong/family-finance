@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   ACCOUNT_TYPES, MESSAGES, centsToDecimalString, countChars, formatISODate, isDebtType,
   minRecordDate, validateAmount, validateDate, validateNote, validateValuationAmount,
-  type AccountType, type AccountView,
+  type AccountHistoryItem, type AccountType, type AccountView,
 } from '@family-finance/shared';
 import { adjustAccount, createAccount, transferAccounts, updateAccount } from '../../api/accounts';
 import { ApiError } from '../../api/client';
@@ -13,11 +13,12 @@ import { demoAwareLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
-import { adjustmentCents, type AccountAction, type AccountFilter } from './accountForm';
+import { adjustmentCents, closingBalance, type AccountAction, type AccountFilter } from './accountForm';
 
 const props = defineProps<{
   action: AccountAction;
   account?: AccountView;
+  history: AccountHistoryItem[];
   editable: AccountView[];
   group: AccountFilter;
   memberId: string;
@@ -36,11 +37,11 @@ const name = ref(props.account?.name ?? '');
 const owner = ref(auth.isAdmin && dict.activeMembers.some(member => member.id === props.memberId)
   ? props.memberId : auth.user?.id);
 const date = ref(auth.today);
-const amount = ref(props.action === 'adjust' && props.account
-  ? centsToDecimalString(Math.abs(props.account.balanceCents), currencyCode.value)
-  : props.action === 'create' ? '0' : '');
-const owed = ref(props.account && (props.account.balanceCents < 0 ||
-  (props.account.balanceCents === 0 && isDebtType(props.account.type))));
+const recorded = computed(() => props.action === 'adjust' && props.account
+  ? closingBalance(props.account, props.history, date.value, auth.today, currencyCode.value)
+  : null);
+const amount = ref(recorded.value?.amount ?? '');
+const owed = ref(recorded.value?.owed ?? false);
 const note = ref('');
 const fromId = ref(props.account?.id ?? '');
 const toId = ref('');
@@ -50,14 +51,25 @@ const earliest = computed(() => {
   const accounts = props.action === 'transfer' ? [source.value, target.value] : [props.account];
   return accounts.reduce((min, item) => item && item.openedOn > min ? item.openedOn : min, minRecordDate(auth.today));
 });
-const delta = computed(() => props.account && props.action === 'adjust'
-  ? adjustmentCents(props.account, amount.value, Boolean(owed.value), currencyCode.value)
+const delta = computed(() => recorded.value
+  ? adjustmentCents(recorded.value, amount.value, owed.value, currencyCode.value)
   : null);
+
+// Never carry a target amount from one statement date to a different day.
+const drafts = new Map<string, { amount: string; owed: boolean }>();
+watch(date, (next, previous) => {
+  if (!recorded.value) return;
+  drafts.set(previous, { amount: amount.value, owed: owed.value });
+  const target = drafts.get(next) ?? recorded.value;
+  amount.value = target.amount;
+  owed.value = target.owed;
+  error.value = '';
+});
 const title = computed(() => props.action === 'adjust' && props.account?.type === 'asset'
   ? t('accounts.value') : t(`accounts.${props.action}`));
 const amountLabel = computed(() => {
   if (props.action === 'transfer') return t('common.amountWithCurrency');
-  if (props.action === 'adjust') return t('accounts.target');
+  if (props.action === 'adjust') return t(date.value === auth.today ? 'accounts.target' : 'accounts.statementTarget');
   if (isDebtType(type.value)) return t('accounts.openingDebt');
   return type.value === 'asset' ? t('accounts.openingAsset') : t('accounts.openingCash');
 });
@@ -81,6 +93,10 @@ function validationError(): string {
     : validateValuationAmount(amount.value, currencyCode.value);
   if (amountError) return amountError;
   if (delta.value === 0) return t('accounts.unchanged');
+  if (delta.value !== null) {
+    const changeError = validateAmount(centsToDecimalString(Math.abs(delta.value), currencyCode.value), currencyCode.value);
+    if (changeError) return changeError;
+  }
   if (date.value < earliest.value) return t('accounts.availableFrom', { date: earliest.value });
   return validateDate(date.value, auth.today) || validateNote(note.value);
 }
@@ -182,10 +198,19 @@ async function save() {
         </el-form-item>
       </template>
 
-      <div v-if="action === 'adjust' && account" class="row-between adjustment">
+      <el-form-item v-if="recorded" :label="t('accounts.statementDate')" required>
+        <el-date-picker
+          v-model="date" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+          :clearable="false" :disabled-date="disableDate"
+        />
+      </el-form-item>
+      <div v-if="recorded && account" class="row-between adjustment">
         <div class="stack-xs">
           <strong>{{ account.name }}</strong>
-          <span class="field-hint">{{ t('accounts.balance') }} · {{ formatMoney(account.balanceCents) }}</span>
+          <span class="field-hint">
+            {{ t(date === auth.today ? 'accounts.balance' : 'accounts.closingBalance') }} ·
+            <strong class="mono">{{ formatMoney(recorded.balanceCents) }}</strong>
+          </span>
         </div>
         <el-segmented
           v-model="owed"
@@ -207,11 +232,18 @@ async function save() {
           >
             <template #prefix>{{ currencySymbol }}</template>
           </el-input>
-          <span v-if="delta !== null" class="field-hint">
-            {{ t('accounts.adjustment') }} · {{ formatSignedProfit(delta) }}
-          </span>
         </el-form-item>
-        <el-form-item :label="action === 'create' ? t('accounts.openedOn') : t('common.date')" required>
+        <div v-if="account && delta !== null" class="preview stack-xs" aria-live="polite">
+          <div class="row-between">
+            <span>{{ t('accounts.adjustment') }}</span>
+            <strong class="mono">{{ formatSignedProfit(delta) }}</strong>
+          </div>
+          <div class="row-between">
+            <span>{{ t('accounts.projected') }}</span>
+            <strong class="mono">{{ formatMoney(account.balanceCents + delta) }}</strong>
+          </div>
+        </div>
+        <el-form-item v-if="action !== 'adjust'" :label="action === 'create' ? t('accounts.openedOn') : t('common.date')" required>
           <el-date-picker
             v-model="date" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
             :clearable="false" :disabled-date="disableDate"
@@ -225,6 +257,7 @@ async function save() {
         </p>
         <p v-else class="field-hint">{{ t('accounts.noIncome') }}</p>
         <p v-if="action === 'adjust' && date < auth.today" class="field-hint">{{ t('accounts.backdated') }}</p>
+        <p v-else-if="action === 'adjust' && account?.type !== 'asset'" class="field-hint">{{ t('accounts.reconcile') }}</p>
       </template>
     </el-form>
     <FieldErrors :summary="error" />
@@ -244,6 +277,15 @@ async function save() {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+.preview {
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  background: var(--color-surface-low);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.preview .row-between { flex-wrap: wrap; gap: 0.25rem; }
 .form-grid {
   row-gap: 0;
 }

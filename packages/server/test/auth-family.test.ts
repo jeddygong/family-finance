@@ -132,7 +132,7 @@ describe('auth & family modules', () => {
     expect((await createSessionClient(app).patch(route, choice)).statusCode).toBe(401);
     expect((await member.patch(route, { gainColor: 'other' })).statusCode).toBe(400);
     const institutionId = institutions[0]!.id;
-    await member.post('/api/holdings', { name: 'Cash', institutionId, initialAmount: '5' });
+    await member.post('/api/holdings', { name: 'Cash', institutionId, funding: 'historical', initialAmount: '5' });
     const saved = await member.patch(route, choice);
     expect(saved.json().preferences).toMatchObject({ ...choice, lastInstitutionId: institutionId });
     expect((await member.get('/api/bootstrap')).json().preferences.gainColor).toBe('green-up');

@@ -48,7 +48,7 @@ async function household() {
     const res = await admin.post('/api/holdings', {
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-06',
       type: 'stock', name: 'Private name', symbol: 'TEST', initialQuantity: '100',
-      initialAmount: '1000', note: 'Private note', ...extra,
+      funding: 'historical', initialAmount: '1000', note: 'Private note', ...extra,
     });
     expect(res.statusCode).toBe(201);
     return res.json().holding.id as string;
@@ -161,8 +161,8 @@ describe('confirmed market valuations', () => {
     const manual = await create({ symbol: '' });
     const missing = await create({ initialQuantity: undefined });
     const settled = await create();
-    await admin.post('/api/holdings/' + settled + '/events', { type: 'redeem_all', amount: '1000' });
-    await admin.post('/api/holdings/' + first + '/events', { type: 'buy_more', amount: '200', quantity: '20' });
+    await admin.post('/api/holdings/' + settled + '/events', { funding: 'historical', type: 'redeem_all', amount: '1000' });
+    await admin.post('/api/holdings/' + first + '/events', { funding: 'historical', type: 'buy_more', amount: '200', quantity: '20' });
     await admin.post('/api/holdings/' + second + '/events', { type: 'valuation', amount: '2001' });
     expect((await save(admin, enabled)).statusCode).toBe(200);
     expect((await detail(manual)).holding.market.mode).toBe('manual');
@@ -298,7 +298,7 @@ describe('confirmed market valuations', () => {
     const { app } = await fixture(path);
     const { admin, institutions } = await setupAdminAndMember(app);
     const holding = await admin.post('/api/holdings', {
-      name: 'Sample', institutionId: institutions[0]!.id, initialAmount: '100',
+      name: 'Sample', institutionId: institutions[0]!.id, funding: 'historical', initialAmount: '100',
       symbol: 'ABC', initialQuantity: '10', type: 'stock', firstBoughtOn: '2026-05-01',
     });
     await save(admin, { ...enabled, keys: { custom: 'test-secret' } });

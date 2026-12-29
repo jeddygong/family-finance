@@ -6,6 +6,7 @@ import {
   MAX_HOLDING_NAME_LENGTH,
   MESSAGES,
   computeHoldingReturns,
+  investmentCashDelta,
   type HoldingComputedSummary,
   type HoldingEventType,
   type HoldingType,
@@ -13,6 +14,7 @@ import {
 import { ApiError } from '../../api/client';
 import { isDemo } from '../../demo-mode';
 import MarketSummary from './MarketSummary.vue';
+import { accountReversals } from './investmentForm';
 import {
   deleteHolding,
   deleteHoldingEvent,
@@ -39,6 +41,7 @@ import {
 } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
+import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
 import { useUndoStore } from '../../stores/undo';
 
@@ -46,10 +49,11 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
+const modals = useModalsStore();
 const ui = useUiStore();
 const undo = useUndoStore();
 const { t, locale } = useI18n();
-const { currencyCode } = useMoney();
+const { currencyCode, formatMoney, formatSignedProfit } = useMoney();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -57,7 +61,9 @@ const loadError = ref('');
 const holding = ref<EnrichedHolding | null>(null);
 const summary = ref<HoldingComputedSummary | null>(null);
 const events = ref<EnrichedHoldingEvent[]>([]);
+const hasLinkedAccounts = computed(() => events.value.some(event => event.accountId));
 
+const blockedCashEntry = computed(() => events.value.some(event => event.accountId && !event.canEdit));
 const eventModalOpen = ref(false);
 const editingEvent = ref<EnrichedHoldingEvent | null>(null);
 const eventType = ref<Exclude<HoldingEventType, 'buy_initial'>>('buy_more');
@@ -143,12 +149,23 @@ function openEditEventModal(item: EnrichedHoldingEvent) {
   eventModalOpen.value = true;
 }
 
+function eventLabel(event: EnrichedHoldingEvent) {
+  return event.reinvest ? t('investment.reinvested') : holdingEventLabel(event.type);
+}
+
+function deletionPrompt(message: string, targets: EnrichedHoldingEvent[]) {
+  const changes = accountReversals(targets)
+    .map(({ name, cents }) => demoAwareLabel(name) + ' ' + formatSignedProfit(cents))
+    .join(' · ');
+  return changes ? message + ' ' + t('investment.reverse', { changes }) : message;
+}
+
 async function handleDeleteEvent(item: EnrichedHoldingEvent) {
   if (!holding.value || item.type === 'buy_initial') return;
-  const label = holdingEventLabel(item.type);
+  const label = eventLabel(item);
   const confirmed = await ui.confirm({
     title: t('holdingDetail.deleteEventTitle'),
-    message: t('holdingDetail.deleteEventMsg', { date: item.occurredOn, type: label }),
+    message: deletionPrompt(t('holdingDetail.deleteEventMsg', { date: item.occurredOn, type: label }), [item]),
     confirmLabel: t('common.delete'),
     danger: true,
   });
@@ -159,9 +176,11 @@ async function handleDeleteEvent(item: EnrichedHoldingEvent) {
     await deleteHoldingEvent(targetHoldingId, item.id);
     await loadDetail();
     undo.show({
-      message: t('holdingDetail.deletedEventToast', { type: label }),
+      message: t('holdingDetail.deletedEventToast', { type: label })
+        + (item.accountId ? ' ' + t('investment.reversed') : ''),
       onRestore: async () => {
         await restoreHoldingEvent(targetHoldingId, item.id);
+        modals.notifyHoldingsChanged();
         await loadDetail();
       },
     });
@@ -224,7 +243,7 @@ async function handleDeleteHolding() {
   const displayName = demoAwareLabel(target.name);
   const confirmed = await ui.confirm({
     title: t('holdingDetail.deleteHoldingTitle'),
-    message: t('holdingDetail.deleteHoldingMsg', { name: displayName }),
+    message: deletionPrompt(t('holdingDetail.deleteHoldingMsg', { name: displayName }), events.value),
     confirmLabel: t('common.delete'),
     danger: true,
   });
@@ -233,9 +252,11 @@ async function handleDeleteHolding() {
   try {
     await deleteHolding(target.id);
     undo.show({
-      message: t('holdingDetail.deletedHoldingToast', { name: displayName }),
+      message: t('holdingDetail.deletedHoldingToast', { name: displayName })
+        + (hasLinkedAccounts.value ? ' ' + t('investment.reversed') : ''),
       onRestore: async () => {
         await restoreHolding(target.id);
+        modals.notifyHoldingsChanged();
         await router.replace(`/holdings/${target.id}`);
       },
     });
@@ -290,7 +311,7 @@ onMounted(() => {
           <Pencil :size="14" :stroke-width="1.75" class="btn-ico" />
           {{ t('holdingDetail.editInfo') }}
         </el-button>
-        <el-button size="small" type="danger" plain @click="handleDeleteHolding">
+        <el-button size="small" type="danger" plain :disabled="blockedCashEntry" @click="handleDeleteHolding">
           <Trash2 :size="14" :stroke-width="1.75" class="btn-ico" />
           {{ t('holdingDetail.deleteProduct') }}
         </el-button>
@@ -347,7 +368,7 @@ onMounted(() => {
           </span>
         </div>
         <div class="metric-card">
-          <span class="metric-label">{{ t('position.dividends') }}</span>
+          <span class="metric-label">{{ t('investment.dividends') }}</span>
           <AmountText :cents="summary.totalDividendCents" mode="plain" class="metric-value" />
           <span class="field-hint">{{ t('position.inGain') }}</span>
         </div>
@@ -386,12 +407,16 @@ onMounted(() => {
       <el-card shadow="never">
         <dl class="holding-facts">
           <div>
-            <dt>{{ t('holdingDetail.kpiBought') }}</dt>
+            <dt>{{ t('investment.bought') }}</dt>
             <dd><AmountText :cents="summary.totalBoughtCents" /></dd>
           </div>
           <div>
-            <dt>{{ t('holdingDetail.kpiRedeemed') }}</dt>
+            <dt>{{ t('investment.redeemed') }}</dt>
             <dd><AmountText :cents="summary.totalRedeemedCents" /></dd>
+          </div>
+          <div>
+            <dt>{{ t('investment.totalFees') }}</dt>
+            <dd><AmountText :cents="summary.totalFeeCents" /></dd>
           </div>
           <div>
             <dt>{{ t('position.quantity') }}</dt>
@@ -465,8 +490,22 @@ onMounted(() => {
                     round
                     :type="event.type === 'valuation' ? 'primary' : event.type === 'redeem_all' ? 'warning' : 'info'"
                   >
-                    {{ holdingEventLabel(event.type) }}
+                    {{ eventLabel(event) }}
                   </el-tag>
+                  <RouterLink
+                    v-if="event.accountId"
+                    :to="{ path: '/accounts', query: { accountId: event.accountId } }"
+                    class="account-link field-hint"
+                  >
+                    {{ demoAwareLabel(event.accountName, t('nav.accounts')) }}
+                    <span class="mono">{{ formatSignedProfit(investmentCashDelta(event)) }}</span>
+                  </RouterLink>
+                  <span v-if="event.accountId && holding.canEdit && !event.canEdit" class="field-hint blocked">
+                    {{ t(event.accountArchived ? 'investment.reopen' : 'investment.ownerOnly') }}
+                  </span>
+                  <span v-if="!event.accountId && event.type !== 'valuation' && !event.reinvest" class="field-hint">
+                    {{ t('investment.historical') }}
+                  </span>
                 </td>
                 <td class="event-units" :class="{ blank: event.quantity == null && event.unitPrice == null }">
                   <span v-if="event.quantity != null" class="field-hint">
@@ -481,6 +520,9 @@ onMounted(() => {
                 </td>
                 <td class="event-amount numeric">
                   <AmountText :cents="event.amountCents" class="event-amt" />
+                  <span v-if="event.feeCents" class="field-hint">
+                    {{ t('investment.feeShort') }} <span class="mono">{{ formatMoney(event.feeCents) }}</span>
+                  </span>
                 </td>
                 <td class="event-gain numeric" :class="{ blank: point?.gainCents == null }">
                   <template v-if="point?.gainCents != null">
@@ -503,7 +545,7 @@ onMounted(() => {
                       text
                       circle
                       size="small"
-                      :aria-label="t('holdingDetail.editEventTitle', { type: holdingEventLabel(event.type) })"
+                      :aria-label="t('holdingDetail.editEventTitle', { type: eventLabel(event) })"
                       @click="openEditEventModal(event)"
                     >
                       <Pencil :size="15" :stroke-width="1.75" />
@@ -593,7 +635,7 @@ onMounted(() => {
           />
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>
-            <el-select v-model="infoForm.ownerUserId" style="width: 100%">
+            <el-select v-model="infoForm.ownerUserId" :disabled="hasLinkedAccounts" style="width: 100%">
               <el-option
                 v-for="member in dict.members"
                 :key="member.id"
@@ -602,6 +644,7 @@ onMounted(() => {
                 :disabled="member.status === 'removed' && member.id !== holding?.ownerUserId"
               />
             </el-select>
+            <span v-if="hasLinkedAccounts" class="field-hint">{{ t('investment.locked') }}</span>
           </el-form-item>
 
           <el-form-item
@@ -720,6 +763,28 @@ onMounted(() => {
 .event-history .field-hint {
   display: block;
   overflow-wrap: anywhere;
+}
+
+.event-history .blocked { white-space: normal; }
+.event-history .account-link {
+  color: var(--color-accent);
+  white-space: normal;
+  margin-top: 0.25rem;
+}
+
+.event-type :deep(.el-tag) {
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.event-history .account-link:hover { text-decoration: underline; }
+.event-history .account-link .mono { display: block; }
+
+@media (min-width: 1140px) {
+  .event-history .event-type { width: 18%; }
 }
 
 .event-units strong {

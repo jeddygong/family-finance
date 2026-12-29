@@ -136,7 +136,7 @@ describe('database layer & schema constraints', () => {
     }
   });
 
-  it.each([0, 1, 2, 3])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
+  it.each([0, 1, 2, 3, 4])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
     const dir = makeTempDir('family-finance-upgrade-');
     const databasePath = path.join(dir, 'ledger.db');
     const migrations = resolveMigrationsFolder();
@@ -165,7 +165,7 @@ describe('database layer & schema constraints', () => {
         INSERT INTO institutions VALUES ('i', 'f', 'Bank', 0, 1);
         INSERT INTO user_preferences (user_id,last_expense_category_id,last_income_category_id,last_institution_id)
           VALUES ('u', 'c', NULL, 'i');
-        INSERT INTO transactions VALUES
+        INSERT INTO transactions (id,family_id,type,amount_cents,category_id,occurred_on,occurred_at,note,created_by,updated_by,version,deleted_at,created_at,updated_at) VALUES
           ('t', 'f', 'expense', 678, 'c', '2026-01-01', '2026-01-01T12:00:00', '', 'u', 'u', 1, NULL, '2026-01-01', '2026-01-01');
         INSERT INTO holdings (id,family_id,name,institution_id,type,owner_user_id,first_bought_on,maturity_on,note,created_by,updated_by,version,deleted_at,created_at,updated_at) VALUES
           ('a', 'f', 'Fund', 'i', 'fund', 'u', '2026-01-01', NULL, 'note', 'u', 'u', 2, NULL, '2026-01-01', '2026-01-05'),
@@ -196,6 +196,13 @@ describe('database layer & schema constraints', () => {
           INSERT INTO market_status VALUES ('a', 'NYSE:IBM', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
         `);
       }
+      if (minor >= 4) {
+        legacy.sqlite.exec(`
+          INSERT INTO accounts VALUES ('bank','f','Bank','bank','u',50000,'2026-01-01',NULL,3);
+          UPDATE transactions SET account_id='bank' WHERE id='t';
+          INSERT INTO account_movements VALUES ('adj','f','adjustment',NULL,'bank',200,'2026-01-03','','u','2026-01-03');
+        `);
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -205,11 +212,17 @@ describe('database layer & schema constraints', () => {
     try {
       expect(records(upgraded)).toEqual({
         holdings: before.holdings.map((row) => ({ symbol: '', exchange: '', ...row })),
-        events: before.events.map((row) => ({ quantity: null, unit_price: null, provider: null, ...row })),
-        transactions: before.transactions.map((row) => ({ ...row, account_id: null })),
+        events: before.events.map((row) => ({
+          quantity: null, unit_price: null, provider: null, account_id: null, fee_cents: 0, reinvest: 0, ...row,
+        })),
+        transactions: before.transactions.map((row) => ({ account_id: null, ...row })),
       });
-      expect(upgraded.db.select().from(accounts).all()).toEqual([]);
-      expect(upgraded.db.select().from(accountMovements).all()).toEqual([]);
+      expect(upgraded.db.select().from(accounts).all()).toMatchObject(
+        minor >= 4 ? [{ id: 'bank', version: 3, openingCents: 50000 }] : [],
+      );
+      expect(upgraded.db.select().from(accountMovements).all()).toMatchObject(
+        minor >= 4 ? [{ id: 'adj', toAccountId: 'bank', amountCents: 200 }] : [],
+      );
       if (minor >= 3) {
         expect(upgraded.db.select().from(marketSettings).get()).toMatchObject({
           globalProvider: 'yahoo', autoSync: true, version: 4,

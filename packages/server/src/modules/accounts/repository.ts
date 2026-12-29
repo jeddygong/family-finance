@@ -1,6 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { DbExecutor } from '../../db/client';
-import { accountMovements, accounts, transactions, type AccountRow } from '../../db/schema';
+import { accountMovements, accounts, holdingEvents, holdings, transactions, type AccountRow } from '../../db/schema';
 
 export function listFamilyAccounts(db: DbExecutor, familyId: string) {
   return db.select().from(accounts)
@@ -40,6 +40,32 @@ export function readChanges(db: DbExecutor, familyId: string, accountId?: string
       accountId ? eq(transactions.accountId, accountId) : isNotNull(transactions.accountId),
     )).all();
   return { movements, transactions: entries };
+}
+
+// Account pages only need cash-linked events. Exclude both kinds of soft deletion
+// so deleting / restoring a position has the same effect as reversing all its flows.
+export function readAccountChanges(db: DbExecutor, familyId: string, accountId?: string) {
+  const investmentEvents = db.select({
+    id: holdingEvents.id,
+    holdingId: holdingEvents.holdingId,
+    holdingName: holdings.name,
+    accountId: holdingEvents.accountId,
+    type: holdingEvents.type,
+    amountCents: holdingEvents.amountCents,
+    feeCents: holdingEvents.feeCents,
+    reinvest: holdingEvents.reinvest,
+    occurredOn: holdingEvents.occurredOn,
+    createdAt: holdingEvents.createdAt,
+    seq: holdingEvents.seq,
+  }).from(holdingEvents)
+    .innerJoin(holdings, eq(holdings.id, holdingEvents.holdingId))
+    .where(and(
+      eq(holdings.familyId, familyId),
+      isNull(holdings.deletedAt),
+      isNull(holdingEvents.deletedAt),
+      accountId ? eq(holdingEvents.accountId, accountId) : isNotNull(holdingEvents.accountId),
+    )).all();
+  return { ...readChanges(db, familyId, accountId), investmentEvents };
 }
 
 export function insertAccount(db: DbExecutor, account: typeof accounts.$inferInsert) {

@@ -30,6 +30,30 @@ it('uses the household calculation for the demo, including member filters and ch
   expect((await fetchMonthTransactions()).items).toBeUndefined();
 });
 
+it('shows a funded purchase and cash dividend without allowing demo holding changes', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { fetchAccount, fetchWealth } = await import('../src/api/accounts');
+  const { fetchHoldingDetail, createHoldingEvent } = await import('../src/api/holdings');
+  const { holding, events } = await fetchHoldingDetail('demo-index');
+  const { account, items } = await fetchAccount('demo-wallet');
+  expect(account.canEdit).toBe(false);
+  expect(account.balanceCents).toBe(1000000);
+  expect((await fetchWealth()).accounts.find(item => item.id === account.id)?.balanceCents).toBe(account.balanceCents);
+  expect(holding.summary).toMatchObject({ totalBoughtCents: 900000, totalFeeCents: 200, totalDividendCents: 1200 });
+  expect(events.filter(event => event.accountId)).toMatchObject([
+    { type: 'dividend', accountId: account.id, accountName: account.name, canEdit: false },
+    { type: 'buy_more', accountId: account.id, feeCents: 200, amountCents: 149800, canEdit: false },
+  ]);
+  expect(items).toMatchObject([
+    { type: 'dividend', amountCents: 1200, beforeCents: 998800, afterCents: account.balanceCents },
+    { type: 'buy_more', amountCents: -150000, feeCents: 200, beforeCents: account.openingCents, afterCents: 998800 },
+  ]);
+  expect(items.every(item => item.holdingId === holding.id && item.holdingName === holding.name)).toBe(true);
+  await expect(createHoldingEvent(holding.id, {
+    type: 'dividend', occurredOn: account.openedOn, amount: '100', accountId: account.id,
+  })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+});
+
 it('keeps gain colors when remembering categories and institutions in the demo session', async () => {
   vi.stubEnv('MODE', 'demo');
   const { createPinia } = await import('pinia');

@@ -79,7 +79,7 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/holdings', { preHandler: requireAuthPreHandler }, async (request, reply) => {
     const auth = requireAuth(request);
     const created = holdingsService.createHolding(app.dbClient, auth, request.body, app.now());
-    return reply.status(201).send(created);
+    return reply.status(created.statusCode).send(created.body);
   });
 
   app.patch<{ Params: { id: string } }>(

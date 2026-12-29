@@ -9,7 +9,7 @@ import type {
   HoldingRecord,
 } from './types';
 import { replayHoldingEvents, sortHoldingEvents } from './performance';
-import { validateAmount, validateValuationAmount } from './validation';
+import { validateAmount, validateInvestmentFee, validateValuationAmount } from './validation';
 
 export function computeHoldingSummary(
   holding: Pick<HoldingRecord, 'type' | 'firstBoughtOn' | 'maturityOn'>,
@@ -19,7 +19,7 @@ export function computeHoldingSummary(
 ): HoldingComputedSummary {
   const replay = replayHoldingEvents(events, currency);
   const {
-    currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents,
+    currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents, totalFeeCents,
     lastValuationOn, settledOn, cumulativeGainCents, quantity, lastUnitPrice,
   } = replay;
   const status = settledOn ? 'settled' : 'active';
@@ -44,6 +44,7 @@ export function computeHoldingSummary(
     totalBoughtCents,
     totalRedeemedCents,
     totalDividendCents,
+    totalFeeCents,
     quantity,
     lastUnitPrice,
     dailyGainCents: daily?.gainCents ?? null,
@@ -168,6 +169,8 @@ export function validateNewHoldingEvent(options: {
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }
+  const feeError = validateInvestmentFee(draft.fee, options.currency);
+  if (feeError) errors.push({ field: 'fee', message: feeError });
 
   if (errors.length > 0) return errors;
 
@@ -179,6 +182,8 @@ export function validateNewHoldingEvent(options: {
     quantity: draft.quantity,
     unitPrice: draft.unitPrice,
     amountCents: toCents(normalizeAmountText(draft.amount)),
+    feeCents: toCents(normalizeAmountText(draft.fee)),
+    reinvest: draft.reinvest,
     occurredOn: draft.occurredOn,
     seq: maxSeq + 1,
     createdBy: '__actor__',
@@ -208,6 +213,8 @@ export function validateEditHoldingEvent(options: {
   targetEventId: string;
   occurredOn: string;
   amount: string;
+  fee?: string;
+  reinvest?: boolean;
   quantity?: string | null;
   unitPrice?: string | null;
   currency?: CurrencyCode;
@@ -244,6 +251,8 @@ export function validateEditHoldingEvent(options: {
   if (amountError) {
     errors.push({ field: 'amount', message: amountError });
   }
+  const feeError = validateInvestmentFee(options.fee, options.currency);
+  if (feeError) errors.push({ field: 'fee', message: feeError });
 
   if (errors.length > 0) return errors;
 
@@ -260,6 +269,8 @@ export function validateEditHoldingEvent(options: {
           quantity,
           unitPrice,
           amountCents: toCents(normalizeAmountText(amount)),
+          feeCents: options.fee === undefined ? target.feeCents : toCents(normalizeAmountText(options.fee)),
+          reinvest: options.reinvest ?? target.reinvest,
         }
       : event,
   );

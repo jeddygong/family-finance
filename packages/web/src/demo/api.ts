@@ -30,10 +30,13 @@ const user = members[0]!;
 const openingDay = todayInTimeZone(family.timezone);
 const transactions = sampleTransactions(openingDay);
 const holdings = sampleHoldings(openingDay);
+const investmentEvents = holdings.flatMap(({ holding, events }) =>
+  events.filter(event => event.accountId).map(event => ({ ...event, holdingName: holding.name })),
+);
 const { accounts, movements } = sampleAccounts(openingDay);
 const accountOptions = accounts
   .filter(account => !account.archivedAt && account.ownerUserId === user.id)
-  .map(({ id, name, openedOn }) => ({ id, name, openedOn, ownerNickname: user.nickname }));
+  .map(({ id, name, type, ownerUserId, openedOn }) => ({ id, name, type, ownerUserId, openedOn, ownerNickname: user.nickname }));
 
 function demoWealth(today: string, memberId: string | null) {
   const { current, history, balances } = computeWealth({
@@ -177,7 +180,10 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
     }
     if (pathname.startsWith('/api/accounts/')) {
       const account = demoWealth(today, null).accounts.find(item => pathname === '/api/accounts/' + item.id);
-      if (account) return { today, account, items: buildAccountHistory(account.id, accounts, movements, transactions) };
+      if (account) {
+        const items = buildAccountHistory(account.id, accounts, movements, transactions, investmentEvents, today);
+        return { today, account, items };
+      }
     }
     const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);
     if (detail) return { ...detail, today, summary: detail.holding.summary };

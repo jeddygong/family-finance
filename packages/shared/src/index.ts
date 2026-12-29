@@ -7,6 +7,6 @@ export * from './ledger';
 export * from './csv';
 export * from './holding';
 export * from './performance';
-export { unitValueCents } from './valuation';
+export { decimalUnits, unitValueCents } from './valuation';
 export * from './market-data';
 export * from './accounts';

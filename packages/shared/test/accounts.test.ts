@@ -92,4 +92,16 @@ describe('net worth snapshots', () => {
     expect(history('bank')[1]?.counterparty).toBe('Card');
     expect(history('card')[0]).toMatchObject({ amountCents: 5000, counterparty: 'Bank' });
   });
+
+  it('uses holding order for tied timestamps and excludes changes outside the current balance period', () => {
+    const buy = { ...event, id: 'z', holdingName: 'Fund', accountId: bank.id, feeCents: 15 };
+    const payout = { ...buy, id: 'a', seq: 2, type: 'dividend' as const, amountCents: 100 };
+    const transactions = [purchase, { ...purchase, occurredOn: '2023-12-01' }];
+    const items = buildAccountHistory(bank.id, [bank], [], transactions, [payout, buy], buy.occurredOn);
+    expect(items).toMatchObject([
+      { type: 'dividend', beforeCents: 7485, afterCents: 7570 },
+      { type: 'buy_initial', beforeCents: 10000, afterCents: 7485 },
+    ]);
+    expect(items[0]).not.toHaveProperty('seq');
+  });
 });

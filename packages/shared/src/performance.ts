@@ -1,5 +1,6 @@
-import { DEFAULT_CURRENCY, MESSAGES, type CurrencyCode } from './constants';
+import { DEFAULT_CURRENCY, MAX_CENTS, MESSAGES, type CurrencyCode } from './constants';
 import { daysBetween } from './date';
+import { currencyFractionDigits } from './money';
 import type {
   FieldError,
   HoldingEventRecord,
@@ -7,6 +8,16 @@ import type {
   PortfolioReturnPoint,
 } from './types';
 import { decimalUnits, MAX_UNITS, unitsText, unitValueCents } from './valuation';
+
+/** Signed cash flow for a single trade, including any fee. Historical trades
+ * use the same amounts for performance even when no account is linked. */
+export function investmentCashDelta({
+  type, amountCents, feeCents = 0, reinvest,
+}: Pick<HoldingEventRecord, 'type' | 'amountCents' | 'feeCents' | 'reinvest'>): number {
+  if (type === 'valuation' || (type === 'dividend' && reinvest)) return 0;
+  if (type === 'buy_initial' || type === 'buy_more') return -(amountCents + feeCents);
+  return amountCents - feeCents;
+}
 
 export function sortHoldingEvents(
   events: ReadonlyArray<HoldingEventRecord>,
@@ -52,6 +63,8 @@ export function replayHoldingEvents(
   let totalBoughtCents = 0;
   let totalRedeemedCents = 0;
   let totalDividendCents = 0;
+  let cashDividendCents = 0;
+  let totalFeeCents = 0;
   let lastValuationOn: string | null = null;
   let settledOn: string | null = null;
   let cumulativeGainCents = 0;
@@ -65,22 +78,32 @@ export function replayHoldingEvents(
 
   for (let i = 0; i < ordered.length; i++) {
     const event = ordered[i]!;
-    const { type, occurredOn: date, amountCents } = event;
+    const { type, occurredOn: date, amountCents, feeCents = 0, reinvest = false } = event;
     const qtyText = event.quantity?.trim();
     const priceText = event.unitPrice?.trim();
     const delta = qtyText ? decimalUnits(qtyText) : null;
     if (qtyText && !delta) fail('quantity', MESSAGES.invalidQuantity);
     if (priceText && type !== 'valuation') fail('unit-price', MESSAGES.valuationConflict);
     if (!Number.isSafeInteger(amountCents) || amountCents < 0) fail('amount', MESSAGES.amountMax);
+    if (!Number.isSafeInteger(feeCents) || feeCents < 0 || feeCents > MAX_CENTS) {
+      fail('fee', MESSAGES.invalidFee);
+    } else if (currencyFractionDigits(currency) === 0 && feeCents % 100 !== 0) {
+      fail('fee', MESSAGES.amountWhole);
+    } else if (type === 'valuation' && feeCents) {
+      fail('fee', MESSAGES.valuationFee);
+    } else if ((type === 'redeem_part' || type === 'redeem_all' || type === 'dividend') && feeCents >= amountCents) {
+      fail('fee', MESSAGES.feeExceedsProceeds);
+    }
+    if (reinvest && type !== 'dividend') fail('reinvest', MESSAGES.reinvestmentOnlyDividend);
 
     if (type === 'buy_initial') {
       units = delta;
-    } else if (type === 'buy_more' || type === 'redeem_part') {
+    } else if (type === 'buy_more' || type === 'redeem_part' || reinvest) {
       if (units === null) {
         if (delta) fail('quantity', MESSAGES.trackingRequired);
       } else if (!delta) {
         fail('quantity', MESSAGES.quantityRequired);
-      } else if (type === 'buy_more') {
+      } else if (type === 'buy_more' || reinvest) {
         units += delta;
         if (units > MAX_UNITS) fail('quantity', MESSAGES.invalidQuantity);
       } else if (units <= delta) {
@@ -96,22 +119,27 @@ export function replayHoldingEvents(
     }
     const quantity = units === null ? null : unitsText(units);
 
+    const cashDelta = investmentCashDelta(event);
+    totalFeeCents += feeCents;
     if (type === 'buy_initial' || type === 'buy_more') {
-      totalBoughtCents += amountCents;
-      boughtSinceAnchor += amountCents;
+      totalBoughtCents -= cashDelta;
+      boughtSinceAnchor -= cashDelta;
       currentMarketCents += amountCents;
     } else if (type === 'redeem_part') {
-      totalRedeemedCents += amountCents;
+      totalRedeemedCents += cashDelta;
       currentMarketCents -= amountCents;
       if (currentMarketCents < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
     } else if (type === 'redeem_all') {
-      totalRedeemedCents += amountCents;
+      totalRedeemedCents += cashDelta;
       currentMarketCents = 0;
       if (units !== null) units = 0n;
       settledOn = date;
       hasMark = true;
     } else if (type === 'dividend') {
       totalDividendCents += amountCents;
+      // A reinvestment stays in the position and is already in subsequent NAVs.
+      if (reinvest) currentMarketCents += amountCents - feeCents;
+      else cashDividendCents += cashDelta;
     } else if (type === 'valuation') {
       let value = amountCents;
       if (priceText) {
@@ -129,7 +157,7 @@ export function replayHoldingEvents(
     }
 
     if (ordered[i + 1]?.occurredOn === date) continue;
-    cumulativeGainCents = currentMarketCents + totalRedeemedCents + totalDividendCents - totalBoughtCents;
+    cumulativeGainCents = currentMarketCents + totalRedeemedCents + cashDividendCents - totalBoughtCents;
     // Same-day marks are coalesced. Cash movements alone do not reset the
     // previous close. A purchase is the initial baseline, not a daily return.
     const kind: HoldingReturnPoint['kind'] = !anchor
@@ -156,7 +184,7 @@ export function replayHoldingEvents(
   return {
     events: ordered, errors, points, quantity: units === null ? null : unitsText(units),
     lastUnitPrice, currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents,
-    cumulativeGainCents, lastValuationOn, settledOn,
+    totalFeeCents, cumulativeGainCents, lastValuationOn, settledOn,
   };
 }
 

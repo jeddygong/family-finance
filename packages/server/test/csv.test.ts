@@ -53,9 +53,9 @@ describe('csv export & import module', () => {
     expect((await admin.patch(txPath, { version: 1, note: 'Lunch' })).statusCode).toBe(200);
 
     const stock = { type: 'stock', name: 'Sample', institutionId: institutions[0]!.id };
-    const invalid = await admin.post('/api/holdings', { ...stock, initialAmount: '1.10' });
+    const invalid = await admin.post('/api/holdings', { ...stock, funding: 'historical', initialAmount: '1.10' });
     expect(invalid.statusCode).toBe(400);
-    const purchase = (await admin.post('/api/holdings', { ...stock, initialAmount: '1200' })).json();
+    const purchase = (await admin.post('/api/holdings', { ...stock, funding: 'historical', initialAmount: '1200' })).json();
     const events = `/api/holdings/${purchase.holding.id}/events`;
     const invalidValuation = await admin.post(events, { type: 'valuation', amount: '20.01' });
     expect(invalidValuation.statusCode).toBe(400);

@@ -115,6 +115,9 @@ export interface HoldingRecord {
 }
 
 export interface HoldingEventRecord {
+  accountId?: string | null;
+  feeCents?: number;
+  reinvest?: boolean;
   provider?: import('./market-data').MarketProviderId | null;
   quantity?: string | null;
   unitPrice?: string | null;
@@ -131,7 +134,14 @@ export interface HoldingEventRecord {
   updatedAt: string;
 }
 
-export interface HoldingDraft {
+export interface HoldingFundingDraft {
+  accountId?: string | null;
+  funding?: 'account' | 'historical';
+  fee?: string;
+  reinvest?: boolean;
+}
+
+export interface HoldingDraft extends HoldingFundingDraft {
   symbol?: string;
   exchange?: string;
   initialQuantity?: string;
@@ -147,7 +157,7 @@ export interface HoldingDraft {
   note: string;
 }
 
-export interface HoldingEventDraft {
+export interface HoldingEventDraft extends HoldingFundingDraft {
   quantity?: string | null;
   unitPrice?: string | null;
   type: Exclude<HoldingEventType, 'buy_initial'>;
@@ -158,13 +168,17 @@ export interface HoldingEventDraft {
 export interface HoldingComputedSummary {
   quantity: string | null;
   lastUnitPrice: string | null;
+  /** Gross distributions, including reinvested dividends. */
   totalDividendCents: number;
+  totalFeeCents: number;
   dailyGainCents: number | null;
   dailyReturnPct: number | null;
   cumulativeReturnPct: number | null;
   status: HoldingStatus;
   currentMarketCents: number;
+  /** External capital invested, including purchase fees. */
   totalBoughtCents: number;
+  /** Redemption proceeds received after fees. */
   totalRedeemedCents: number;
   cumulativeGainCents: number;
   lastValuationOn: string | null;

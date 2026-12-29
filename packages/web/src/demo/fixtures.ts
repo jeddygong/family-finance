@@ -55,12 +55,18 @@ export const institutions: InstitutionItem[] = [
 
 export type DemoTransaction = EnrichedTransaction & { deletedAt: string | null };
 
+const wallet = { accountId: 'demo-wallet', accountName: '电子钱包' };
+const topUp = 150000;
+const topUpFee = 200;
+const cashDividend = 1200;
+
 export function sampleAccounts(today: string) {
   const openingMonth = addMonths(today.slice(0, 7), -12);
   const seeds: Array<[string, string, AccountType, number, number]> = [
     ['demo-main', '工资卡', 'bank', 3600000, 0],
     ['demo-saving', '生活储蓄', 'bank', 5000000, 1],
-    ['demo-wallet', '电子钱包', 'wallet', 1000000, 0],
+    // Keep today's wallet balance at 10,000 after the linked purchase and payout.
+    [wallet.accountId, wallet.accountName, 'wallet', 1000000 + topUp - cashDividend, 0],
     ['demo-vehicle', '家庭用车', 'asset', 5200000, 1],
     ['demo-credit', '日常信用卡', 'credit', 600000, 0],
     ['demo-loan', '汽车贷款', 'loan', 2600000, 1],
@@ -124,7 +130,10 @@ type HoldingSeed = {
   institution: InstitutionItem;
   maturityOn?: string;
   ownerIndex?: number;
-  events: Array<[HoldingEventType, number, number, string?, string?]>;
+  events: Array<[
+    HoldingEventType, number, number, string?, string?,
+    Pick<EnrichedHoldingEvent, 'accountId' | 'accountName' | 'feeCents'>?,
+  ]>;
 };
 
 export function sampleHoldings(today: string): Array<{
@@ -140,8 +149,9 @@ export function sampleHoldings(today: string): Array<{
     {
       id: 'demo-index', name: '远山指数基金', type: 'fund', institution: institutions[0]!,
       events: [
-        ['buy_initial', 750000, -62, '800'], ['buy_more', 150000, -38, '200'],
-        ['dividend', 1200, -24], ...prices,
+        ['buy_initial', 750000, -62, '800'],
+        ['buy_more', topUp - topUpFee, -38, '200', undefined, { ...wallet, feeCents: topUpFee }],
+        ['dividend', cashDividend, -24, undefined, undefined, wallet], ...prices,
       ],
     },
     {
@@ -174,11 +184,12 @@ export function sampleHoldings(today: string): Array<{
 
   return seeds.map(({ id, name, type, institution, ownerIndex = 0, maturityOn = null, events: seedEvents }) => {
     const owner = members[ownerIndex]!;
-    const events = seedEvents.map(([eventType, amountCents, offset, quantity, unitPrice], index) => {
+    const events = seedEvents.map(([eventType, amountCents, offset, quantity, unitPrice, funding], index) => {
       const occurredOn = addDays(today, offset);
       const timestamp = occurredOn + 'T09:30:00+08:00';
       return {
         id: id + '-event-' + index, holdingId: id, type: eventType, amountCents, occurredOn,
+        ...funding,
         quantity: quantity ?? null, unitPrice: unitPrice ?? null,
         seq: index + 1, createdBy: owner.id, createdByNickname: owner.nickname,
         createdByStatus: owner.status, version: 1, createdAt: timestamp, updatedAt: timestamp,

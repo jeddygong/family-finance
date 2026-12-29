@@ -22,7 +22,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { parseOrThrow } from '../../http/parse';
 import type { AuthenticatedUser } from '../../security/auth-hook';
 import { getFamilyToday, hasControlChars, isSqliteUniqueError } from '../common';
-import { familyHoldingHistories } from '../holdings/service';
+import { familyHoldingHistories } from '../holdings/repository';
 import { listFamilyUsers } from '../transactions/repository';
 import * as repo from './repository';
 
@@ -65,13 +65,15 @@ function check(field: string, error: string) {
   if (error) throw new ValidationError(error, [{ field, message: error }]);
 }
 
-export function canManageAccount(actor: AuthenticatedUser, account: Pick<AccountRow, 'ownerUserId'>) {
+type AccountActor = Pick<AuthenticatedUser, 'id' | 'familyId' | 'role'>;
+
+export function canManageAccount(actor: AccountActor, account: Pick<AccountRow, 'ownerUserId'>) {
   return actor.role === 'admin' || account.ownerUserId === actor.id;
 }
 
 function requireWritable(
   db: DbExecutor,
-  actor: AuthenticatedUser,
+  actor: AccountActor,
   id: string,
   expectedVersion?: number,
   allowArchived = false,
@@ -87,7 +89,7 @@ function requireWritable(
 // The caller holds the same immediate SQLite transaction as the linked ledger mutation.
 export function touchLinkedAccount(
   db: DbExecutor,
-  actor: AuthenticatedUser,
+  actor: AccountActor,
   id: string,
   occurredOn?: string,
   expectedVersion?: number,
@@ -95,6 +97,7 @@ export function touchLinkedAccount(
   const account = requireWritable(db, actor, id, expectedVersion);
   if (occurredOn && occurredOn < account.openedOn) check('occurredOn', '日期不能早于开户日期');
   if (!repo.touchAccount(db, account)) throw new ConflictError();
+  return account;
 }
 
 function accountViews(
@@ -146,8 +149,8 @@ export function listAccountOptions(client: DatabaseClient, actor: AuthenticatedU
   const accounts = repo.listFamilyAccounts(client.db, actor.familyId)
     .filter(account => !account.archivedAt && canManageAccount(actor, account));
   const owners = new Map(listFamilyUsers(client.db, actor.familyId).map(user => [user.id, user.nickname]));
-  return { items: accounts.map(({ id, name, openedOn, ownerUserId }) => ({
-    id, name, openedOn, ownerNickname: owners.get(ownerUserId) ?? '',
+  return { items: accounts.map(({ id, name, type, openedOn, ownerUserId }) => ({
+    id, name, type, openedOn, ownerUserId, ownerNickname: owners.get(ownerUserId) ?? '',
   })) };
 }
 
@@ -156,7 +159,7 @@ export function listAccounts(client: DatabaseClient, actor: AuthenticatedUser, n
     const { today, family } = getFamilyToday(db, actor.familyId, now);
     const accounts = repo.listFamilyAccounts(db, family.id);
     const { balances } = computeWealth({
-      today, currency: family.currency, accounts, ...repo.readChanges(db, family.id), holdings: [],
+      today, currency: family.currency, accounts, ...repo.readAccountChanges(db, family.id),
     });
     return { today, items: accountViews(db, actor, accounts, balances) };
   });
@@ -168,14 +171,14 @@ export function getAccount(client: DatabaseClient, actor: AuthenticatedUser, id:
     const accounts = repo.listFamilyAccounts(db, family.id);
     const account = accounts.find((item) => item.id === id);
     if (!account) throw new NotFoundError('账户不存在');
-    const changes = repo.readChanges(db, family.id, id);
+    const changes = repo.readAccountChanges(db, family.id, id);
     const { balances } = computeWealth({
-      today, currency: family.currency, accounts: [account], ...changes, holdings: [],
+      today, currency: family.currency, accounts: [account], ...changes,
     });
     return {
       today,
       account: accountViews(db, actor, [account], balances)[0]!,
-      items: buildAccountHistory(id, accounts, changes.movements, changes.transactions),
+      items: buildAccountHistory(id, accounts, changes.movements, changes.transactions, changes.investmentEvents, today),
     };
   });
 }
@@ -226,13 +229,14 @@ export function updateAccount(
     const account = requireWritable(db, actor, id, parsed.version, true);
     if (parsed.archived && !account.archivedAt) {
       const { today, family } = getFamilyToday(db, actor.familyId, now);
-      const changes = repo.readChanges(db, family.id, id);
+      const changes = repo.readAccountChanges(db, family.id, id);
       const { balances } = computeWealth({
-        today, currency: family.currency, accounts: [account], ...changes, holdings: [],
+        today, currency: family.currency, accounts: [account], ...changes,
       });
       // A time zone change can temporarily place an existing entry in tomorrow's calendar.
       if (balances.get(id) !== 0 || changes.movements.some((m) => m.occurredOn > today)
-        || changes.transactions.some((t) => t.occurredOn > today)) {
+        || changes.transactions.some((t) => t.occurredOn > today)
+        || changes.investmentEvents.some((event) => event.occurredOn > today)) {
         check('archived', '请先将账户余额调整为零');
       }
     }
