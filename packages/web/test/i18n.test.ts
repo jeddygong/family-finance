@@ -33,6 +33,13 @@ describe('household currency and interface language', () => {
     expect(money.amountPlaceholder.value).toBe('0');
     expect(money.amountInputMode.value).toBe('numeric');
     expect(t('ledger.colAmount')).toBe('Amount (JPY)');
+    expect(t('accounts.openingDebt')).toContain('JPY');
+    expect(t('overview.partial', { covered: 1, count: 3 })).toContain('1/3');
+    expect(localizeMessage('账户已归档，请先取消归档')).toBe('Reopen the archived account first');
+    setLocale('zh-CN');
+    expect(t('accounts.openingDebt')).toBe('期初欠款（JPY）');
+    expect(t('overview.partial', { covered: 1, count: 3 })).toBe('今日收益（1/3）');
+    expect(localizeMessage('账户已归档，请先取消归档')).toBe('账户已归档，请先取消归档');
   });
 
   it('uses singular English for one holding and keeps other counts localized', () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -12,6 +12,7 @@ import {
 import {
   addMonths,
   buildCalendar,
+  isIsoYearMonth,
   type ExpenseBreakdown,
   type TotalsSummary,
 } from '@family-finance/shared';
@@ -28,16 +29,27 @@ import { calendarWeekdays, categoryLabel, localizeMessage, monthLabel } from '..
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
+import { useLedgerMember } from './useLedgerMember';
 
 const router = useRouter();
+const route = useRoute();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
 const { locale, t } = useI18n();
 const { formatMoney } = useMoney();
 
-const currentMonth = ref(auth.today.slice(0, 7));
-const selectedMemberId = ref('');
+const currentMonthLimit = computed(() => auth.today.slice(0, 7));
+const currentMonth = computed({
+  get() {
+    const month = route.query.month;
+    return isIsoYearMonth(month) && month <= currentMonthLimit.value ? month : currentMonthLimit.value;
+  },
+  set(month: string) {
+    void router.replace({ query: { ...route.query, month } });
+  },
+});
+const selectedMemberId = useLedgerMember();
 const loading = ref(false);
 const loadError = ref('');
 
@@ -49,7 +61,6 @@ const weekdays = computed(() => calendarWeekdays());
 const chartColors = ['#0051d5', '#069669', '#0b1c30', '#316bf3', '#e11d48', '#64748b'];
 
 const calendarCells = computed(() => buildCalendar(currentMonth.value));
-const currentMonthLimit = computed(() => auth.today.slice(0, 7));
 const canGoNext = computed(() => currentMonth.value < currentMonthLimit.value);
 const monthTitle = computed(() => monthLabel(currentMonth.value, auth.today));
 const hasAnyRecordsInMonth = computed(
@@ -79,7 +90,9 @@ function disableFutureMonth(time: Date): boolean {
   return ym > currentMonthLimit.value;
 }
 
+let request = 0;
 async function loadMonth() {
+  const id = ++request;
   loading.value = true;
   loadError.value = '';
   try {
@@ -87,14 +100,15 @@ async function loadMonth() {
       month: currentMonth.value,
       memberId: selectedMemberId.value || undefined,
     });
+    if (id !== request) return;
     auth.setToday(res.today);
     totals.value = res.totals;
     breakdown.value = res.expenseBreakdown;
     activeDates.value = new Set(res.activeDates);
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : t('month.loadError');
+    if (id === request) loadError.value = error instanceof ApiError ? error.message : t('month.loadError');
   } finally {
-    loading.value = false;
+    if (id === request) loading.value = false;
   }
 }
 
@@ -108,7 +122,7 @@ function openDay(isoDate: string) {
   if (isoDate > auth.today) return;
   void router.push({
     path: '/ledger',
-    query: isoDate === auth.today ? undefined : { date: isoDate },
+    query: { date: isoDate === auth.today ? undefined : isoDate, memberId: selectedMemberId.value || undefined },
   });
 }
 

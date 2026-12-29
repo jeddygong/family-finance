@@ -12,6 +12,7 @@ import { parseEnv, type AppEnv } from './config/env';
 import { createDatabase, type DatabaseClient } from './db/client';
 import { families } from './db/schema';
 import { registerErrorHandler } from './http/error-handler';
+import { accountsRoutes } from './modules/accounts/routes';
 import { authRoutes } from './modules/auth/routes';
 import { categoriesRoutes } from './modules/categories/routes';
 import { csvRoutes } from './modules/csv/routes';
@@ -44,6 +45,9 @@ export const PINO_REDACT_PATHS = [
   '*.amount',
   '*.amountCents',
   '*.amount_cents',
+  '*.openingAmount',
+  '*.openingCents',
+  '*.balanceCents',
   '*.apiKey',
   '*.keys',
   '*.credentials',
@@ -241,6 +245,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
   await app.register(authRoutes);
   await app.register(familyRoutes);
   await app.register(categoriesRoutes);
+  await app.register(accountsRoutes);
   await app.register(transactionsRoutes);
   await app.register(csvRoutes);
   await app.register(holdingsRoutes);

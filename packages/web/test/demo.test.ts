@@ -6,6 +6,30 @@ afterEach(() => {
   vi.resetModules();
 });
 
+it('uses the household calculation for the demo, including member filters and chart details', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { fetchAccount, fetchAccounts, fetchWealth } = await import('../src/api/accounts');
+  const { fetchMonthTransactions } = await import('../src/api/transactions');
+  const { fetchHoldingsOverview } = await import('../src/api/holdings');
+  const { current, history } = await fetchWealth();
+  expect(current).toMatchObject({
+    holdingsCents: 31200000, liquidCents: 15600000, otherAssetsCents: 5200000,
+    totalAssetsCents: 52000000, liabilitiesCents: 3200000, netWorthCents: 48800000,
+  });
+  expect(history.length).toBeGreaterThan(12);
+  const first = await fetchWealth('demo-editor');
+  const second = await fetchWealth('demo-partner');
+  expect(first.current.netWorthCents + second.current.netWorthCents).toBe(current.netWorthCents);
+  expect(first.accounts.every(account => account.ownerUserId === 'demo-editor')).toBe(true);
+  expect((await fetchAccounts()).items.every(account => !account.canEdit)).toBe(true);
+  expect((await fetchAccount('demo-main')).items).toHaveLength(12);
+  expect((await fetchHoldingsOverview()).totals.totalMarketCents).toBe(current.holdingsCents);
+  const month = await fetchMonthTransactions({ includeItems: true });
+  expect(month.totals).toEqual({ income: 2680000, expense: 860000, balance: 1820000 });
+  expect(month.items?.filter(item => item.type === 'expense')).toHaveLength(6);
+  expect((await fetchMonthTransactions()).items).toBeUndefined();
+});
+
 it('keeps gain colors when remembering categories and institutions in the demo session', async () => {
   vi.stubEnv('MODE', 'demo');
   const { createPinia } = await import('pinia');
@@ -20,11 +44,36 @@ it('keeps gain colors when remembering categories and institutions in the demo s
   });
 });
 
+it('requires a selectable account for new demo entries and keeps legacy entries editable', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { apiRequest } = await import('../src/api/client');
+  const { fetchAccountOptions, fetchWealth } = await import('../src/api/accounts');
+  const { createTransaction, fetchDayTransactions, updateTransaction } = await import('../src/api/transactions');
+  const { items } = await fetchAccountOptions();
+  expect(items.map(item => item.id)).toEqual(['demo-main', 'demo-wallet', 'demo-credit']);
+  const { today, current } = await fetchWealth();
+  const income = { type: 'income', amount: '100', categoryId: 'income-salary', date: today, note: '' } as const;
+  for (const accountId of [undefined, null, '', '   ', 'demo-saving', 'missing']) {
+    await expect(apiRequest('/api/transactions', {
+      method: 'POST', body: { ...income, accountId },
+    })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR', fieldErrors: [{ field: 'accountId', message: '请选择关联账户' }],
+    });
+  }
+  const legacy = (await fetchDayTransactions()).items.find(item => item.canEdit && !item.accountId)!;
+  await updateTransaction(legacy.id, { version: legacy.version, note: 'Updated' });
+  expect((await fetchWealth()).current).toEqual(current);
+  const { transaction } = await createTransaction({ ...income, accountId: 'demo-main' });
+  expect(transaction).toMatchObject({ accountId: 'demo-main', accountName: '工资卡' });
+  expect((await fetchWealth()).current.totalAssetsCents).toBe(current.totalAssetsCents + 10000);
+});
+
 it('uses a synthetic in-memory ledger and keeps demo requests off the network', async () => {
   vi.stubEnv('MODE', 'demo');
   const network = vi.fn(() => { throw new Error('Unexpected network request'); });
   vi.stubGlobal('fetch', network);
   const { fetchBootstrap } = await import('../src/api/auth');
+  const { fetchAccount } = await import('../src/api/accounts');
   const { apiRequest } = await import('../src/api/client');
   const { fetchHoldingsOverview, fetchHoldingDetail, fetchHoldingPerformance } = await import('../src/api/holdings');
   const {
@@ -37,18 +86,25 @@ it('uses a synthetic in-memory ledger and keeps demo requests off the network', 
   expect(session.family?.currency).toBe('CNY');
   expect(session.preferences?.gainColor).toBe('red-up');
   const original = await fetchDayTransactions();
+  const walletBalance = async () => (await fetchAccount('demo-wallet')).account.balanceCents;
+  const startingBalance = await walletBalance();
   const { transaction } = await createTransaction({
+    accountId: 'demo-wallet',
     type: 'expense', amount: '12.34', categoryId: 'expense-food', date: original.today, note: '测试样例',
   });
+  expect(await walletBalance()).toBe(startingBalance - 1234);
   const { transaction: edited } = await updateTransaction(transaction.id, {
     version: transaction.version, amount: '15',
   });
   expect(edited.amountCents).toBe(1500);
+  expect(await walletBalance()).toBe(startingBalance - 1500);
   expect((await fetchDayTransactions()).totals.expense).toBe(original.totals.expense + 1500);
   expect((await fetchMonthTransactions()).activeDates).toContain(original.today);
   await deleteTransaction(transaction.id);
+  expect(await walletBalance()).toBe(startingBalance);
   expect((await fetchDayTransactions()).totals.expense).toBe(original.totals.expense);
   await restoreTransaction(transaction.id);
+  expect(await walletBalance()).toBe(startingBalance - 1500);
   expect((await fetchDayTransactions()).items.find(({ id }) => id === transaction.id)?.note).toBe('测试样例');
 
   const holdings = await fetchHoldingsOverview();

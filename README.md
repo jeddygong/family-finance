@@ -15,7 +15,7 @@
 
 Keep a shared household ledger, see who spent what, and track investments separately. Each installation serves one household and stores its records in a SQLite database you control. Use it on desktop or mobile.
 
-[![Family Finance dashboard showing income, expenses, savings and investment allocation](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+[![Household assets, holdings, expenses and net worth history in v1.4.0](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
 
 **[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
@@ -44,6 +44,18 @@ Keep a shared household ledger, see who spent what, and track investments separa
 <img src="./docs/screenshots/mobile.png" alt="Mobile transaction list with category shortcuts" width="320">
 
 </details>
+
+## Accounts and net worth in v1.4.0
+
+[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.3 databases automatically. Earlier entries and CSV imports stay in the ledger without affecting account balances.
+
+1. Open **Accounts** from the sidebar or the mobile overview. Enter a balance and its start date for each bank account, wallet, cash balance or other asset. Enter credit card and loan balances as positive amounts owed. Exclude any money already tracked in Holdings.
+2. Each new income or expense entry requires an account. Saving the entry updates its balance. Use **Transfer** to move money or pay a credit card bill. Transfers and adjustments stay out of spending reports. After an investment purchase or redemption, adjust the cash account separately.
+3. Review the overview. Assets include available cash, other positive balances and the current value of holdings. Negative balances count as debt. Net worth equals assets minus debt. The trend uses each month’s closing balance and the current month to date. Changes to past entries recalculate later months.
+
+Member filters use the owner for accounts and holdings, and the person who recorded the entry for income and expenses. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
+
+Use **Export report** for a summary of the selected member or household. The original ledger CSV format is unchanged. A full SQLite backup preserves balances, transfers and account links.
 
 ## International settings
 
@@ -102,20 +114,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.3.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.4.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.3.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.3.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.4.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.4.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.3.0-linux-amd64.tar.gz
+docker load -i family-finance-1.4.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -180,7 +192,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0, v1.1.0 or v1.2.0 to v1.3.0 preserves amounts, institutions, household currency, holding history and any units previously recorded. Households created in v1.0.0 retain CNY. [Daily market data](#daily-market-data) remains off until an administrator enables a provider.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.0.0, v1.1.0, v1.2.0 or v1.3.0 to v1.4.0 preserves amounts, institutions, household currency, holding history and any units previously recorded. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

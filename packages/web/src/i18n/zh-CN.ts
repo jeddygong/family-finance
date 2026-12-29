@@ -3,6 +3,8 @@ import { holdingFormsZh } from './holdingForms';
 import { performanceZh } from './performance';
 import { marketSettingsZh } from './marketSettings';
 import { marketHoldingsZh } from './marketHoldings';
+import { accountsZh } from './accounts';
+import { overviewZh } from './overview';
 import type { MessageKey } from './en';
 
 export const zhCN: Record<MessageKey, string> = {
@@ -11,6 +13,8 @@ export const zhCN: Record<MessageKey, string> = {
   ...performanceZh,
   ...marketSettingsZh,
   ...marketHoldingsZh,
+  ...accountsZh,
+  ...overviewZh,
   // Brand & common
   'brand.name': '日账 · 家庭理财版',
   'brand.short': '家庭理财',
@@ -64,6 +68,7 @@ export const zhCN: Record<MessageKey, string> = {
   'nav.core': '核心业务',
   'nav.support': '支撑服务',
   'nav.overview': '财务总览',
+  'nav.accounts': '资金账户',
   'nav.ledger': '日常记账',
   'nav.holdings': '理财持仓',
   'nav.ledgerShort': '日常记账',
@@ -129,56 +134,6 @@ export const zhCN: Record<MessageKey, string> = {
   'auth.resetSuccess': '密码已重置，请使用新密码登录',
   'auth.resetFailed': '重置失败，请稍后重试',
   'auth.passwordLengthRange': '密码长度需为 {min}–{max} 位',
-
-  // Overview page
-  'overview.bannerTitle': '家庭财务工作台',
-  'overview.membersCount': '{count} 位家庭成员共同管理',
-  'overview.baseDate': '家庭基准日：{date}',
-  'overview.exportStatement': '导出收支对账单',
-  'overview.h5NetBalance': '本月家庭净结余（{currency}）',
-  'overview.savingsRate': '储蓄率 {rate}%',
-  'overview.h5Inflow': '本月入账',
-  'overview.h5Outflow': '本月支出',
-  'overview.h5Holdings': '理财市值',
-  'overview.monthlyInflow': '本月累计收入 (INFLOW)',
-  'overview.monthlyOutflow': '本月累计支出 (OUTFLOW)',
-  'overview.monthlyBalance': '本月净结余 (BALANCE)',
-  'overview.activeHoldings': '持有中理财市值 (HOLDINGS)',
-  'overview.inflowTag': '家庭当月入账',
-  'overview.viewLedger': '记账明细',
-  'overview.categoriesCovered': '覆盖 {count} 个支出分类',
-  'overview.viewBreakdown': '支出构成',
-  'overview.monthlySavingsRate': '月度储蓄率',
-  'overview.separateFromLedger': '独立于收支账本',
-  'overview.expenseShareTitle': '本月支出分类占比',
-  'overview.expenseShareSub': '基于本月未删除支出实时聚合，按金额从高到低排列',
-  'overview.fullReport': '完整月报',
-  'overview.noMonthExpense': '本月还没有支出记录',
-  'overview.allocationTitle': '理财配置分布',
-  'overview.allocationSub': '持有中产品按类型占比',
-  'overview.holdingsDetail': '持仓明细',
-  'overview.noActiveHoldings': '还没有持有中的理财产品',
-  'overview.addHolding': '新增理财',
-  'overview.activeCenterLabel': '持有中',
-  'overview.activeCountUnit': '{count}只',
-  'overview.todayActivityTitle': '今日收支动态',
-  'overview.liveFeedTag': '实时流水',
-  'overview.viewAll': '查看全部',
-  'overview.noTodayEntries': '今天还没有记账记录',
-  'overview.todayAt': '今日 {time}',
-  'overview.alertsTitle': '理财前瞻与到期提醒',
-  'overview.manageHoldings': '管理持仓',
-  'overview.cumulativeGainLabel': '持有中累计收益',
-  'overview.independentTag': '独立核算',
-  'overview.holdingsDisclaimerShort': '买入和赎回不计入日常收支合计',
-  'overview.noAlerts': '近 30 天内无到期产品，所有市值均已及时更新',
-  'overview.overdueDays': '逾期 {days} 天',
-  'overview.dueToday': '今日到期',
-  'overview.dueInDays': '剩余 {days} 天',
-  'overview.dueDate': '到期 {date}',
-  'overview.staleBadge': '超30天未更新',
-  'overview.lastUpdated': '上次更新 {date}',
-  'overview.loadError': '加载财务总览失败',
 
   // Daily Ledger (TodayView)
   'ledger.prevDay': '前一天',

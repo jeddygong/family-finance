@@ -1,5 +1,5 @@
 import type {
-  CurrencyCode, GainColor, GlobalProvider, HoldingType, MarketFailure,
+  AccountType, CurrencyCode, GainColor, GlobalProvider, HoldingType, MarketFailure,
   MarketKeyProvider, MarketProviderId, MarketQuote,
 } from '@family-finance/shared';
 import { sql } from 'drizzle-orm';
@@ -142,6 +142,54 @@ export const loginAttempts = sqliteTable('login_attempts', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const accounts = sqliteTable(
+  'accounts',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull().references(() => families.id),
+    name: text('name').notNull(),
+    type: text('type').$type<AccountType>().notNull(),
+    ownerUserId: text('owner_user_id').notNull().references(() => users.id),
+    openingCents: integer('opening_cents').notNull(),
+    openedOn: text('opened_on').notNull(),
+    archivedAt: text('archived_at'),
+    version: integer('version').notNull().default(1),
+  },
+  (table) => [
+    uniqueIndex('accounts_family_owner_name_unique').on(table.familyId, table.ownerUserId, table.name),
+    check('accounts_type_check', sql`${table.type} in ('bank', 'cash', 'wallet', 'credit', 'asset', 'loan')`),
+    check('accounts_opening_check', sql`${table.openingCents} >= 0`),
+    check('accounts_version_check', sql`${table.version} >= 1`),
+  ],
+);
+
+// A transfer is one immutable row. The two account histories read opposite signs.
+export const accountMovements = sqliteTable(
+  'account_movements',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull().references(() => families.id),
+    type: text('type', { enum: ['transfer', 'adjustment'] }).notNull(),
+    fromAccountId: text('from_account_id').references(() => accounts.id),
+    toAccountId: text('to_account_id').notNull().references(() => accounts.id),
+    amountCents: integer('amount_cents').notNull(),
+    occurredOn: text('occurred_on').notNull(),
+    note: text('note').notNull().default(''),
+    createdBy: text('created_by').notNull().references(() => users.id),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('account_movements_family_date_idx').on(table.familyId, table.occurredOn),
+    index('account_movements_from_idx').on(table.fromAccountId),
+    index('account_movements_to_idx').on(table.toAccountId),
+    check('account_movements_kind_check', sql`
+      (${table.type} = 'adjustment' and ${table.fromAccountId} is null and ${table.amountCents} != 0) or
+      (${table.type} = 'transfer' and ${table.fromAccountId} is not null and
+        ${table.fromAccountId} != ${table.toAccountId} and ${table.amountCents} > 0)
+    `),
+  ],
+);
+
 export const transactions = sqliteTable(
   'transactions',
   {
@@ -154,6 +202,7 @@ export const transactions = sqliteTable(
     categoryId: text('category_id')
       .notNull()
       .references(() => categories.id),
+    accountId: text('account_id').references(() => accounts.id),
     occurredOn: text('occurred_on').notNull(),
     occurredAt: text('occurred_at').notNull(),
     note: text('note').notNull().default(''),
@@ -176,6 +225,7 @@ export const transactions = sqliteTable(
       table.occurredOn,
     ),
     index('transactions_category_id_idx').on(table.categoryId),
+    index('transactions_account_id_idx').on(table.accountId),
     check('transactions_type_check', sql`${table.type} in ('expense', 'income')`),
     check('transactions_amount_positive_check', sql`${table.amountCents} > 0`),
     check('transactions_version_positive_check', sql`${table.version} >= 1`),
@@ -305,6 +355,8 @@ export const schema = {
   sessions,
   actionTokens,
   loginAttempts,
+  accounts,
+  accountMovements,
   transactions,
   holdings,
   holdingEvents,
@@ -317,6 +369,8 @@ export type SessionRow = typeof sessions.$inferSelect;
 export type ActionTokenRow = typeof actionTokens.$inferSelect;
 export type LoginAttemptRow = typeof loginAttempts.$inferSelect;
 export type CategoryRow = typeof categories.$inferSelect;
+export type AccountRow = typeof accounts.$inferSelect;
+export type AccountMovementRow = typeof accountMovements.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
 export type InstitutionRow = typeof institutions.$inferSelect;
 export type HoldingRow = typeof holdings.$inferSelect;

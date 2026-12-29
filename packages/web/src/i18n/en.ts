@@ -3,6 +3,8 @@ import { holdingFormsEn } from './holdingForms';
 import { performanceEn } from './performance';
 import { marketSettingsEn } from './marketSettings';
 import { marketHoldingsEn } from './marketHoldings';
+import { accountsEn } from './accounts';
+import { overviewEn } from './overview';
 
 export const en = {
   ...preferencesEn,
@@ -10,6 +12,8 @@ export const en = {
   ...performanceEn,
   ...marketSettingsEn,
   ...marketHoldingsEn,
+  ...accountsEn,
+  ...overviewEn,
   // Brand & common
   'brand.name': 'Family Finance',
   'brand.short': 'Family Finance',
@@ -64,6 +68,7 @@ export const en = {
   'nav.core': 'CORE',
   'nav.support': 'ACCOUNT',
   'nav.overview': 'Overview',
+  'nav.accounts': 'Accounts',
   'nav.ledger': 'Daily Ledger',
   'nav.holdings': 'Holdings',
   'nav.ledgerShort': 'Ledger',
@@ -130,56 +135,6 @@ export const en = {
   'auth.resetSuccess': 'Password updated. Please sign in with your new password.',
   'auth.resetFailed': 'Failed to reset password, please try again',
   'auth.passwordLengthRange': 'Password must be {min}–{max} characters',
-
-  // Overview page
-  'overview.bannerTitle': 'Household Finance Workspace',
-  'overview.membersCount': '{count} active members',
-  'overview.baseDate': 'Household Date: {date}',
-  'overview.exportStatement': 'Export CSV',
-  'overview.h5NetBalance': 'Monthly Net Balance ({currency})',
-  'overview.savingsRate': 'Savings {rate}%',
-  'overview.h5Inflow': 'Income',
-  'overview.h5Outflow': 'Expenses',
-  'overview.h5Holdings': 'Holdings',
-  'overview.monthlyInflow': 'MONTHLY INCOME (INFLOW)',
-  'overview.monthlyOutflow': 'MONTHLY EXPENSES (OUTFLOW)',
-  'overview.monthlyBalance': 'MONTHLY NET BALANCE',
-  'overview.activeHoldings': 'ACTIVE HOLDINGS VALUE',
-  'overview.inflowTag': 'Household inflow',
-  'overview.viewLedger': 'Ledger',
-  'overview.categoriesCovered': 'Across {count} categories',
-  'overview.viewBreakdown': 'Breakdown',
-  'overview.monthlySavingsRate': 'Savings rate',
-  'overview.separateFromLedger': 'Tracked separately',
-  'overview.expenseShareTitle': 'Monthly Expense Breakdown',
-  'overview.expenseShareSub': 'Live aggregation of active expenses this month, sorted high to low',
-  'overview.fullReport': 'Full Report',
-  'overview.noMonthExpense': 'No expenses recorded this month yet',
-  'overview.allocationTitle': 'Investment Allocation',
-  'overview.allocationSub': 'Active holdings by product type',
-  'overview.holdingsDetail': 'Holdings',
-  'overview.noActiveHoldings': 'No active holdings yet',
-  'overview.addHolding': 'Add Holding',
-  'overview.activeCenterLabel': 'Active',
-  'overview.activeCountUnit': '{count} items',
-  'overview.todayActivityTitle': "Today's Activity",
-  'overview.liveFeedTag': 'Live',
-  'overview.viewAll': 'View All',
-  'overview.noTodayEntries': 'No transactions recorded today',
-  'overview.todayAt': 'Today {time}',
-  'overview.alertsTitle': 'Investment Outlook & Alerts',
-  'overview.manageHoldings': 'Manage',
-  'overview.cumulativeGainLabel': 'Active Cumulative Gain',
-  'overview.independentTag': 'Separate ledger',
-  'overview.holdingsDisclaimerShort': 'Purchases and redemptions are excluded from daily cashflow.',
-  'overview.noAlerts': 'No maturities within 30 days and all valuations are up to date',
-  'overview.overdueDays': 'Overdue {days}d',
-  'overview.dueToday': 'Due today',
-  'overview.dueInDays': 'Due in {days}d',
-  'overview.dueDate': 'Due {date}',
-  'overview.staleBadge': 'Stale >30d',
-  'overview.lastUpdated': 'Updated {date}',
-  'overview.loadError': 'Failed to load financial overview',
 
   // Daily Ledger (TodayView)
   'ledger.prevDay': 'Previous day',
@@ -568,8 +523,6 @@ export type MessageKey = keyof typeof en;
 
 export const enSingular: Partial<Record<MessageKey, string>> = {
   'overview.membersCount': '{count} active member',
-  'overview.categoriesCovered': 'Across {count} category',
-  'overview.activeCountUnit': '{count} item',
   'ledger.entriesCount': '{count} entry',
   'month.daysUnit': '{count} day',
   'month.activeDaysShort': '{count} active day',

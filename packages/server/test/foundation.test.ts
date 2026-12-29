@@ -7,11 +7,15 @@ import { eq } from 'drizzle-orm';
 import { parseEnv } from '../src/config/env';
 import { createDatabase, resolveMigrationsFolder } from '../src/db/client';
 import {
+  accounts,
+  accountMovements,
   categories,
   families,
   holdingEvents,
   holdings,
   institutions,
+  marketSettings,
+  marketStatus,
   sessions,
   transactions,
   userPreferences,
@@ -19,12 +23,16 @@ import {
 } from '../src/db/schema';
 import { ConflictError } from '../src/http/errors';
 import { parseOrThrow } from '../src/http/parse';
+import { runOnlineBackup } from '../src/scripts/backup';
 import { requireAdminPreHandler, requireAuthPreHandler } from '../src/security/auth-hook';
 import { hashPassword, verifyPassword } from '../src/security/password';
 import { createTokenPair, hashToken } from '../src/security/token';
 import { createTestApp, TEST_ORIGIN } from './helpers/create-test-app';
+import { setupAdminAndMember } from './helpers/api-client';
 
 const EXPECTED_TABLES = [
+  'account_movements',
+  'accounts',
   'action_tokens',
   'categories',
   'families',
@@ -89,7 +97,46 @@ describe('env config', () => {
 });
 
 describe('database layer & schema constraints', () => {
-  it.each([0, 1, 2])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
+  it('restores linked transactions and both sides of a transfer from an online SQLite backup', async () => {
+    const databasePath = path.join(makeTempDir('family-finance-backup-'), 'ledger.db');
+    const app = await createTestApp({ env: { DATABASE_PATH: databasePath } });
+    try {
+      const { admin, adminUser, today, categories } = await setupAdminAndMember(app);
+      for (const name of ['A', 'B']) {
+        const response = await admin.post('/api/accounts', {
+          name, type: 'bank', openingAmount: '100', openedOn: today, ownerUserId: adminUser.id,
+        });
+        expect(response.statusCode).toBe(201);
+      }
+      const [from, to] = (await admin.get('/api/accounts')).json().items;
+      expect((await admin.post('/api/accounts/transfers', {
+        fromAccountId: from.id, toAccountId: to.id, fromVersion: 1, toVersion: 1,
+        amount: '10', occurredOn: today,
+      })).statusCode).toBe(201);
+      expect((await admin.post('/api/transactions', {
+        accountId: to.id, type: 'expense', amount: '12.35',
+        categoryId: categories.find(c => c.type === 'expense')!.id,
+      })).statusCode).toBe(201);
+
+      const backup = runOnlineBackup({ databasePath });
+      expect(backup.integrityOk).toBe(true);
+      const restored = createDatabase({ databasePath: backup.backupPath });
+      try {
+        expect(restored.sqlite.pragma('foreign_key_check')).toEqual([]);
+        expect(restored.db.select().from(transactions).get()).toMatchObject({ accountId: to.id, amountCents: 1235 });
+        expect(restored.db.select().from(accounts).all()).toHaveLength(2);
+        expect(restored.db.select().from(accountMovements).get()).toMatchObject({
+          fromAccountId: from.id, toAccountId: to.id, amountCents: 1000,
+        });
+      } finally {
+        restored.close();
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([0, 1, 2, 3])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
     const dir = makeTempDir('family-finance-upgrade-');
     const databasePath = path.join(dir, 'ledger.db');
     const migrations = resolveMigrationsFolder();
@@ -106,7 +153,7 @@ describe('database layer & schema constraints', () => {
     const records = (client: typeof legacy) => ({
       holdings: client.sqlite.prepare<[], object>('SELECT * FROM holdings ORDER BY id').all(),
       events: client.sqlite.prepare<[], object>('SELECT * FROM holding_events ORDER BY id').all(),
-      transactions: client.db.select().from(transactions).all(),
+      transactions: client.sqlite.prepare<[], object>('SELECT * FROM transactions ORDER BY id').all(),
     });
     let before: ReturnType<typeof records>;
     try {
@@ -142,6 +189,13 @@ describe('database layer & schema constraints', () => {
           UPDATE holding_events SET unit_price='125' WHERE id='ev';
         `);
       }
+      if (minor >= 3) {
+        legacy.sqlite.exec(`
+          UPDATE holding_events SET provider='yahoo' WHERE id='ev';
+          INSERT INTO market_settings VALUES ('f', 4, 0, 'yahoo', 1, '{}', '2026-01-02');
+          INSERT INTO market_status VALUES ('a', 'NYSE:IBM', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
+        `);
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -151,9 +205,17 @@ describe('database layer & schema constraints', () => {
     try {
       expect(records(upgraded)).toEqual({
         holdings: before.holdings.map((row) => ({ symbol: '', exchange: '', ...row })),
-        events: before.events.map((row) => ({ quantity: null, unit_price: null, ...row, provider: null })),
-        transactions: before.transactions,
+        events: before.events.map((row) => ({ quantity: null, unit_price: null, provider: null, ...row })),
+        transactions: before.transactions.map((row) => ({ ...row, account_id: null })),
       });
+      expect(upgraded.db.select().from(accounts).all()).toEqual([]);
+      expect(upgraded.db.select().from(accountMovements).all()).toEqual([]);
+      if (minor >= 3) {
+        expect(upgraded.db.select().from(marketSettings).get()).toMatchObject({
+          globalProvider: 'yahoo', autoSync: true, version: 4,
+        });
+        expect(upgraded.db.select().from(marketStatus).get()?.quoteDate).toBe('2026-01-02');
+      }
       expect(upgraded.db.select().from(families).get()?.currency).toBe(minor >= 1 ? 'USD' : 'CNY');
       expect(upgraded.db.select().from(userPreferences).get()).toMatchObject({
         gainColor: minor >= 1 ? 'green-up' : 'red-up',

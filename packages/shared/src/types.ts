@@ -38,6 +38,7 @@ export interface CategoryRecord {
 
 export interface TransactionRecord {
   id: string;
+  accountId?: string | null;
   familyId?: string;
   type: TransactionType;
   amountCents: number;
@@ -54,6 +55,7 @@ export interface TransactionRecord {
 }
 
 export interface TransactionDraft {
+  accountId?: string | null;
   type: TransactionType;
   amount: string;
   categoryId: string;

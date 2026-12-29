@@ -1,5 +1,5 @@
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
-import type { CurrencyCode, InstitutionPreset } from '@family-finance/shared';
+import type { AccountView, CurrencyCode, InstitutionPreset } from '@family-finance/shared';
 import { TEST_ORIGIN } from './create-test-app';
 
 export interface SessionClient {
@@ -187,5 +187,26 @@ export async function setupAdminAndMember(
     today: setupBody.today,
     categories,
     institutions,
+  };
+}
+
+/** Give each recorder a valid account for the ledger fixtures, including backdated entries. */
+export async function setupLedger(
+  app: FastifyInstance,
+  options?: Parameters<typeof setupAdminAndMember>[1],
+) {
+  const context = await setupAdminAndMember(app, options);
+  const { admin, adminUser, memberUser } = context;
+  for (const ownerUserId of [adminUser.id, memberUser.id]) {
+    const response = await admin.post('/api/accounts', {
+      name: 'Cash', type: 'cash', ownerUserId, openingAmount: '0', openedOn: '2026-04-01',
+    });
+    if (response.statusCode !== 201) throw new Error(`Account setup failed: ${response.body}`);
+  }
+  const accounts = (await admin.get('/api/accounts')).json().items as AccountView[];
+  return {
+    ...context,
+    adminAccountId: accounts.find(account => account.ownerUserId === adminUser.id)!.id,
+    memberAccountId: accounts.find(account => account.ownerUserId === memberUser.id)!.id,
   };
 }

@@ -126,6 +126,7 @@ export function isTransactionDraftDirty(
   return (
     baseline.type !== current.type ||
     baseline.amount !== current.amount ||
+    (baseline.accountId ?? null) !== (current.accountId ?? null) ||
     baseline.categoryId !== current.categoryId ||
     baseline.date !== current.date ||
     baseline.note.trim() !== current.note.trim()
@@ -135,6 +136,7 @@ export function isTransactionDraftDirty(
 export function validateTransactionDraft(
   draft: TransactionDraft,
   context: {
+    mode: 'create' | 'edit';
     today: string;
     currency?: CurrencyCode;
     categories: ReadonlyArray<CategoryRecord>;
@@ -152,6 +154,10 @@ export function validateTransactionDraft(
     (!category.disabled || context.originalCategoryId === category.id);
   if (!categoryAllowed) {
     errors.push({ field: 'category', message: MESSAGES.categoryRequired });
+  }
+
+  if (context.mode === 'create' && !draft.accountId?.trim()) {
+    errors.push({ field: 'accountId', message: MESSAGES.accountRequired });
   }
 
   const dateError = validateDate(draft.date, context.today);

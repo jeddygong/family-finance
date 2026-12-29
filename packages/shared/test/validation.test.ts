@@ -119,13 +119,15 @@ describe('validation rules', () => {
       note: '  猫粮  ',
     };
 
-    const createErrors = validateTransactionDraft(draft, {
+    const createErrors = validateTransactionDraft({ ...draft, accountId: 'cash' }, {
+      mode: 'create',
       today: '2026-10-28',
       categories,
     });
     expect(createErrors).toEqual([{ field: 'category', message: MESSAGES.categoryRequired }]);
 
     const editErrors = validateTransactionDraft(draft, {
+      mode: 'edit',
       today: '2026-10-28',
       categories,
       originalCategoryId: 'custom-pet',
@@ -134,6 +136,20 @@ describe('validation rules', () => {
 
     expect(isTransactionDraftDirty(draft, { ...draft, note: '猫粮' })).toBe(false);
     expect(isTransactionDraftDirty(draft, { ...draft, amount: '60' })).toBe(true);
+  });
+
+  it.each(['income', 'expense'] as const)('requires an account only on new %s entries', (type) => {
+    const context = { today: '2026-10-28', categories: sampleCategories };
+    const draft = {
+      type, amount: '80', note: '', date: context.today,
+      categoryId: sampleCategories.find(category => category.type === type)!.id,
+    };
+    for (const accountId of [undefined, null, '', '  ']) {
+      expect(validateTransactionDraft({ ...draft, accountId }, { ...context, mode: 'create' }))
+        .toEqual([{ field: 'accountId', message: MESSAGES.accountRequired }]);
+    }
+    expect(validateTransactionDraft({ ...draft, accountId: 'cash' }, { ...context, mode: 'create' })).toEqual([]);
+    expect(validateTransactionDraft(draft, { ...context, mode: 'edit' })).toEqual([]);
   });
 
   it('validates holding creation drafts and family initialization schema', () => {

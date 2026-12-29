@@ -25,6 +25,7 @@ import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
 import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
 import FieldErrors from '../common/FieldErrors.vue';
+import TransactionAccountField from '../business/TransactionAccountField.vue';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
@@ -117,6 +118,7 @@ async function hydrateModal() {
       form.type = tx.type;
       form.amount = centsToDecimalString(tx.amountCents, currencyCode.value);
       form.categoryId = tx.categoryId;
+      form.accountId = tx.accountId ?? null;
       form.date = tx.occurredOn;
       form.note = tx.note;
     } else {
@@ -126,6 +128,7 @@ async function hydrateModal() {
       clientMutationId.value = crypto.randomUUID();
       form.type = modals.transactionInitialType;
       form.amount = '';
+      form.accountId = null;
       form.date = modals.transactionInitialDate ?? auth.today;
       form.note = '';
       const requestedCat = modals.transactionInitialCategoryId;
@@ -159,6 +162,7 @@ async function refreshEditingRecord() {
     form.type = latest.type;
     form.amount = centsToDecimalString(latest.amountCents, currencyCode.value);
     form.categoryId = latest.categoryId;
+    form.accountId = latest.accountId ?? null;
     form.date = latest.occurredOn;
     form.note = latest.note;
     baseline.value = { ...form };
@@ -174,6 +178,7 @@ async function handleSubmit(addAnother = false) {
   resetErrors();
 
   const localErrors = validateTransactionDraft(form, {
+    mode: isEditMode.value ? 'edit' : 'create',
     today: auth.today,
     currency: currencyCode.value,
     categories: dict.categories,
@@ -191,6 +196,7 @@ async function handleSubmit(addAnother = false) {
     if (isEditMode.value && editingId.value) {
       await updateTransaction(editingId.value, {
         version: currentVersion.value,
+        accountId: form.accountId,
         type: form.type,
         amount: form.amount,
         categoryId: form.categoryId,
@@ -200,9 +206,10 @@ async function handleSubmit(addAnother = false) {
       ui.showToast(MESSAGES.savedToast, 'success');
       modals.notifyLedgerChanged();
       modals.closeTransactionModal();
-    } else {
+    } else if (form.accountId) {
       await createTransaction({
         id: clientMutationId.value,
+        accountId: form.accountId,
         type: form.type,
         amount: form.amount,
         categoryId: form.categoryId,
@@ -216,6 +223,7 @@ async function handleSubmit(addAnother = false) {
 
       if (addAnother) {
         form.amount = '';
+        form.accountId = null;
         form.note = '';
         baseline.value = { ...form };
       } else {
@@ -354,6 +362,13 @@ watch(
           </div>
         </el-form-item>
 
+        <TransactionAccountField
+          v-model="form.accountId"
+          :date="form.date"
+          :required="!isEditMode"
+          :error="fieldErrorMap.accountId"
+        />
+
         <div class="form-grid form-grid-2">
           <el-form-item
             :label="t('common.date')"
@@ -396,7 +411,7 @@ watch(
           v-if="!isEditMode"
           plain
           type="primary"
-          :disabled="submitting"
+          :disabled="loading || submitting || !form.accountId"
           @click="handleSubmit(true)"
         >
           {{ t('txModal.saveAndAdd') }}
@@ -407,7 +422,12 @@ watch(
           <el-button @click="handleBeforeClose(() => modals.closeTransactionModal())">
             {{ t('common.cancel') }}
           </el-button>
-          <el-button type="primary" :loading="submitting" @click="handleSubmit(false)">
+          <el-button
+            type="primary"
+            :loading="submitting"
+            :disabled="loading || (!isEditMode && !form.accountId)"
+            @click="handleSubmit(false)"
+          >
             {{ t('common.confirmSave') }}
           </el-button>
         </div>
@@ -425,6 +445,7 @@ watch(
 
 .type-row {
   margin-bottom: 1rem;
+  flex-wrap: wrap;
 }
 
 .currency-prefix {

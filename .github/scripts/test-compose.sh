@@ -54,11 +54,19 @@ const cookie = setup.headers.get('set-cookie');
 assert.match(cookie, /HttpOnly/i);
 assert.doesNotMatch(cookie, /; Secure/i);
 headers.cookie = cookie.split(';')[0];
-const categories = await (await fetch(base + '/categories', { headers: { cookie: headers.cookie } })).json();
+const { user, today } = await setup.json();
+const get = async path => (await fetch(base + path, { headers: { cookie: headers.cookie } })).json();
+const account = await post('/accounts', {
+  name: 'Cash', type: 'cash', ownerUserId: user.id, openingAmount: '100', openedOn: today,
+});
+assert.equal(account.status, 201);
+const accountId = (await get('/accounts/options')).items[0].id;
+const categories = await get('/categories');
 const categoryId = categories.items.find(c => c.type === 'expense').id;
-const expense = await post('/transactions', { type: 'expense', categoryId, amount: '12.34', date: bootstrap.today });
+const expense = await post('/transactions', { type: 'expense', categoryId, accountId, amount: '12.34', date: today });
 assert.equal(expense.status, 201);
 assert.equal((await expense.json()).transaction.amountCents, 1234);
+assert.equal((await get('/accounts/wealth')).current.totalAssetsCents, 8766);
 NODE
 
 compose exec -T app node dist/scripts/backup.js

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { INSTITUTION_PRESETS, MESSAGES, PRESET_CATEGORIES, PRESET_INSTITUTIONS } from '@family-finance/shared';
 import { createTestApp, TEST_ORIGIN } from './helpers/create-test-app';
-import { createSessionClient, setupAdminAndMember } from './helpers/api-client';
+import { createSessionClient, setupAdminAndMember, setupLedger } from './helpers/api-client';
 
 describe('auth & family modules', () => {
   const apps: FastifyInstance[] = [];
@@ -230,12 +230,13 @@ describe('auth & family modules', () => {
 
   it('TF4: per-member default preferences remain isolated across family members', async () => {
     const app = await makeApp();
-    const { admin, member, categories } = await setupAdminAndMember(app);
+    const { admin, member, categories, adminAccountId, memberAccountId } = await setupLedger(app);
 
     const transport = categories.find((c) => c.type === 'expense' && c.name === '交通')!;
     const salary = categories.find((c) => c.type === 'income' && c.name === '工资')!;
 
     const createTx = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '15.00',
       categoryId: transport.id,
@@ -251,6 +252,7 @@ describe('auth & family modules', () => {
 
     // Member records income; does not overwrite admin preferences
     await member.post('/api/transactions', {
+      accountId: memberAccountId,
       type: 'income',
       amount: '500.00',
       categoryId: salary.id,
@@ -268,7 +270,7 @@ describe('auth & family modules', () => {
 
   it('TF9: password reset revokes all sessions, self password change revokes other devices, and member removal preserves records', async () => {
     const app = await makeApp();
-    const { admin, member, memberUser, categories } = await setupAdminAndMember(app);
+    const { admin, member, memberUser, categories, memberAccountId } = await setupLedger(app);
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
 
     // Member logs in on a second device and records a transaction
@@ -280,6 +282,7 @@ describe('auth & family modules', () => {
     expect(login2.statusCode).toBe(200);
 
     const memberTx = await member.post('/api/transactions', {
+      accountId: memberAccountId,
       type: 'expense',
       amount: '35.50',
       categoryId: food.id,

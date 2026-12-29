@@ -8,6 +8,7 @@ import {
   ReceiptText,
   Settings,
   TrendingUp,
+  Wallet,
 } from 'lucide-vue-next';
 import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
@@ -25,6 +26,7 @@ const { t } = useI18n();
 const activePath = computed(() => {
   const key = String(route.meta.navKey ?? 'overview');
   if (key === 'ledger') return '/ledger';
+  if (key === 'accounts') return '/accounts';
   if (key === 'holdings') return '/holdings';
   if (key === 'month') return '/month';
   if (key === 'settings') return '/settings';
@@ -61,6 +63,10 @@ async function handleLogout() {
           <el-menu-item index="/ledger">
             <ReceiptText :size="18" :stroke-width="1.75" class="menu-icon" />
             <span>{{ t('nav.ledger') }}</span>
+          </el-menu-item>
+          <el-menu-item index="/accounts">
+            <Wallet :size="18" :stroke-width="1.75" class="menu-icon" />
+            <span>{{ t('nav.accounts') }}</span>
           </el-menu-item>
           <el-menu-item index="/holdings">
             <TrendingUp :size="18" :stroke-width="1.75" class="menu-icon" />
@@ -99,6 +105,7 @@ async function handleLogout() {
 
 <style scoped>
 .sidebar {
+  overflow-y: auto;
   flex-direction: column;
   justify-content: space-between;
   background: var(--color-surface);

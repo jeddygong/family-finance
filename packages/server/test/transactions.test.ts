@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { MESSAGES } from '@family-finance/shared';
 import { createTestApp } from './helpers/create-test-app';
-import { setupAdminAndMember } from './helpers/api-client';
+import { setupLedger } from './helpers/api-client';
 
 describe('transactions & categories modules', () => {
   const apps: FastifyInstance[] = [];
@@ -23,9 +23,27 @@ describe('transactions & categories modules', () => {
     }
   });
 
+  it('shows the six latest entries across months and filters by creator before limiting', async () => {
+    const { admin, member, memberUser, categories, adminAccountId, memberAccountId } = await setupLedger(await makeApp());
+    const expense = { type: 'expense', amount: '5', categoryId: categories.find(c => c.type === 'expense')!.id };
+    const path = '/api/transactions/recent';
+    await member.post('/api/transactions', { accountId: memberAccountId, ...expense, date: '2026-04-01' });
+    for (const day of ['05-02', '04-28', '04-29', '04-30', '05-01', '05-03', '05-04']) {
+      await admin.post('/api/transactions', { accountId: adminAccountId, ...expense, date: '2026-' + day });
+    }
+    const recent = (await member.get(path)).json().items;
+    expect(recent).toHaveLength(6);
+    expect(recent[0].occurredOn).toBe('2026-05-04');
+    expect(recent.at(-1).occurredOn).toBe('2026-04-29');
+    expect((await admin.get(path + '?memberId=' + memberUser.id)).json().items)
+      .toMatchObject([{ occurredOn: '2026-04-01' }]);
+    await admin.delete('/api/transactions/' + recent[0].id);
+    expect((await admin.get(path)).json().items[0].occurredOn).toBe('2026-05-03');
+  });
+
   it('T1–T10: covers empty day, create, backdate, decimal amounts, invalid amounts, type change, date change preserving time, preset isolation, and month totals', async () => {
     const app = await makeApp();
-    const { admin, categories } = await setupAdminAndMember(app);
+    const { admin, categories, adminAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
     const transport = categories.find((c) => c.type === 'expense' && c.name === '交通')!;
@@ -43,6 +61,7 @@ describe('transactions & categories modules', () => {
 
     // T2: record today expense 28.00
     const tx1 = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '28.00',
       categoryId: food.id,
@@ -57,6 +76,7 @@ describe('transactions & categories modules', () => {
 
     // T3 & T4: backdate yesterday transport 6.00 does not pollute today
     const tx2 = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '6.00',
       categoryId: transport.id,
@@ -77,6 +97,7 @@ describe('transactions & categories modules', () => {
 
     // T5: 12.5 stored as 1250 cents
     const tx3 = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '12.5',
       categoryId: food.id,
@@ -95,6 +116,7 @@ describe('transactions & categories modules', () => {
     ];
     for (const testCase of invalidCases) {
       const bad = await admin.post('/api/transactions', {
+        accountId: adminAccountId,
         type: 'expense',
         amount: testCase.amount,
         categoryId: food.id,
@@ -106,6 +128,7 @@ describe('transactions & categories modules', () => {
 
     // T9: expense cannot use income category
     const wrongTypeCat = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '10.00',
       categoryId: salary.id,
@@ -116,6 +139,7 @@ describe('transactions & categories modules', () => {
 
     // T7: income 10,000.00 then change to expense
     const incomeRes = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'income',
       amount: '10000.00',
       categoryId: salary.id,
@@ -183,7 +207,7 @@ describe('transactions & categories modules', () => {
   it('T12, T14, T15: soft delete & restore grace window, custom category lifecycle & expired purge, month breakdown & activeDates', async () => {
     const nowRef = { current: new Date('2026-05-10T06:00:00.000Z') };
     const app = await makeApp(nowRef);
-    const { admin, categories } = await setupAdminAndMember(app);
+    const { admin, categories, adminAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
     const transport = categories.find((c) => c.type === 'expense' && c.name === '交通')!;
@@ -198,6 +222,7 @@ describe('transactions & categories modules', () => {
     expect(dupPet.json().message).toBe(MESSAGES.categoryDuplicated);
 
     const petTxRes = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '50.00',
       categoryId: petCat.id,
@@ -220,6 +245,7 @@ describe('transactions & categories modules', () => {
 
     // New transaction cannot use disabled category
     const newWithDisabled = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '10.00',
       categoryId: petCat.id,
@@ -260,12 +286,14 @@ describe('transactions & categories modules', () => {
 
     // T15: month expense breakdown (餐饮 30.00, 交通 10.00 -> 75% and 25%) and activeDates
     await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '30.00',
       categoryId: food.id,
       date: '2026-05-03',
     });
     await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '10.00',
       categoryId: transport.id,
@@ -286,13 +314,14 @@ describe('transactions & categories modules', () => {
 
   it('TF3, TF5, TF6, TF7: member isolation 403, optimistic locking 409, UUID idempotency, and member filtering', async () => {
     const app = await makeApp();
-    const { admin, member, adminUser, memberUser, categories } = await setupAdminAndMember(app);
+    const { admin, member, adminUser, memberUser, categories, adminAccountId, memberAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
 
     // TF6: client UUID idempotency
     const clientTxId = randomUUID();
     const firstCreate = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       id: clientTxId,
       type: 'expense',
       amount: '30.00',
@@ -303,6 +332,7 @@ describe('transactions & categories modules', () => {
     expect(firstCreate.statusCode).toBe(201);
 
     const retryCreate = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       id: clientTxId,
       type: 'expense',
       amount: '30.00',
@@ -315,6 +345,7 @@ describe('transactions & categories modules', () => {
 
     // Different member reusing the same UUID gets 409
     const collisionRes = await member.post('/api/transactions', {
+      accountId: memberAccountId,
       id: clientTxId,
       type: 'expense',
       amount: '10.00',
@@ -342,6 +373,7 @@ describe('transactions & categories modules', () => {
 
     // Member creates own transaction ¥20.00 -> TF5 optimistic lock conflict between admin and member
     const memberTxRes = await member.post('/api/transactions', {
+      accountId: memberAccountId,
       type: 'expense',
       amount: '20.00',
       categoryId: food.id,

@@ -2,6 +2,23 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.4.0 — 2026-12-29
+
+### Household assets and net worth
+
+- The overview shows total assets, investments, available cash and net worth. Explore the asset, holding and expense charts, compare month-end balances, filter by member, hide amounts or export an overview CSV.
+- Track bank accounts, cash, wallets, credit cards, loans and other assets in the household currency. Record transfers and balance adjustments separately from income and expenses.
+- Select an account for each new income or expense entry. Editing, deleting or restoring a linked entry recalculates balances and the net worth trend. The overview also shows recent transactions, maturities and market sync errors.
+- The new views support English and Simplified Chinese on desktop and mobile.
+
+**Upgrade** — [Back up and verify your database](https://github.com/jeddygong/family-finance/blob/v1.4.0/README.md#back-up) before upgrading. Startup migrates v1.0–v1.3 data automatically. Existing entries and CSV imports stay unlinked. Add opening balances under Accounts, excluding positions already tracked in Holdings. Purchases and redemptions still require a separate cash adjustment.
+
+**API change** — Clients creating entries with `POST /api/transactions` must supply a valid `accountId`. You can still edit existing unlinked entries.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.4.0` supports Linux AMD64 and ARM64. Offline image archives and SHA-256 checksums are attached.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.4.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.4.0/README.zh-CN.md)
+
 ## v1.3.0 — 2026-12-28
 
 ### Optional daily market data

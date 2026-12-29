@@ -32,6 +32,7 @@ const { t } = useI18n();
         <span class="tx-category">{{ categoryLabel(item.categoryName) }}</span>
         <span class="tx-time mono">{{ item.occurredAt.slice(11, 16) }}</span>
       </div>
+      <span v-if="item.accountName" class="tx-account">{{ demoAwareLabel(item.accountName) }}</span>
       <div class="tx-sub">
         <span class="tx-recorder">
           {{ demoAwareLabel(item.createdByNickname) }}
@@ -113,9 +114,11 @@ const { t } = useI18n();
   color: var(--color-ink);
 }
 
-.tx-time {
+.tx-time,
+.tx-account {
   font-size: 12px;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 
 .tx-sub {
@@ -128,7 +131,7 @@ const { t } = useI18n();
 }
 
 .tx-recorder {
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .removed-label {
@@ -144,6 +147,10 @@ const { t } = useI18n();
 .tx-right {
   display: flex;
   align-items: center;
+  justify-content: end;
+  flex-wrap: wrap;
+  max-width: 60%;
+  overflow-wrap: anywhere;
   gap: 0.5rem;
   flex-shrink: 0;
 }
@@ -156,5 +163,12 @@ const { t } = useI18n();
 .tx-actions {
   display: inline-flex;
   align-items: center;
+}
+
+@media (max-width: 399px) {
+  .tx-right {
+    flex-direction: column;
+    align-items: flex-end;
+  }
 }
 </style>

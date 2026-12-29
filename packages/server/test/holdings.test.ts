@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { HOLDING_TYPES, MESSAGES } from '@family-finance/shared';
 import { runOnlineBackup } from '../src/scripts/backup';
 import { createTestApp } from './helpers/create-test-app';
-import { createSessionClient, setupAdminAndMember } from './helpers/api-client';
+import { createSessionClient, setupAdminAndMember, setupLedger } from './helpers/api-client';
 
 describe('holdings, institutions & backup modules', () => {
   const apps: FastifyInstance[] = [];
@@ -63,13 +63,14 @@ describe('holdings, institutions & backup modules', () => {
   it('Section 5.6 + TF10 + TF11: 6-step calculation, excess redeem blocked, settle/delete/restore, idempotency, and zero impact on daily/monthly ledger', async () => {
     const nowRef = { current: new Date('2026-05-10T04:00:00.000Z') };
     const app = await makeApp(nowRef);
-    const { admin, categories, institutions } = await setupAdminAndMember(app);
+    const { admin, categories, institutions, adminAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
     const alipay = institutions.find((i) => i.name === '支付宝')!;
 
     // Seed baseline daily transaction to verify TF11 isolation
     await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '42.00',
       categoryId: food.id,
@@ -576,10 +577,11 @@ describe('holdings, institutions & backup modules', () => {
     const backupDir = path.join(tempDir, 'backups');
 
     const app = await makeApp(undefined, dbPath);
-    const { admin, categories } = await setupAdminAndMember(app);
+    const { admin, categories, adminAccountId } = await setupLedger(app);
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
 
     await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '88.88',
       categoryId: food.id,

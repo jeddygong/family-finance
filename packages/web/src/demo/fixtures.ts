@@ -6,6 +6,9 @@ import {
   addDays,
   addMonths,
   computeHoldingSummary,
+  type AccountMovement,
+  type AccountRecord,
+  type AccountType,
   type HoldingEventType,
   type HoldingType,
 } from '@family-finance/shared';
@@ -52,15 +55,48 @@ export const institutions: InstitutionItem[] = [
 
 export type DemoTransaction = EnrichedTransaction & { deletedAt: string | null };
 
+export function sampleAccounts(today: string) {
+  const openingMonth = addMonths(today.slice(0, 7), -12);
+  const seeds: Array<[string, string, AccountType, number, number]> = [
+    ['demo-main', '工资卡', 'bank', 3600000, 0],
+    ['demo-saving', '生活储蓄', 'bank', 5000000, 1],
+    ['demo-wallet', '电子钱包', 'wallet', 1000000, 0],
+    ['demo-vehicle', '家庭用车', 'asset', 5200000, 1],
+    ['demo-credit', '日常信用卡', 'credit', 600000, 0],
+    ['demo-loan', '汽车贷款', 'loan', 2600000, 1],
+  ];
+  const accounts: AccountRecord[] = seeds.map(([id, name, type, openingCents, index]) => ({
+    id, name, type, openingCents, ownerUserId: members[index]!.id,
+    version: 1, openedOn: openingMonth + '-01', archivedAt: null,
+  }));
+  // Synthetic reconciliations are distinct from the sample income and expense entries.
+  const changes = [3300, 1500, -2500, 2800, 2600, 4300, 3000, 11200, 6400, -4200, 13000, 18600];
+  const movements: AccountMovement[] = changes.map((change, index) => {
+    const occurredOn = addMonths(openingMonth, index + 1) + '-01';
+    return {
+      id: 'demo-adjust-' + index, type: 'adjustment', fromAccountId: null, toAccountId: 'demo-main',
+      amountCents: change * 100, occurredOn, note: '核对余额',
+      createdBy: members[0]!.id, createdAt: occurredOn + 'T09:30:00+08:00',
+    };
+  });
+  return { accounts, movements };
+}
+
 export function sampleTransactions(today: string): DemoTransaction[] {
   const previousMonth = addMonths(today.slice(0, 7), -1);
+  const thisMonth = (days: number) => {
+    const date = addDays(today, -days);
+    return date.slice(0, 7) === today.slice(0, 7) ? date : today.slice(0, 7) + '-01';
+  };
   const entries = [
     ['expense-food', 4850, today, '周末早餐', 0],
     ['expense-transport', 1600, today, '地铁往返', 1],
-    ['income-salary', 680000, today, '示例月收入', 0],
-    ['expense-shopping', 16900, addDays(today, -2), '厨房收纳', 1],
-    ['expense-food', 12860, addDays(today, -3), '采购食材', 0],
-    ['expense-fun', 9600, addDays(today, -6), '电影票', 0],
+    ['income-salary', 1680000, today, '示例月收入', 0],
+    ['income-salary', 1000000, thisMonth(5), '示例月收入', 1],
+    ['expense-food', 296150, thisMonth(3), '本月餐饮', 0],
+    ['expense-housing', 258000, thisMonth(7), '示例房租', 1],
+    ['expense-transport', 170400, thisMonth(10), '通勤与出行', 1],
+    ['expense-other', 129000, thisMonth(14), '家庭日用品', 0],
     ['expense-housing', 235000, previousMonth + '-04', '示例房租', 1],
     ['income-salary', 660000, previousMonth + '-08', '示例月收入', 0],
     ['expense-food', 13880, previousMonth + '-12', '晚餐', 1],
@@ -87,6 +123,7 @@ type HoldingSeed = {
   type: HoldingType;
   institution: InstitutionItem;
   maturityOn?: string;
+  ownerIndex?: number;
   events: Array<[HoldingEventType, number, number, string?, string?]>;
 };
 
@@ -108,16 +145,26 @@ export function sampleHoldings(today: string): Array<{
       ],
     },
     {
-      id: 'demo-deposit', name: '晨光三个月定存', type: 'fixed', institution: institutions[1]!,
+      id: 'demo-deposit', name: '晨光定期存款', type: 'fixed', institution: institutions[1]!, ownerIndex: 1,
       maturityOn: addDays(today, 12),
       events: [
-        ['buy_initial', 1200000, -78], ['valuation', 1210400, -2],
-        ['valuation', 1210520, -1], ['valuation', 1210650, 0],
+        ['buy_initial', 6100000, -353], ['valuation', 6239200, -2],
+        ['valuation', 6239600, -1], ['valuation', 6240000, 0],
       ],
     },
     {
-      id: 'demo-cash', name: '日常备用金', type: 'demand', institution: institutions[1]!,
-      events: [['buy_initial', 370000, -80], ['valuation', 371900, -45]],
+      id: 'demo-bond', name: '青禾三年期债券', type: 'bond', institution: institutions[1]!,
+      events: [['buy_initial', 3000000, -370], ['valuation', 3119400, -1], ['valuation', 3120000, 0]],
+    },
+    {
+      id: 'demo-growth', name: '远山成长基金', type: 'fund', institution: institutions[0]!, ownerIndex: 1,
+      events: [['buy_initial', 10800000, -370], ['valuation', 11300000, -185],
+        ['valuation', 11535580, -1], ['valuation', 11547400, 0]],
+    },
+    {
+      id: 'demo-equity', name: '蓝湖科技', type: 'stock', institution: institutions[0]!,
+      events: [['buy_initial', 8700000, -370], ['valuation', 9280000, -185],
+        ['valuation', 9337200, -1], ['valuation', 9360000, 0]],
     },
     {
       id: 'demo-closed', name: '青禾短债组合', type: 'fund', institution: institutions[0]!,
@@ -125,8 +172,8 @@ export function sampleHoldings(today: string): Array<{
     },
   ];
 
-  return seeds.map(({ id, name, type, institution, maturityOn = null, events: seedEvents }) => {
-    const owner = members[0]!;
+  return seeds.map(({ id, name, type, institution, ownerIndex = 0, maturityOn = null, events: seedEvents }) => {
+    const owner = members[ownerIndex]!;
     const events = seedEvents.map(([eventType, amountCents, offset, quantity, unitPrice], index) => {
       const occurredOn = addDays(today, offset);
       const timestamp = occurredOn + 'T09:30:00+08:00';

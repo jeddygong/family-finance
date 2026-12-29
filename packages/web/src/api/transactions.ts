@@ -12,6 +12,8 @@ export interface EnrichedTransaction {
   amountCents: number;
   categoryId: string;
   categoryName: string;
+  accountId?: string | null;
+  accountName?: string | null;
   occurredOn: string;
   occurredAt: string;
   note: string;
@@ -33,11 +35,17 @@ export interface DayTransactionsResponse {
 }
 
 export interface MonthTransactionsResponse {
+  items?: EnrichedTransaction[];
   month: string;
   today: string;
   totals: TotalsSummary;
   expenseBreakdown: ExpenseBreakdown;
   activeDates: string[];
+}
+
+export function fetchRecentTransactions(memberId?: string): Promise<{ today: string; items: EnrichedTransaction[] }> {
+  const query = memberId ? '?memberId=' + encodeURIComponent(memberId) : '';
+  return apiRequest('/api/transactions/recent' + query);
 }
 
 export function fetchDayTransactions(params: {
@@ -54,8 +62,10 @@ export function fetchDayTransactions(params: {
 export function fetchMonthTransactions(params: {
   month?: string;
   memberId?: string;
+  includeItems?: boolean;
 } = {}): Promise<MonthTransactionsResponse> {
   const query = new URLSearchParams();
+  if (params.includeItems) query.set('includeItems', 'true');
   if (params.month) query.set('month', params.month);
   if (params.memberId) query.set('memberId', params.memberId);
   const qs = query.toString();
@@ -64,6 +74,7 @@ export function fetchMonthTransactions(params: {
 
 export function createTransaction(payload: {
   id?: string;
+  accountId: string;
   type: TransactionType;
   amount: string;
   categoryId: string;
@@ -81,6 +92,7 @@ export function updateTransaction(
   id: string,
   payload: {
     version: number;
+    accountId?: string | null;
     type?: TransactionType;
     amount?: string;
     categoryId?: string;

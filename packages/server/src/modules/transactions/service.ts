@@ -18,7 +18,7 @@ import {
 } from '@family-finance/shared';
 import { z as zod } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
-import type { CategoryRow, TransactionRow, UserRow } from '../../db/schema';
+import type { TransactionRow } from '../../db/schema';
 import {
   ConflictError,
   ForbiddenError,
@@ -27,6 +27,8 @@ import {
 } from '../../http/errors';
 import { parseOrThrow, throwIfFieldErrors } from '../../http/parse';
 import type { AuthContext, AuthenticatedUser } from '../../security/auth-hook';
+import { listFamilyAccounts } from '../accounts/repository';
+import { canManageAccount, touchLinkedAccount } from '../accounts/service';
 import { getFamilyToday, isWithinRestoreGrace } from '../common';
 import * as txRepo from './repository';
 
@@ -42,6 +44,7 @@ const dayQuerySchema = zod.object({
 const monthQuerySchema = zod.object({
   month: zod.string().trim().optional(),
   memberId: zod.string().trim().optional(),
+  includeItems: zod.enum(['true', 'false']).optional(),
 });
 
 const createTransactionSchema = zod.object({
@@ -49,6 +52,10 @@ const createTransactionSchema = zod.object({
   type: transactionTypeSchema,
   amount: amountInputSchema.optional().default(''),
   categoryId: zod.string().trim().optional().default(''),
+  accountId: zod.string({
+    required_error: MESSAGES.accountRequired,
+    invalid_type_error: MESSAGES.accountRequired,
+  }).trim().min(1, MESSAGES.accountRequired),
   occurredOn: zod.string().trim().optional(),
   date: zod.string().trim().optional(),
   note: zod.string().optional().default(''),
@@ -62,6 +69,7 @@ const updateTransactionSchema = zod.object({
   type: transactionTypeSchema.optional(),
   amount: amountInputSchema.optional(),
   categoryId: zod.string().trim().optional(),
+  accountId: zod.string().trim().min(1, '请选择账户').nullable().optional(),
   occurredOn: zod.string().trim().optional(),
   date: zod.string().trim().optional(),
   note: zod.string().optional(),
@@ -69,17 +77,21 @@ const updateTransactionSchema = zod.object({
 
 function enrichTransaction(
   row: TransactionRow,
-  categoriesById: ReadonlyArray<CategoryRow>,
-  usersById: ReadonlyMap<string, UserRow>,
+  lookup: ReturnType<typeof buildLookupContext>,
   actor: AuthenticatedUser,
 ) {
-  const creator = usersById.get(row.createdBy);
+  const creator = lookup.usersById.get(row.createdBy);
+  const account = row.accountId ? lookup.accountsById.get(row.accountId) : undefined;
+  const canChangeAccount = !row.accountId ||
+    !!(account && !account.archivedAt && canManageAccount(actor, account));
   return {
     id: row.id,
     type: row.type,
     amountCents: row.amountCents,
     categoryId: row.categoryId,
-    categoryName: categoryName(categoriesById, row.categoryId),
+    categoryName: categoryName(lookup.familyCategories, row.categoryId),
+    accountId: row.accountId,
+    accountName: account?.name ?? null,
     occurredOn: row.occurredOn,
     occurredAt: row.occurredAt,
     note: row.note,
@@ -90,7 +102,7 @@ function enrichTransaction(
     version: row.version,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    canEdit: canMemberEditTransaction({
+    canEdit: canChangeAccount && canMemberEditTransaction({
       actorUserId: actor.id,
       actorRole: actor.role,
       transactionCreatedBy: row.createdBy,
@@ -98,11 +110,28 @@ function enrichTransaction(
   };
 }
 
-function buildLookupContext(executor: DbExecutor, familyId: string) {
-  const familyCategories = txRepo.listFamilyCategories(executor, familyId);
+function buildLookupContext(
+  executor: DbExecutor,
+  familyId: string,
+  familyCategories = txRepo.listFamilyCategories(executor, familyId),
+) {
   const familyUsers = txRepo.listFamilyUsers(executor, familyId);
   const usersById = new Map(familyUsers.map((user) => [user.id, user]));
-  return { familyCategories, usersById };
+  const accountsById = new Map(listFamilyAccounts(executor, familyId).map((account) => [account.id, account]));
+  return { familyCategories, usersById, accountsById };
+}
+
+export function getRecentTransactions(
+  client: DatabaseClient,
+  actor: AuthenticatedUser,
+  rawQuery: unknown,
+  now: Date,
+) {
+  const { memberId } = parseOrThrow(dayQuerySchema.pick({ memberId: true }), rawQuery);
+  const { today } = getFamilyToday(client.db, actor.familyId, now);
+  const lookup = buildLookupContext(client.db, actor.familyId);
+  const rows = txRepo.listRecentTransactions(client.db, actor.familyId, today, memberId);
+  return { today, items: rows.map(row => enrichTransaction(row, lookup, actor)) };
 }
 
 export function getDaySummary(
@@ -125,10 +154,7 @@ export function getDaySummary(
     targetDate,
     memberId,
   );
-  const { familyCategories, usersById } = buildLookupContext(
-    dbClient.db,
-    authContext.user.familyId,
-  );
+  const lookup = buildLookupContext(dbClient.db, authContext.user.familyId);
   const ordered = dayTransactions(rows, targetDate);
   const totals = sumTransactions(ordered);
 
@@ -136,9 +162,7 @@ export function getDaySummary(
     date: targetDate,
     today,
     totals,
-    items: ordered.map((row) =>
-      enrichTransaction(row, familyCategories, usersById, authContext.user),
-    ),
+    items: ordered.map((row) => enrichTransaction(row, lookup, authContext.user)),
   };
 }
 
@@ -166,6 +190,13 @@ export function getMonthSummary(
   const totals = sumTransactions(rows);
   const breakdown = expenseBreakdown(rows, familyCategories, targetMonth);
   const activeDates = Array.from(datesWithRecords(rows, targetMonth)).sort();
+  let items;
+  if (query.includeItems === 'true') {
+    const lookup = buildLookupContext(dbClient.db, authContext.user.familyId, familyCategories);
+    items = rows.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)
+      || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map((row) => enrichTransaction(row, lookup, authContext.user));
+  }
 
   return {
     month: targetMonth,
@@ -173,6 +204,7 @@ export function getMonthSummary(
     totals,
     expenseBreakdown: breakdown,
     activeDates,
+    items,
   };
 }
 
@@ -187,7 +219,7 @@ export function createTransaction(
 
   return dbClient.transactionImmediate((tx) => {
     const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
-    const { familyCategories, usersById } = buildLookupContext(tx, authContext.user.familyId);
+    const lookup = buildLookupContext(tx, authContext.user.familyId);
 
     if (parsed.id) {
       const existing = txRepo.findTransactionById(tx, parsed.id);
@@ -200,12 +232,7 @@ export function createTransaction(
           return {
             statusCode: 200 as const,
             body: {
-              transaction: enrichTransaction(
-                existing,
-                familyCategories,
-                usersById,
-                authContext.user,
-              ),
+              transaction: enrichTransaction(existing, lookup, authContext.user),
             },
           };
         }
@@ -219,13 +246,15 @@ export function createTransaction(
         type: parsed.type,
         amount: parsed.amount,
         categoryId: parsed.categoryId,
+        accountId: parsed.accountId,
         date: effectiveDate,
         note: parsed.note,
       },
       {
+        mode: 'create',
         today,
         currency: family.currency,
-        categories: familyCategories,
+        categories: lookup.familyCategories,
       },
     );
     throwIfFieldErrors(errors);
@@ -234,12 +263,14 @@ export function createTransaction(
     const timePart = nowStampInTimeZone(family.timezone, now).slice(11, 19);
     const occurredAt = `${effectiveDate}T${timePart}`;
 
+    touchLinkedAccount(tx, authContext.user, parsed.accountId, effectiveDate);
     const created = txRepo.insertTransaction(tx, {
       id: parsed.id ?? randomUUID(),
       familyId: authContext.user.familyId,
       type: parsed.type,
       amountCents,
       categoryId: parsed.categoryId,
+      accountId: parsed.accountId,
       occurredOn: effectiveDate,
       occurredAt,
       note: parsed.note.trim(),
@@ -256,7 +287,7 @@ export function createTransaction(
     return {
       statusCode: 201 as const,
       body: {
-        transaction: enrichTransaction(created, familyCategories, usersById, authContext.user),
+        transaction: enrichTransaction(created, lookup, authContext.user),
       },
     };
   });
@@ -289,12 +320,13 @@ export function updateTransaction(
     }
 
     const { family, today } = getFamilyToday(tx, authContext.user.familyId, now);
-    const { familyCategories, usersById } = buildLookupContext(tx, authContext.user.familyId);
+    const lookup = buildLookupContext(tx, authContext.user.familyId);
 
     const nextType = parsed.type ?? existing.type;
     const nextAmount =
       parsed.amount ?? centsToDecimalString(existing.amountCents, family.currency);
     const nextCategoryId = parsed.categoryId ?? existing.categoryId;
+    const nextAccountId = parsed.accountId === undefined ? existing.accountId : parsed.accountId;
     const nextDate = parsed.occurredOn ?? parsed.date ?? existing.occurredOn;
     const nextNote = parsed.note !== undefined ? parsed.note : existing.note;
 
@@ -307,9 +339,10 @@ export function updateTransaction(
         note: nextNote,
       },
       {
+        mode: 'edit',
         today,
         currency: family.currency,
-        categories: familyCategories,
+        categories: lookup.familyCategories,
         originalCategoryId: existing.categoryId,
       },
     );
@@ -319,6 +352,11 @@ export function updateTransaction(
     const originalTimePart = existing.occurredAt.slice(11, 19);
     const nextOccurredAt = `${nextDate}T${originalTimePart}`;
 
+    // Both sides of reassignment must be writable, including a detach to no account.
+    if (existing.accountId && existing.accountId !== nextAccountId) {
+      touchLinkedAccount(tx, authContext.user, existing.accountId);
+    }
+    if (nextAccountId) touchLinkedAccount(tx, authContext.user, nextAccountId, nextDate);
     const updated = txRepo.updateTransactionWithOptimisticLock(tx, {
       id: existing.id,
       familyId: authContext.user.familyId,
@@ -326,6 +364,7 @@ export function updateTransaction(
       type: nextType,
       amountCents: nextAmountCents,
       categoryId: nextCategoryId,
+      accountId: nextAccountId,
       occurredOn: nextDate,
       occurredAt: nextOccurredAt,
       note: nextNote.trim(),
@@ -338,7 +377,7 @@ export function updateTransaction(
     }
 
     return {
-      transaction: enrichTransaction(updated, familyCategories, usersById, authContext.user),
+      transaction: enrichTransaction(updated, lookup, authContext.user),
     };
   });
 }
@@ -367,6 +406,7 @@ export function deleteTransaction(
       throw new ForbiddenError('无权删除他人记录');
     }
 
+    if (existing.accountId) touchLinkedAccount(tx, authContext.user, existing.accountId);
     const changed = txRepo.softDeleteTransaction(
       tx,
       authContext.user.familyId,
@@ -411,11 +451,11 @@ export function restoreTransaction(
       throw new ForbiddenError('无权恢复他人记录');
     }
 
-    const { familyCategories, usersById } = buildLookupContext(tx, authContext.user.familyId);
+    const lookup = buildLookupContext(tx, authContext.user.familyId);
 
     if (existing.deletedAt === null) {
       return {
-        transaction: enrichTransaction(existing, familyCategories, usersById, authContext.user),
+        transaction: enrichTransaction(existing, lookup, authContext.user),
       };
     }
 
@@ -423,6 +463,7 @@ export function restoreTransaction(
       throw new ValidationError('已超过撤销时限，无法恢复');
     }
 
+    if (existing.accountId) touchLinkedAccount(tx, authContext.user, existing.accountId, existing.occurredOn);
     const restored = txRepo.restoreTransaction(
       tx,
       authContext.user.familyId,
@@ -435,7 +476,7 @@ export function restoreTransaction(
     }
 
     return {
-      transaction: enrichTransaction(restored, familyCategories, usersById, authContext.user),
+      transaction: enrichTransaction(restored, lookup, authContext.user),
     };
   });
 }

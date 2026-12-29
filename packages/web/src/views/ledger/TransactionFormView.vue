@@ -24,6 +24,7 @@ import {
   updateTransaction,
 } from '../../api/transactions';
 import FieldErrors from '../../components/common/FieldErrors.vue';
+import TransactionAccountField from '../../components/business/TransactionAccountField.vue';
 import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
 import { categoryLabel, localizeMessage, txTypeLabel } from '../../i18n/domain';
@@ -124,6 +125,7 @@ async function loadInitialState() {
       form.type = found.type;
       form.amount = centsToDecimalString(found.amountCents, currencyCode.value);
       form.categoryId = found.categoryId;
+      form.accountId = found.accountId ?? null;
       form.date = found.occurredOn;
       form.note = found.note;
       currentVersion.value = found.version;
@@ -152,6 +154,7 @@ async function handleSubmit(addAnother = false) {
   sessionExpired.value = false;
 
   const localErrors = validateTransactionDraft(form, {
+    mode: isEditMode.value ? 'edit' : 'create',
     today: auth.today,
     currency: currencyCode.value,
     categories: dict.categories,
@@ -170,6 +173,7 @@ async function handleSubmit(addAnother = false) {
     if (isEditMode.value && editingId.value) {
       const res = await updateTransaction(editingId.value, {
         version: currentVersion.value,
+        accountId: form.accountId,
         type: form.type,
         amount: form.amount,
         categoryId: form.categoryId,
@@ -184,9 +188,10 @@ async function handleSubmit(addAnother = false) {
             ? undefined
             : { date: res.transaction.occurredOn },
       });
-    } else {
+    } else if (form.accountId) {
       const res = await createTransaction({
         id: clientMutationId.value,
+        accountId: form.accountId,
         type: form.type,
         amount: form.amount,
         categoryId: form.categoryId,
@@ -199,6 +204,7 @@ async function handleSubmit(addAnother = false) {
 
       if (addAnother) {
         form.amount = '';
+        form.accountId = null;
         form.note = '';
         baseline.value = { ...form };
       } else {
@@ -330,6 +336,13 @@ onMounted(() => {
             </div>
           </el-form-item>
 
+          <TransactionAccountField
+            v-model="form.accountId"
+            :date="form.date"
+            :required="!isEditMode"
+            :error="fieldErrorMap.accountId"
+          />
+
           <div class="form-grid form-grid-2">
             <el-form-item
               :label="t('common.date')"
@@ -368,14 +381,19 @@ onMounted(() => {
           </div>
 
           <div class="row-wrap form-actions">
-            <el-button type="primary" native-type="submit" :loading="submitting">
+            <el-button
+              type="primary"
+              native-type="submit"
+              :loading="submitting"
+              :disabled="!isEditMode && !form.accountId"
+            >
               {{ t('common.save') }}
             </el-button>
             <el-button
               v-if="!isEditMode"
               plain
               type="primary"
-              :disabled="submitting"
+              :disabled="submitting || !form.accountId"
               @click="handleSubmit(true)"
             >
               {{ t('txModal.saveAndAdd') }}

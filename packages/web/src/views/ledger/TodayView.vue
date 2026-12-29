@@ -39,6 +39,7 @@ import AmountText from '../../components/common/AmountText.vue';
 import FieldErrors from '../../components/common/FieldErrors.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import TransactionRow from '../../components/business/TransactionRow.vue';
+import TransactionAccountField from '../../components/business/TransactionAccountField.vue';
 import { isDemo } from '../../demo-mode';
 import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
@@ -55,6 +56,7 @@ import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
 import { useUndoStore } from '../../stores/undo';
+import { useLedgerMember } from './useLedgerMember';
 
 const route = useRoute();
 const router = useRouter();
@@ -71,7 +73,7 @@ const currentDate = ref(
     ? route.query.date
     : auth.today,
 );
-const selectedMemberId = ref('');
+const selectedMemberId = useLedgerMember();
 const searchKeyword = ref('');
 const loading = ref(false);
 const loadError = ref('');
@@ -87,6 +89,7 @@ const quickForm = reactive({
   type: 'expense' as TransactionType,
   amount: '',
   categoryId: '',
+  accountId: null as string | null,
   date: currentDate.value,
   note: '',
 });
@@ -109,6 +112,7 @@ const filteredItems = computed(() => {
     (item) =>
       item.categoryName.toLowerCase().includes(q) ||
       categoryLabel(item.categoryName).toLowerCase().includes(q) ||
+      (item.accountName && demoAwareLabel(item.accountName).toLowerCase().includes(q)) ||
       item.note.toLowerCase().includes(q) ||
       demoAwareLabel(item.note).toLowerCase().includes(q) ||
       item.createdByNickname.toLowerCase().includes(q) ||
@@ -137,21 +141,13 @@ function handleQuickTypeChange(nextType: string | number) {
 
 async function handleQuickSave() {
   quickError.value = '';
-  const errors = validateTransactionDraft(
-    {
-      type: quickForm.type,
-      amount: quickForm.amount,
-      categoryId: quickForm.categoryId,
-      date: quickForm.date,
-      note: quickForm.note,
-    },
-    {
-      today: auth.today,
-      currency: currencyCode.value,
-      categories: dict.categories,
-    },
-  );
-  if (errors.length > 0) {
+  const errors = validateTransactionDraft(quickForm, {
+    mode: 'create',
+    today: auth.today,
+    currency: currencyCode.value,
+    categories: dict.categories,
+  });
+  if (errors.length > 0 || !quickForm.accountId) {
     quickError.value = errors[0]?.message ?? t('common.checkInput');
     return;
   }
@@ -160,6 +156,7 @@ async function handleQuickSave() {
   try {
     await createTransaction({
       id: quickMutationId.value,
+      accountId: quickForm.accountId,
       type: quickForm.type,
       amount: quickForm.amount,
       categoryId: quickForm.categoryId,
@@ -169,6 +166,7 @@ async function handleQuickSave() {
     auth.patchLastCategory(quickForm.type, quickForm.categoryId);
     quickMutationId.value = crypto.randomUUID();
     quickForm.amount = '';
+    quickForm.accountId = null;
     quickForm.note = '';
     ui.showToast(MESSAGES.savedToast, 'success');
     if (quickForm.date !== currentDate.value) {
@@ -188,7 +186,9 @@ async function handleQuickSave() {
   }
 }
 
+let request = 0;
 async function loadDayAndMonth() {
+  const id = ++request;
   loading.value = true;
   loadError.value = '';
   try {
@@ -202,15 +202,16 @@ async function loadDayAndMonth() {
         memberId: selectedMemberId.value || undefined,
       }),
     ]);
+    if (id !== request) return;
     auth.setToday(dayRes.today);
     currentDate.value = dayRes.date;
     totals.value = dayRes.totals;
     items.value = dayRes.items;
     monthBreakdown.value = monthRes.expenseBreakdown;
   } catch (error) {
-    loadError.value = error instanceof ApiError ? error.message : t('ledger.loadError');
+    if (id === request) loadError.value = error instanceof ApiError ? error.message : t('ledger.loadError');
   } finally {
-    loading.value = false;
+    if (id === request) loading.value = false;
   }
 }
 
@@ -221,14 +222,14 @@ function shiftDate(delta: number) {
   quickForm.date = next;
   void router.replace({
     path: '/ledger',
-    query: next === auth.today ? undefined : { date: next },
+    query: { date: next === auth.today ? undefined : next, memberId: selectedMemberId.value || undefined },
   });
 }
 
 function jumpToToday() {
   currentDate.value = auth.today;
   quickForm.date = auth.today;
-  void router.replace({ path: '/ledger' });
+  void router.replace({ path: '/ledger', query: { memberId: selectedMemberId.value || undefined } });
 }
 
 function handleEdit(item: EnrichedTransaction) {
@@ -485,6 +486,8 @@ onMounted(async () => {
               />
             </el-form-item>
 
+            <TransactionAccountField v-model="quickForm.accountId" :date="quickForm.date" required compact />
+
             <el-form-item :label="t('common.optionalNote')" class="no-mb">
               <el-input
                 v-model="quickForm.note"
@@ -498,6 +501,7 @@ onMounted(async () => {
                 type="primary"
                 native-type="submit"
                 :loading="quickSubmitting"
+                :disabled="!quickForm.accountId"
                 class="btn-block"
               >
                 <Check :size="15" :stroke-width="2.2" class="btn-ico" />
@@ -644,6 +648,7 @@ onMounted(async () => {
               <el-table-column prop="categoryName" :label="t('ledger.colCategory')" min-width="115">
                 <template #default="{ row }">
                   <strong>{{ categoryLabel(row.categoryName) }}</strong>
+                  <div v-if="row.accountName" class="muted-cell">{{ demoAwareLabel(row.accountName) }}</div>
                 </template>
               </el-table-column>
 
@@ -848,7 +853,7 @@ onMounted(async () => {
 
 .console-grid {
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1fr 1.5fr 0.9fr;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   gap: 0.75rem;
   align-items: end;
 }

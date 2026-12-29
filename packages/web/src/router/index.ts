@@ -41,6 +41,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, navKey: 'overview' },
   },
   {
+    path: '/accounts',
+    name: 'accounts',
+    component: () => import('../views/ledger/AccountsView.vue'),
+    meta: { requiresAuth: true, navKey: 'accounts' },
+  },
+  {
     path: '/ledger',
     name: 'ledger',
     component: () => import('../views/ledger/TodayView.vue'),
@@ -122,7 +128,10 @@ export function createAppRouter(history?: RouterHistory): Router {
   const router = createRouter({
     history: history ?? (isDemo ? createWebHashHistory(import.meta.env.BASE_URL) : createWebHistory()),
     routes,
-    scrollBehavior: () => ({ top: 0 }),
+    scrollBehavior: (to, from) => {
+      if (to.path === from.path && to.query.memberId !== from.query.memberId) return false;
+      return { top: 0 };
+    },
   });
 
   router.beforeEach(async (to) => {

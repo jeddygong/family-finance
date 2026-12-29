@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
 import type { TransactionType } from '@family-finance/shared';
 import type { DbExecutor } from '../../db/client';
 import {
@@ -28,6 +28,16 @@ export function findFamilyTransaction(
     ? and(eq(transactions.familyId, familyId), eq(transactions.id, id))
     : and(eq(transactions.familyId, familyId), eq(transactions.id, id), isNull(transactions.deletedAt));
   return executor.select().from(transactions).where(condition).limit(1).get();
+}
+
+export function listRecentTransactions(executor: DbExecutor, familyId: string, today: string, memberId?: string) {
+  return executor.select().from(transactions).where(and(
+    eq(transactions.familyId, familyId),
+    memberId ? eq(transactions.createdBy, memberId) : undefined,
+    isNull(transactions.deletedAt),
+    lte(transactions.occurredOn, today),
+  )).orderBy(desc(transactions.occurredOn), desc(transactions.occurredAt),
+    desc(transactions.createdAt), desc(transactions.id)).limit(6).all();
 }
 
 export function listActiveDayTransactions(
@@ -116,6 +126,7 @@ export function updateTransactionWithOptimisticLock(
     type: TransactionType;
     amountCents: number;
     categoryId: string;
+    accountId: string | null;
     occurredOn: string;
     occurredAt: string;
     note: string;
@@ -129,6 +140,7 @@ export function updateTransactionWithOptimisticLock(
       type: options.type,
       amountCents: options.amountCents,
       categoryId: options.categoryId,
+      accountId: options.accountId,
       occurredOn: options.occurredOn,
       occurredAt: options.occurredAt,
       note: options.note,

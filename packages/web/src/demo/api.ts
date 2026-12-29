@@ -1,8 +1,10 @@
 import {
   MESSAGES,
+  buildAccountHistory,
   categoryName,
   centsToDecimalString,
   computeHoldingReturns,
+  computeWealth,
   datesWithRecords,
   dayTransactions,
   expenseBreakdown,
@@ -20,7 +22,7 @@ import {
 import { ApiError, type RequestOptions } from '../api/client';
 import type { HoldingsOverviewResponse } from '../api/holdings';
 import {
-  categories, family, institutions, members, preferences, sampleHoldings, sampleTransactions,
+  categories, family, institutions, members, preferences, sampleAccounts, sampleHoldings, sampleTransactions,
   type DemoTransaction,
 } from './fixtures';
 
@@ -28,6 +30,26 @@ const user = members[0]!;
 const openingDay = todayInTimeZone(family.timezone);
 const transactions = sampleTransactions(openingDay);
 const holdings = sampleHoldings(openingDay);
+const { accounts, movements } = sampleAccounts(openingDay);
+const accountOptions = accounts
+  .filter(account => !account.archivedAt && account.ownerUserId === user.id)
+  .map(({ id, name, openedOn }) => ({ id, name, openedOn, ownerNickname: user.nickname }));
+
+function demoWealth(today: string, memberId: string | null) {
+  const { current, history, balances } = computeWealth({
+    today, memberId, currency: family.currency, accounts, movements, transactions,
+    holdings: holdings.map(({ holding, events }) => ({
+      holding, events: events.map(event => ({ ...event, deletedAt: null })),
+    })),
+  });
+  return {
+    today, current, history, updatedAt: new Date().toISOString(),
+    accounts: accounts.filter(account => !memberId || account.ownerUserId === memberId).map(account => ({
+      ...account, canEdit: false, balanceCents: balances.get(account.id) ?? 0,
+      ownerNickname: members.find(member => member.id === account.ownerUserId)!.nickname,
+    })),
+  };
+}
 
 function holdingsOverview(today: string): HoldingsOverviewResponse {
   const entries = holdings.map(({ holding }) => holding);
@@ -58,14 +80,25 @@ function writeTransaction(input: TransactionInput, today: string, existing?: Dem
     throw new ApiError({ status: 409, code: 'VERSION_CONFLICT', message: MESSAGES.versionConflict });
   }
 
+  const accountId = input.accountId === undefined ? existing?.accountId : input.accountId;
+  const account = accountOptions.find(item => item.id === accountId);
   const draft: TransactionDraft = {
     type: input.type ?? existing?.type ?? 'expense',
     amount: input.amount ?? (existing ? centsToDecimalString(existing.amountCents, family.currency) : ''),
     date: input.date ?? existing?.occurredOn ?? today,
     categoryId: input.categoryId ?? existing?.categoryId ?? '',
+    accountId: account?.id ?? null,
     note: (input.note ?? existing?.note ?? '').trim(),
   };
-  const fieldErrors = validateTransactionDraft(draft, { today, categories, currency: family.currency });
+  const fieldErrors = validateTransactionDraft(draft, {
+    today, categories, currency: family.currency, mode: existing ? 'edit' : 'create',
+  });
+  if (existing && accountId != null && !account) {
+    fieldErrors.push({ field: 'accountId', message: MESSAGES.accountRequired });
+  }
+  if (account && draft.date < account.openedOn) {
+    fieldErrors.push({ field: 'occurred-on', message: '日期不能早于开户日期' });
+  }
   if (fieldErrors.length) {
     throw new ApiError({
       status: 400, code: 'VALIDATION_ERROR', message: fieldErrors[0]!.message, fieldErrors,
@@ -77,6 +110,7 @@ function writeTransaction(input: TransactionInput, today: string, existing?: Dem
   const time = (existing?.occurredAt ?? nowStampInTimeZone(family.timezone, now)).slice(10);
   const transaction: DemoTransaction = {
     id: existing?.id ?? input.id ?? crypto.randomUUID(), type: draft.type, categoryId: draft.categoryId,
+    accountId: draft.accountId, accountName: account?.name ?? null,
     categoryName: categoryName(categories, draft.categoryId), occurredOn: draft.date,
     occurredAt: draft.date + time, note: draft.note, amountCents: toCents(normalizeAmountText(draft.amount)),
     createdBy: user.id, updatedBy: user.id, createdByNickname: user.nickname, createdByStatus: user.status,
@@ -101,6 +135,19 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
         return { items: categories };
       case '/api/institutions':
         return { items: institutions };
+      case '/api/accounts/wealth':
+        return demoWealth(today, searchParams.get('memberId'));
+      case '/api/accounts':
+        return { today, items: demoWealth(today, null).accounts };
+      case '/api/accounts/options':
+        return { items: accountOptions };
+      case '/api/transactions/recent': {
+        const items = filterTransactionsByMember(transactions, searchParams.get('memberId'))
+          .filter(row => row.occurredOn <= today)
+          .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)
+            || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+        return { today, items: items.slice(0, 6) };
+      }
       case '/api/transactions/day': {
         const date = searchParams.get('date') ?? today;
         const selected = filterTransactionsByMember(transactions, searchParams.get('memberId'));
@@ -112,6 +159,7 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
         const selected = filterTransactionsByMember(transactions, searchParams.get('memberId'));
         return {
           month, today, totals: sumTransactions(monthTransactions(selected, month)),
+          items: searchParams.get('includeItems') === 'true' ? monthTransactions(selected, month) : undefined,
           expenseBreakdown: expenseBreakdown(selected, categories, month),
           activeDates: [...datesWithRecords(selected, month)].sort(),
         };
@@ -126,6 +174,10 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
             points: computeHoldingReturns(events.map((row) => ({ ...row, deletedAt: null })), family.currency),
           })),
         };
+    }
+    if (pathname.startsWith('/api/accounts/')) {
+      const account = demoWealth(today, null).accounts.find(item => pathname === '/api/accounts/' + item.id);
+      if (account) return { today, account, items: buildAccountHistory(account.id, accounts, movements, transactions) };
     }
     const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);
     if (detail) return { ...detail, today, summary: detail.holding.summary };

@@ -3,6 +3,9 @@ import { requireAuth, requireAuthPreHandler } from '../../security/auth-hook';
 import * as transactionsService from './service';
 
 export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/transactions/recent', { preHandler: requireAuthPreHandler }, async (request) =>
+    transactionsService.getRecentTransactions(app.dbClient, requireAuth(request).user, request.query, app.now()));
+
   app.get(
     '/api/transactions/day',
     { preHandler: requireAuthPreHandler },

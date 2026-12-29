@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createTestApp, TEST_ORIGIN } from './helpers/create-test-app';
-import { setupAdminAndMember } from './helpers/api-client';
+import { setupAdminAndMember, setupLedger } from './helpers/api-client';
 
 function buildMultipartCsv(filename: string, csvContent: string) {
   const boundary = '----RizhangTestBoundary7MA4YWxkTrZu0gW';
@@ -40,13 +40,13 @@ describe('csv export & import module', () => {
 
   it('enforces whole yen on the ledger, holdings, and CSV import without rescaling stored values', async () => {
     const app = await makeApp();
-    const { admin, member, institutions, categories } = await setupAdminAndMember(app, {
+    const { admin, member, institutions, categories, adminAccountId, memberAccountId } = await setupLedger(app, {
       currency: 'JPY',
       institutionPreset: 'US',
     });
     const draft = { type: 'expense', categoryId: categories.find((c) => c.type === 'expense')!.id };
-    expect((await member.post('/api/transactions', { ...draft, amount: '10.50' })).statusCode).toBe(400);
-    const tx = (await admin.post('/api/transactions', { ...draft, amount: '1500' })).json().transaction;
+    expect((await member.post('/api/transactions', { accountId: memberAccountId, ...draft, amount: '10.50' })).statusCode).toBe(400);
+    const tx = (await admin.post('/api/transactions', { accountId: adminAccountId, ...draft, amount: '1500' })).json().transaction;
     expect(tx.amountCents).toBe(150000);
     const txPath = `/api/transactions/${tx.id}`;
     expect((await admin.patch(txPath, { version: 1, amount: '2.01' })).statusCode).toBe(400);
@@ -75,12 +75,13 @@ describe('csv export & import module', () => {
 
   it('T16: exports 8-column UTF-8 BOM CSV with recorder nickname for any active member', async () => {
     const app = await makeApp();
-    const { admin, member, categories } = await setupAdminAndMember(app);
+    const { admin, member, categories, adminAccountId, memberAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
     const salary = categories.find((c) => c.type === 'income' && c.name === '工资')!;
 
     await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '28.50',
       categoryId: food.id,
@@ -88,6 +89,7 @@ describe('csv export & import module', () => {
       note: '早茶,含逗号',
     });
     await member.post('/api/transactions', {
+      accountId: memberAccountId,
       type: 'income',
       amount: '1000.00',
       categoryId: salary.id,
@@ -95,6 +97,7 @@ describe('csv export & import module', () => {
       note: '补贴',
     });
     const toDelete = await admin.post('/api/transactions', {
+      accountId: adminAccountId,
       type: 'expense',
       amount: '9.99',
       categoryId: food.id,

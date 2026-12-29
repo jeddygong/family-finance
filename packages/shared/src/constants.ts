@@ -102,6 +102,7 @@ export const MESSAGES = {
   amountMax: '单笔金额不能超过 99,999,999.99',
   amountWholeMax: '单笔金额不能超过 99,999,999',
   categoryRequired: '请选择分类',
+  accountRequired: '请选择关联账户',
   categoryNameRequired: '请输入分类名称',
   categoryNameLength: '分类名称需为 1–8 个字',
   categoryDuplicated: '这个分类已经存在',

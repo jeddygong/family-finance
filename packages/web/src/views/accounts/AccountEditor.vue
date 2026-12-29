@@ -1,0 +1,254 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import {
+  ACCOUNT_TYPES, MESSAGES, centsToDecimalString, countChars, formatISODate, isDebtType,
+  minRecordDate, validateAmount, validateDate, validateNote, validateValuationAmount,
+  type AccountType, type AccountView,
+} from '@family-finance/shared';
+import { adjustAccount, createAccount, transferAccounts, updateAccount } from '../../api/accounts';
+import { ApiError } from '../../api/client';
+import FieldErrors from '../../components/common/FieldErrors.vue';
+import { useI18n } from '../../i18n';
+import { demoAwareLabel } from '../../i18n/domain';
+import { useMoney } from '../../i18n/money';
+import { useAuthStore } from '../../stores/auth';
+import { useDictionaryStore } from '../../stores/dictionary';
+import { adjustmentCents, type AccountAction, type AccountFilter } from './accountForm';
+
+const props = defineProps<{
+  action: AccountAction;
+  account?: AccountView;
+  editable: AccountView[];
+  group: AccountFilter;
+  memberId: string;
+}>();
+const emit = defineEmits<{ close: []; saved: []; reload: [] }>();
+const { t } = useI18n();
+const { currencyCode, currencySymbol, amountInputMode, amountPlaceholder, formatMoney, formatSignedProfit } = useMoney();
+const auth = useAuthStore();
+const dict = useDictionaryStore();
+const saving = ref(false);
+const error = ref('');
+const conflict = ref(false);
+
+const type = ref<AccountType>(props.group === 'debt' ? 'credit' : props.group === 'other' ? 'asset' : 'bank');
+const name = ref(props.account?.name ?? '');
+const owner = ref(auth.isAdmin && dict.activeMembers.some(member => member.id === props.memberId)
+  ? props.memberId : auth.user?.id);
+const date = ref(auth.today);
+const amount = ref(props.action === 'adjust' && props.account
+  ? centsToDecimalString(Math.abs(props.account.balanceCents), currencyCode.value)
+  : props.action === 'create' ? '0' : '');
+const owed = ref(props.account && (props.account.balanceCents < 0 ||
+  (props.account.balanceCents === 0 && isDebtType(props.account.type))));
+const note = ref('');
+const fromId = ref(props.account?.id ?? '');
+const toId = ref('');
+const source = computed(() => props.editable.find(account => account.id === fromId.value));
+const target = computed(() => props.editable.find(account => account.id === toId.value));
+const earliest = computed(() => {
+  const accounts = props.action === 'transfer' ? [source.value, target.value] : [props.account];
+  return accounts.reduce((min, item) => item && item.openedOn > min ? item.openedOn : min, minRecordDate(auth.today));
+});
+const delta = computed(() => props.account && props.action === 'adjust'
+  ? adjustmentCents(props.account, amount.value, Boolean(owed.value), currencyCode.value)
+  : null);
+const title = computed(() => props.action === 'adjust' && props.account?.type === 'asset'
+  ? t('accounts.value') : t(`accounts.${props.action}`));
+const amountLabel = computed(() => {
+  if (props.action === 'transfer') return t('common.amountWithCurrency');
+  if (props.action === 'adjust') return t('accounts.target');
+  if (isDebtType(type.value)) return t('accounts.openingDebt');
+  return type.value === 'asset' ? t('accounts.openingAsset') : t('accounts.openingCash');
+});
+
+function disableDate(value: Date) {
+  const iso = formatISODate(value);
+  return iso < earliest.value || iso > auth.today;
+}
+
+function validationError(): string {
+  if (props.action === 'create' || props.action === 'rename') {
+    if (!name.value.trim() || countChars(name.value.trim()) > 32) return t('accounts.nameRequired');
+    if (props.action === 'rename') return '';
+    if (!owner.value) return t('common.checkInput');
+  }
+  if (props.action === 'transfer' && (!source.value || !target.value || fromId.value === toId.value)) {
+    return t('accounts.chooseBoth');
+  }
+  const amountError = props.action === 'transfer'
+    ? validateAmount(amount.value, currencyCode.value)
+    : validateValuationAmount(amount.value, currencyCode.value);
+  if (amountError) return amountError;
+  if (delta.value === 0) return t('accounts.unchanged');
+  if (date.value < earliest.value) return t('accounts.availableFrom', { date: earliest.value });
+  return validateDate(date.value, auth.today) || validateNote(note.value);
+}
+
+async function save() {
+  if (saving.value || conflict.value) return;
+  error.value = validationError();
+  if (error.value) return;
+  saving.value = true;
+  try {
+    const { action, account } = props;
+    if (action === 'create' && owner.value) {
+      await createAccount({
+        name: name.value.trim(), type: type.value, ownerUserId: owner.value,
+        openingAmount: amount.value, openedOn: date.value,
+      });
+    } else if (action === 'rename' && account) {
+      await updateAccount(account.id, { version: account.version, name: name.value.trim() });
+    } else if (action === 'adjust' && account && delta.value !== null) {
+      await adjustAccount(account.id, {
+        version: account.version, amount: centsToDecimalString(delta.value, currencyCode.value),
+        occurredOn: date.value, note: note.value.trim(),
+      });
+    } else if (action === 'transfer' && source.value && target.value) {
+      await transferAccounts({
+        fromAccountId: source.value.id, fromVersion: source.value.version,
+        toAccountId: target.value.id, toVersion: target.value.version,
+        amount: amount.value, occurredOn: date.value, note: note.value.trim(),
+      });
+    } else {
+      error.value = t('common.checkInput');
+      return;
+    }
+    emit('saved');
+  } catch (cause) {
+    error.value = cause instanceof ApiError ? cause.message : MESSAGES.networkSaveFailed;
+    conflict.value = cause instanceof ApiError && cause.code === 'VERSION_CONFLICT';
+  } finally {
+    saving.value = false;
+  }
+}
+</script>
+
+<template>
+  <el-dialog
+    :model-value="true"
+    width="500px"
+    align-center
+    class="responsive-dialog"
+    :title="title"
+    :show-close="!saving"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!saving"
+    @close="emit('close')"
+  >
+    <el-form label-position="top" :disabled="saving || conflict" @submit.prevent="save">
+      <template v-if="action === 'create'">
+        <div class="form-grid" :class="{ 'form-grid-2': auth.isAdmin }">
+          <el-form-item :label="t('accounts.type')" required>
+            <el-select v-model="type">
+              <el-option v-for="option in ACCOUNT_TYPES" :key="option" :value="option" :label="t(`accounts.${option}`)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="auth.isAdmin" :label="t('accounts.owner')" required>
+            <el-select v-model="owner">
+              <el-option
+                v-for="member in dict.activeMembers"
+                :key="member.id"
+                :value="member.id"
+                :label="demoAwareLabel(member.nickname)"
+              />
+            </el-select>
+          </el-form-item>
+        </div>
+      </template>
+
+      <el-form-item v-if="action === 'create' || action === 'rename'" :label="t('accounts.name')" required>
+        <el-input v-model="name" :placeholder="t('accounts.nameHint')" />
+      </el-form-item>
+
+      <template v-if="action === 'transfer'">
+        <el-form-item :label="t('accounts.from')" required>
+          <el-select v-model="fromId" :placeholder="t('accounts.choose')" @change="toId === fromId && (toId = '')">
+            <el-option
+              v-for="item in editable" :key="item.id" :value="item.id"
+              :label="item.name + ' · ' + item.ownerNickname"
+            />
+          </el-select>
+          <span v-if="source" class="field-hint">{{ t('accounts.balance') }} · {{ formatMoney(source.balanceCents) }}</span>
+        </el-form-item>
+        <el-form-item :label="t('accounts.to')" required>
+          <el-select v-model="toId" :placeholder="t('accounts.choose')">
+            <el-option
+              v-for="item in editable" :key="item.id" :value="item.id" :disabled="item.id === fromId"
+              :label="item.name + ' · ' + item.ownerNickname"
+            />
+          </el-select>
+          <span v-if="target" class="field-hint">{{ t('accounts.balance') }} · {{ formatMoney(target.balanceCents) }}</span>
+        </el-form-item>
+      </template>
+
+      <div v-if="action === 'adjust' && account" class="row-between adjustment">
+        <div class="stack-xs">
+          <strong>{{ account.name }}</strong>
+          <span class="field-hint">{{ t('accounts.balance') }} · {{ formatMoney(account.balanceCents) }}</span>
+        </div>
+        <el-segmented
+          v-model="owed"
+          :options="[
+            { value: false, label: t('accounts.positive') },
+            { value: true, label: t('accounts.negative') },
+          ]"
+        />
+      </div>
+
+      <template v-if="action !== 'rename'">
+        <el-form-item :label="amountLabel" required>
+          <el-input
+            v-model="amount"
+            :inputmode="amountInputMode"
+            :placeholder="amountPlaceholder"
+            size="large"
+            class="mono"
+          >
+            <template #prefix>{{ currencySymbol }}</template>
+          </el-input>
+          <span v-if="delta !== null" class="field-hint">
+            {{ t('accounts.adjustment') }} · {{ formatSignedProfit(delta) }}
+          </span>
+        </el-form-item>
+        <el-form-item :label="action === 'create' ? t('accounts.openedOn') : t('common.date')" required>
+          <el-date-picker
+            v-model="date" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+            :clearable="false" :disabled-date="disableDate"
+          />
+        </el-form-item>
+        <el-form-item v-if="action !== 'create'" :label="t('common.optionalNote')">
+          <el-input v-model="note" clearable />
+        </el-form-item>
+        <p v-if="action === 'create'" class="field-hint">
+          {{ isDebtType(type) ? t('accounts.debtHint') : t('accounts.exclusion') }}
+        </p>
+        <p v-else class="field-hint">{{ t('accounts.noIncome') }}</p>
+        <p v-if="action === 'adjust' && date < auth.today" class="field-hint">{{ t('accounts.backdated') }}</p>
+      </template>
+    </el-form>
+    <FieldErrors :summary="error" />
+    <template #footer>
+      <el-button :disabled="saving" @click="emit('close')">{{ t('common.cancel') }}</el-button>
+      <el-button v-if="conflict" type="primary" @click="emit('reload')">{{ t('common.refreshLatest') }}</el-button>
+      <el-button v-else type="primary" :loading="saving" @click="save">
+        {{ action === 'transfer' ? t('accounts.transfer') : t('common.save') }}
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.adjustment {
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.form-grid {
+  row-gap: 0;
+}
+.field-hint {
+  line-height: 1.5;
+  margin: 0.35rem 0;
+}
+</style>

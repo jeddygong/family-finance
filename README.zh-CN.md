@@ -15,7 +15,7 @@
 
 和家人一起记账，按成员查看收支，单独追踪理财持仓。每个实例供一个家庭使用，账本保存在自己管理的 SQLite 数据库里。桌面和手机都可以用浏览器访问。
 
-[![日账 · 家庭理财版财务总览，展示收支结余、支出分类与理财配置](./docs/screenshots/overview.png)](https://jeddygong.github.io/family-finance/)
+[![v1.4.0 财务总览，展示总资产、持仓、支出构成和净资产趋势](./docs/screenshots/overview-zh-CN.png)](https://jeddygong.github.io/family-finance/)
 
 **[试记一笔](https://jeddygong.github.io/family-finance/#/ledger)**，然后到[月报](https://jeddygong.github.io/family-finance/#/month)查看支出占比。演示和截图均使用虚构数据。试玩修改仅保留在当前页面，刷新后重置，请勿输入真实账单或密码。
 
@@ -44,6 +44,18 @@
 <img src="./docs/screenshots/mobile.png" alt="在手机上快速记账并查看当天明细" width="320">
 
 </details>
+
+## v1.4.0 · 资金账户与净资产
+
+升级前，请先[备份并核验数据库](#备份更新与恢复)。启动时自动迁移 v1.0 至 v1.3 的数据。原有收支和 CSV 导入记录继续计入报表，默认不关联账户，也不改变账户余额。
+
+1. 在侧栏或手机总览打开「资金账户」，录入银行存款、现金、电子钱包和其他资产的期初日期与余额。信用卡和贷款按正数填写欠款。已经在理财持仓中记录的金额要从账户余额中扣除，避免重复计算。
+2. 新增收入或支出时必须选择关联账户，保存后同步增减余额。账户间调拨、信用卡还款请用「转账」。转账和余额调整不计入收支。买入或赎回理财后，请单独调整资金账户余额。
+3. 总资产包含可用资金、其他资产及理财持仓市值，负余额计入负债。总资产扣除负债后得到净资产。趋势图展示各月末和本月截至今天的余额，补记、修改或撤销旧账后会重新计算。
+
+按成员筛选时，资产和持仓按持有人统计，收支按记账人统计。家庭成员可查看全部账户、管理自己的账户，管理员可管理所有账户。余额归零后可归档，历史明细保留。需要修改关联账单时，请先重新启用账户。
+
+「导出报表」支持导出家庭或所选成员的财务摘要。原收支 CSV 格式保持不变，完整保留账户余额、转账和收支关联需备份 SQLite 数据库。
 
 ## 国际化设置
 
@@ -102,20 +114,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.3.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.4.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.3.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.4.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.3.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.3.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.4.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.4.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.3.0-linux-amd64.tar.gz
+docker load -i family-finance-1.4.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -176,7 +188,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0、v1.1.0 或 v1.2.0 升级到 v1.3.0 时，保留原有金额、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。[每日行情](#每日行情)默认关闭，管理员可按需启用。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.0.0、v1.1.0、v1.2.0 或 v1.3.0 升级到 v1.4.0 时，保留原有金额、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。
