@@ -5,6 +5,7 @@ import {
   MAX_HOLDING_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   MESSAGES,
+  isUsdCnyRate,
   formatISODate,
   unitValueCents,
   validateHoldingDraft,
@@ -14,7 +15,7 @@ import {
 import { ApiError, mapFieldErrors } from '../../api/client';
 import { createHolding } from '../../api/holdings';
 import { useI18n } from '../../i18n';
-import { demoAwareLabel, institutionLabel, localizeMessage } from '../../i18n/domain';
+import { demoAwareLabel, institutionLabel, localizeMessage, unitLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -25,6 +26,8 @@ import HoldingTypeSelect from './HoldingTypeSelect.vue';
 import InstitutionCreateForm from './InstitutionCreateForm.vue';
 import InvestmentFundingFields from './InvestmentFundingFields.vue';
 import ValuationMethod from './ValuationMethod.vue';
+import UsdAmountField from './UsdAmountField.vue';
+import UsdRateField from './UsdRateField.vue';
 
 defineProps<{ modal?: boolean }>();
 const emit = defineEmits<{ saved: [id: string]; cancel: [] }>();
@@ -40,6 +43,7 @@ const errorSummary = ref('');
 const errors = ref<FieldError[]>([]);
 const fields = computed(() => mapFieldErrors(errors.value));
 const unitsMode = ref(false);
+const instrument = ref<InstanceType<typeof HoldingInstrumentFields>>();
 const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
 const mutationId = crypto.randomUUID();
 const form = reactive({
@@ -57,6 +61,21 @@ const form = reactive({
   initialValuation: '',
   note: '',
 });
+const usd = computed(() => form.type === 'usd_wealth');
+const usdCnyRate = ref('');
+const valuationRate = ref('');
+const separateRate = computed(() => usd.value && form.firstBoughtOn < auth.today && !!form.initialValuation.trim());
+const ratesValid = computed(() => !usd.value || (isUsdCnyRate(usdCnyRate.value) &&
+  (!separateRate.value || !valuationRate.value || isUsdCnyRate(valuationRate.value))));
+const canSave = computed(() => ratesValid.value && funding.value?.canSave);
+// Never reinterpret an amount already typed in a different currency.
+let alternateAmount = '';
+let alternateValue = '';
+watch(usd, () => {
+  [form.initialAmount, alternateAmount] = [alternateAmount, form.initialAmount];
+  [form.initialValuation, alternateValue] = [alternateValue, form.initialValuation];
+  resetErrors();
+});
 const marketValue = computed(() =>
   unitValueCents(form.initialQuantity.trim(), form.initialUnitPrice.trim(), currencyCode.value),
 );
@@ -64,7 +83,7 @@ const ownerName = computed(() => dict.activeMembers.find(member => member.id ===
 
 function fieldError(key: string) {
   const error = fields.value[key];
-  return error ? localizeMessage(error) : undefined;
+  return error ? localizeMessage(error, form.type) : undefined;
 }
 
 function resetErrors() {
@@ -73,6 +92,17 @@ function resetErrors() {
 }
 
 watch(unitsMode, resetErrors);
+
+// A draft weight in grams must never become a share count when switching products.
+let alternateUnits = { enabled: true, quantity: '', price: '' };
+watch(() => form.type === 'gold', () => {
+  const current = { enabled: unitsMode.value, quantity: form.initialQuantity, price: form.initialUnitPrice };
+  unitsMode.value = alternateUnits.enabled && (current.enabled || !form.initialValuation.trim());
+  form.initialQuantity = alternateUnits.quantity;
+  form.initialUnitPrice = alternateUnits.price;
+  alternateUnits = current;
+  resetErrors();
+});
 
 onMounted(async () => {
   try {
@@ -90,17 +120,20 @@ onMounted(async () => {
 });
 
 async function handleSubmit() {
-  if (submitting.value || loading.value || !funding.value?.canSave) return;
+  if (submitting.value || loading.value || !funding.value?.canSave || !ratesValid.value) return;
   resetErrors();
+  const byUnit = !usd.value && unitsMode.value;
   const draft = {
     ...form,
     ...funding.value.payload,
     name: form.name.trim(),
     symbol: form.symbol.trim(),
     exchange: form.exchange.trim(),
-    initialValuation: unitsMode.value ? '' : form.initialValuation.trim(),
-    initialQuantity: unitsMode.value ? form.initialQuantity.trim() : '',
-    initialUnitPrice: unitsMode.value ? form.initialUnitPrice.trim() : '',
+    initialValuation: byUnit ? '' : form.initialValuation.trim(),
+    initialQuantity: byUnit ? form.initialQuantity.trim() : '',
+    initialUnitPrice: byUnit ? form.initialUnitPrice.trim() : '',
+    usdCnyRate: usd.value ? usdCnyRate.value.trim() : undefined,
+    valuationUsdCnyRate: separateRate.value ? valuationRate.value.trim() || undefined : undefined,
     note: form.note.trim(),
   };
   errors.value = validateHoldingDraft(draft, {
@@ -109,8 +142,8 @@ async function handleSubmit() {
     institutionIds: new Set(dict.institutions.map((item) => item.id)),
     memberIds: new Set(dict.activeMembers.map((item) => item.id)),
   });
-  if (unitsMode.value && !draft.initialQuantity && !fields.value['initial-quantity']) {
-    errors.value.push({ field: 'initial-quantity', message: t('position.quantityRequired') });
+  if (byUnit && !draft.initialQuantity && !fields.value['initial-quantity']) {
+    errors.value.push({ field: 'initial-quantity', message: form.type === 'gold' ? MESSAGES.quantityRequired : t('position.quantityRequired') });
   }
   if (errors.value.length) return;
 
@@ -148,7 +181,7 @@ async function handleSubmit() {
     @created="form.institutionId = $event"
   />
   <div v-else class="stack-md">
-    <FieldErrors :summary="errorSummary" :errors="errors" />
+    <FieldErrors :summary="errorSummary" :errors="errors" :holding-type="form.type" />
     <el-form class="create-form" label-position="top" :disabled="submitting" @submit.prevent="handleSubmit">
       <div class="form-grid form-grid-2">
         <el-form-item :label="t('holdingCreate.typeLabel')">
@@ -170,16 +203,18 @@ async function handleSubmit() {
         <el-input
           v-model="form.name"
           :maxlength="MAX_HOLDING_NAME_LENGTH"
-          :placeholder="t('holdingCreate.namePlaceholder')"
+          :placeholder="t(usd ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
           show-word-limit
           clearable
         />
       </el-form-item>
 
       <HoldingInstrumentFields
+        ref="instrument"
         v-model:symbol="form.symbol"
         v-model:exchange="form.exchange"
         :type="form.type"
+        :has-units="unitsMode && !!form.initialQuantity.trim()"
       />
 
       <div class="form-grid form-grid-2">
@@ -225,7 +260,25 @@ async function handleSubmit() {
         />
       </el-form-item>
 
-      <div class="form-grid form-grid-2">
+      <template v-if="usd">
+        <UsdRateField v-model="usdCnyRate" :past="form.firstBoughtOn < auth.today" />
+        <UsdAmountField
+          v-model="form.initialAmount"
+          :rate="usdCnyRate"
+          :label="t('holdingCreate.initialAmountLabel', { currency: 'USD' })"
+          :error="fieldError('initial-amount')"
+          required
+        />
+        <UsdAmountField
+          v-model="form.initialValuation"
+          :rate="separateRate && valuationRate ? valuationRate : usdCnyRate"
+          :label="t('usd.amount')"
+          :placeholder="t('usd.amountHint')"
+          :error="fieldError('initial-valuation')"
+        />
+        <UsdRateField v-if="separateRate" v-model="valuationRate" optional />
+      </template>
+      <div v-else class="form-grid form-grid-2">
         <el-form-item
           :label="t('holdingCreate.initialAmountLabel')"
           required
@@ -240,22 +293,22 @@ async function handleSubmit() {
             <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
           </el-input>
         </el-form-item>
-        <ValuationMethod v-model="unitsMode" />
+        <ValuationMethod v-model="unitsMode" :type="form.type" />
       </div>
 
       <el-button
-        v-if="form.symbol.trim() && !unitsMode && !form.initialValuation.trim()"
+        v-if="instrument?.suggestUnits && !unitsMode && !form.initialValuation.trim()"
         class="units-prompt"
         link
         type="primary"
         @click="unitsMode = true"
       >
-        {{ t('quotes.unitPrompt') }}
+        {{ t(form.type === 'gold' ? 'gold.unitPrompt' : 'quotes.unitPrompt') }}
       </el-button>
-      <template v-if="unitsMode">
+      <template v-if="!usd && unitsMode">
         <div class="form-grid form-grid-2">
           <el-form-item
-            :label="t('position.firstQuantity')"
+            :label="unitLabel(form.type, 'firstQuantity')"
             required
             :error="fieldError('initial-quantity')"
           >
@@ -266,7 +319,10 @@ async function handleSubmit() {
               class="mono"
             />
           </el-form-item>
-          <el-form-item :label="t('position.unitPrice')" :error="fieldError('initial-unit-price')">
+          <el-form-item
+            :label="unitLabel(form.type, 'unitPrice')"
+            :error="fieldError('initial-unit-price')"
+          >
             <el-input
               v-model="form.initialUnitPrice"
               inputmode="decimal"
@@ -285,7 +341,7 @@ async function handleSubmit() {
         </div>
       </template>
       <el-form-item
-        v-else
+        v-else-if="!usd"
         :label="t('holdingCreate.initialValLabel')"
         :error="fieldError('initial-valuation')"
       >
@@ -302,6 +358,7 @@ async function handleSubmit() {
       <InvestmentFundingFields
         ref="funding"
         type="buy_initial"
+        :usd-cny-rate="usd ? usdCnyRate : undefined"
         :amount="form.initialAmount"
         :date="form.firstBoughtOn"
         :owner-user-id="form.ownerUserId"
@@ -325,7 +382,7 @@ async function handleSubmit() {
         </span>
         <div class="row-wrap">
           <el-button @click="emit('cancel')">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!funding?.canSave">
+          <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSave">
             {{ t('holdingCreate.confirmAdd') }}
           </el-button>
         </div>
@@ -336,7 +393,7 @@ async function handleSubmit() {
         size="large"
         native-type="submit"
         :loading="submitting"
-        :disabled="!funding?.canSave"
+        :disabled="!canSave"
         class="btn-block"
       >
         <CheckCircle2 :size="16" :stroke-width="2" style="margin-right: 4px" />

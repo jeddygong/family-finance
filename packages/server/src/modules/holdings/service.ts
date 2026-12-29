@@ -14,6 +14,7 @@ import {
   isIsoDate,
   normalizeAmountText,
   replayHoldingEvents,
+  settlementAmounts,
   sortHoldingEventsNewestFirst,
   sumActiveHoldingsOverview,
   toCents,
@@ -26,6 +27,7 @@ import {
   validateNote,
   validateResultingEventSequence,
   validateValuationAmount,
+  validInstrumentField,
   type CurrencyCode,
   type FieldError,
   type HoldingComputedSummary,
@@ -63,7 +65,6 @@ const institutionBodySchema = zod.object({
   name: institutionNameSchema,
 });
 
-const validInstrumentField = (value: string) => !hasControlChars(value) && countChars(value) <= 32;
 const symbolSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidSymbol);
 const exchangeSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidExchange);
 
@@ -71,7 +72,9 @@ const exchangeSchema = zod.string().trim().refine(validInstrumentField, MESSAGES
 const decimalInputSchema = zod.string().trim().max(64).nullable()
   .transform((value) => value || null).optional();
 
+const rateSchema = zod.string({ invalid_type_error: MESSAGES.usdRateInvalid }).trim().max(21, MESSAGES.usdRateInvalid).optional();
 const fundingFields = {
+  usdCnyRate: rateSchema,
   accountId: zod.string().trim().min(1, MESSAGES.accountRequired).nullable().optional(),
   funding: zod.enum(['account', 'historical']).optional(),
   fee: amountInputSchema.optional(),
@@ -79,6 +82,7 @@ const fundingFields = {
 };
 
 const createHoldingSchema = zod.object({
+  valuationUsdCnyRate: rateSchema,
   defaultAccountId: fundingFields.accountId,
   ...fundingFields,
   id: zod.string().uuid({ message: '记录编号格式不正确' }).optional(),
@@ -140,6 +144,7 @@ const updateHoldingEventSchema = zod.object({
 const batchValuationsSchema = zod.object({
   occurredOn: zod.string().trim(),
   items: zod.array(zod.object({
+    usdCnyRate: rateSchema,
     holdingId: zod.string().trim().min(1),
     version: zod.number().int().positive(),
     amount: amountInputSchema.optional().default(''),
@@ -228,6 +233,9 @@ function enrichHoldingEvent(
     feeCents: event.feeCents ?? 0,
     reinvest: event.reinvest ?? false,
     amountCents: event.amountCents,
+    usdAmountCents: event.usdAmountCents ?? null,
+    usdFeeCents: event.usdFeeCents ?? null,
+    usdCnyRate: event.usdCnyRate ?? null,
     quantity: event.quantity ?? null,
     unitPrice: event.unitPrice ?? null,
     provider: event.provider ?? null,
@@ -575,14 +583,15 @@ function assertEventRetry(
   const amountMatches = input.unitPrice
     ? !input.amount.trim()
     : !validateValuationAmount(input.amount, family.currency)
-      && toCents(normalizeAmountText(input.amount)) === saved.amountCents;
+      && toCents(normalizeAmountText(input.amount)) === (saved.usdAmountCents ?? saved.amountCents);
   if (
     input.type !== saved.type || date !== saved.occurredOn || !amountMatches ||
     (input.accountId ?? null) !== saved.accountId ||
     (input.funding && input.funding !== funding) ||
     (input.reinvest ?? false) !== saved.reinvest ||
     validateInvestmentFee(input.fee, family.currency) ||
-    toCents(normalizeAmountText(input.fee)) !== saved.feeCents ||
+    toCents(normalizeAmountText(input.fee)) !== (saved.usdFeeCents ?? saved.feeCents) ||
+    decimalKey(input.usdCnyRate) !== decimalKey(saved.usdCnyRate) ||
     decimalKey(input.quantity) !== decimalKey(saved.quantity) ||
     decimalKey(input.unitPrice) !== decimalKey(saved.unitPrice)
   ) throw new ConflictError(retryConflict);
@@ -615,6 +624,7 @@ function assertHoldingRetry(
   if (input.initialUnitPrice || input.initialValuation?.trim()) {
     assertEventRetry(valuation, {
       type: 'valuation', amount: input.initialValuation ?? '', unitPrice: input.initialUnitPrice,
+      usdCnyRate: input.valuationUsdCnyRate ?? input.usdCnyRate,
     }, family);
   } else if (valuation) {
     throw new ConflictError(retryConflict);
@@ -655,6 +665,8 @@ export function createHolding(
 
     const draft = {
       fee: parsed.fee,
+      usdCnyRate: parsed.usdCnyRate,
+      valuationUsdCnyRate: parsed.valuationUsdCnyRate,
       reinvest: parsed.reinvest,
       name: parsed.name,
       symbol: parsed.symbol,
@@ -721,7 +733,7 @@ export function createHolding(
         type: 'buy_initial',
         ...funding,
         quantity: parsed.initialQuantity,
-        amountCents: toCents(normalizeAmountText(draft.initialAmount)),
+        ...settlementAmounts(draft.initialAmount, draft.fee, draft.usdCnyRate),
         occurredOn: draft.firstBoughtOn,
         seq: 1,
         createdBy: authContext.user.id,
@@ -740,6 +752,7 @@ export function createHolding(
           draft: {
             type: 'valuation',
             amount: draft.initialValuation,
+            usdCnyRate: draft.valuationUsdCnyRate ?? draft.usdCnyRate,
             unitPrice: draft.initialUnitPrice || null,
             occurredOn: today,
           },
@@ -796,6 +809,9 @@ export function updateHolding(
     const nextName = (parsed.name !== undefined ? parsed.name : existing.name).trim();
     const nextInstitutionId = parsed.institutionId ?? existing.institutionId;
     const nextType = parsed.type ?? existing.type;
+    if ((nextType === 'usd_wealth') !== (existing.type === 'usd_wealth')) {
+      throw new ValidationError(MESSAGES.usdTypeLocked);
+    }
     const nextOwnerUserId = parsed.ownerUserId ?? existing.ownerUserId;
     const rawMaturity =
       parsed.maturityOn !== undefined ? (parsed.maturityOn ?? '') : (existing.maturityOn ?? '');
@@ -1029,7 +1045,7 @@ export function appendHoldingEvent(
     id: options.id ?? randomUUID(),
     holdingId: holding.id,
     type: draft.type,
-    amountCents: draft.unitPrice ? 0 : toCents(normalizeAmountText(draft.amount)),
+    ...settlementAmounts(draft.amount, draft.fee, draft.usdCnyRate),
     quantity: draft.quantity ?? null,
     unitPrice: draft.unitPrice ?? null,
     provider: options.provider ?? null,
@@ -1073,7 +1089,7 @@ export function createBatchValuations(
         appendHoldingEvent(tx, {
           holding,
           activeEvents: holdingsRepo.listActiveHoldingEvents(tx, holding.id),
-          draft: { type: 'valuation', occurredOn, amount: item.amount, unitPrice: item.unitPrice },
+          draft: { type: 'valuation', occurredOn, amount: item.amount, unitPrice: item.unitPrice, usdCnyRate: item.usdCnyRate },
           currency: family.currency,
           today,
           actor: authContext.user,
@@ -1207,11 +1223,14 @@ export function updateHoldingEvent(
       ? parsed.quantity
       : useTotal ? null : target.quantity;
     const nextAmount = parsed.amount ??
-      (unitPrice || target.unitPrice ? '' : centsToDecimalString(target.amountCents, family.currency));
+      (unitPrice || target.unitPrice ? '' : centsToDecimalString(target.usdAmountCents ?? target.amountCents, family.currency));
+    const nextFee = parsed.fee ?? centsToDecimalString(target.usdFeeCents ?? target.feeCents, family.currency);
+    const usdCnyRate = parsed.usdCnyRate ?? target.usdCnyRate ?? undefined;
 
     const errors = validateEditHoldingEvent({
       holding,
-      fee: parsed.fee,
+      fee: nextFee,
+      usdCnyRate,
       reinvest: parsed.reinvest,
       currency: family.currency,
       existingEvents: activeEvents,
@@ -1229,7 +1248,7 @@ export function updateHoldingEvent(
       ...target,
       ...resolveFunding(target.type, parsed, target),
       occurredOn: nextOccurredOn,
-      amountCents: unitPrice ? 0 : toCents(normalizeAmountText(nextAmount)),
+      ...settlementAmounts(nextAmount, nextFee, usdCnyRate),
       quantity,
       unitPrice,
     };
@@ -1244,6 +1263,9 @@ export function updateHoldingEvent(
       accountId: candidate.accountId,
       reinvest: candidate.reinvest,
       feeCents: candidate.feeCents,
+      usdAmountCents: candidate.usdAmountCents,
+      usdFeeCents: candidate.usdFeeCents,
+      usdCnyRate: candidate.usdCnyRate,
       amountCents: amounts.get(eventId)!,
       quantity,
       unitPrice,

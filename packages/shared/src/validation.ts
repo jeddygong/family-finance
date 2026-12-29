@@ -27,6 +27,7 @@ import {
 import { isIsoDate, isValidTimeZone, minRecordDate } from './date';
 import { currencyFractionDigits, normalizeAmountText, toCents } from './money';
 import { decimalUnits, unitValueCents } from './valuation';
+import { validateSettlement } from './usd';
 import type {
   CategoryRecord,
   FieldError,
@@ -41,6 +42,11 @@ export function countChars(text: string): number {
 
 function hasControlChars(text: string): boolean {
   return /[\u0000-\u001F]/.test(text);
+}
+
+export function validInstrumentField(raw: string): boolean {
+  const value = raw.trim();
+  return !hasControlChars(value) && countChars(value) <= 32;
 }
 
 export function typeLabel(type: TransactionType): '收入' | '支出' {
@@ -191,9 +197,11 @@ export function validateHoldingDraft(
 ): FieldError[] {
   const errors: FieldError[] = [];
   const trimmedName = String(draft.name ?? '').trim();
+  if (draft.valuationUsdCnyRate !== undefined && (!draft.initialValuation?.trim() || draft.type !== 'usd_wealth')) {
+    errors.push({ field: 'usdCnyRate', message: MESSAGES.usdRateUnexpected });
+  }
   for (const field of ['symbol', 'exchange'] as const) {
-    const value = draft[field]?.trim() ?? '';
-    if (hasControlChars(value) || countChars(value) > 32) {
+    if (!validInstrumentField(draft[field] ?? '')) {
       errors.push({ field, message: field === 'symbol' ? MESSAGES.invalidSymbol : MESSAGES.invalidExchange });
     }
   }
@@ -262,6 +270,17 @@ export function validateHoldingDraft(
     errors.push({ field: 'note', message: noteError });
   }
 
+  if (!errors.length) {
+    const currency = context.currency ?? DEFAULT_CURRENCY;
+    errors.push(...validateSettlement(draft.type, currency, draft.usdCnyRate, {
+      amount: draft.initialAmount, fee: draft.fee, quantity: draft.initialQuantity, unitPrice: draft.initialUnitPrice,
+    }));
+    if (draft.initialValuation?.trim()) {
+      errors.push(...validateSettlement(draft.type, currency, draft.valuationUsdCnyRate ?? draft.usdCnyRate, {
+        amount: draft.initialValuation,
+      }));
+    }
+  }
   return errors;
 }
 

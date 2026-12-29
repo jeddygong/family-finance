@@ -59,6 +59,17 @@
   width: 100%;
 }
 
+/* Element Plus defaults to a 322px calendar plus the popover border. */
+@media (max-width: 344px) {
+  .el-picker-panel.el-date-picker:not(.has-sidebar) {
+    max-width: calc(100vw - 22px);
+  }
+  .el-date-picker:not(.has-sidebar) .el-picker-panel__content {
+    width: auto;
+    margin-inline: 8px;
+  }
+}
+
 /* Cards */
 .el-card {
   border-radius: var(--radius-card-lg) !important;

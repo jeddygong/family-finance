@@ -45,9 +45,9 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 </details>
 
-## Investments and accounts in v1.5.1
+## Investments and accounts
 
-[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.5.0 databases automatically. An existing holding gets a default account only if its first purchase recorded a payment account. Balances, fees, adjustments and actual transactions are preserved. Unlinked ledger entries and CSV imports still count toward income and expenses only.
+[Back up your database](#back-up) before upgrading. Startup migrates v1.0–v1.5.1 databases automatically. An existing holding gets a default account only if its first purchase recorded a payment account. Balances, fees, adjustments and actual transactions are preserved. Unlinked ledger entries and CSV imports still count toward income and expenses only.
 
 1. Open **Accounts** from the sidebar or the mobile overview. Enter a balance and its start date for each bank account, wallet, cash balance or other asset. Enter credit card and loan balances as positive amounts owed. Exclude any money already tracked in Holdings.
 2. Each new income or expense entry requires an account. Saving the entry updates its balance. Use **Transfer** to move money or pay a credit card bill. Transfers and adjustments stay out of spending reports.
@@ -64,13 +64,23 @@ Member filters use the owner for accounts and holdings, and the person who recor
 
 Use **Export report** for a summary of the selected member or household. The original ledger CSV format is unchanged. A full SQLite backup preserves balances, transfers and account links.
 
+## Bank wealth products, USD investments, gold and exchanges in v1.5.2
+
+- Choose **Bank Wealth Product** and use **Update** to enter the total value, or record the units and unit price manually. The optional product code is for your records. Neither built-in nor custom price feeds receive it.
+- The holdings list shows **Daily gain** and the daily return when today’s and yesterday’s values are available. The first purchase sets the baseline. A dash means the daily gain is unavailable. Changes across multiple days still count toward cumulative gain.
+- In a CNY household, choose **USD Investment** to enter principal, current value, fees and later transactions in USD. Review the CNY equivalent next to each amount. A new purchase debits the CNY principal and fee, each rounded to the nearest fen. An existing holding does not move cash. For a past purchase you can set a separate rate for today's valuation.
+- USD forms request the latest [ECB daily reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) via the server, without sending ledger data. The displayed rate is CNY per USD. Enter the bank's actual rate to reconcile a trade or when offline. Each transaction keeps its original USD amounts and rate. Subsequent valuations reprice the USD balance without rewriting earlier account activity.
+- Choose **Gold** for physical gold or a gold savings plan. Record the weight in grams and the current price per gram in the household currency, or enter a total value. For later valuations, update just the price per gram. Built-in feeds do not quote gold. Only use a custom feed that returns a price per gram. Changing a holding’s type does not convert historical quantities. Keep gold ETFs under **ETF**.
+- For stocks, ETFs and funds, search for the exchange by name or code, enter a custom code, or leave it blank. Suggestions prioritize your household currency. For supported mainland China instruments, use `SH` or `SZ` for listings and `CN` for OTC funds, or leave the market blank. For US stocks, examples include `NASDAQ` and `NYSE`. Suggestions do not guarantee price coverage.
+- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.5.1 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
+
 ## International settings
 
 - **Currency** — Choose one of 35 currencies for all transactions and holdings. **This choice is permanent.** CSV imports use the household currency without conversion. Convert any foreign amounts before importing. Use whole amounts for JPY, KRW, and VND.
 - **Language and time zone** — Switch between English (default) and Simplified Chinese independently of currency. Setup suggests the browser’s time zone. An admin can change the household time zone later in Settings.
 - **CSV** — Export headers and transaction types in the current interface language. Import either language with 7 or 8 columns. Category names, notes and member nicknames retain their original text.
 - **Institutions** — The list starts empty by default. Choose a preset for mainland China, the US, the UK, Hong Kong, or Taiwan, or add banks and brokers as an admin in **Settings → Institutions**.
-- **Holdings** — Enter market values manually for cash and savings, fixed deposits, money market funds, mutual funds, stocks, ETFs, bonds, and other assets. Automatic prices are optional. Each member can choose red or green for gains in **Settings → Display Preferences**.
+- **Holdings** — Enter market values manually for cash and savings, fixed deposits, bank wealth products, money market funds, mutual funds, stocks, ETFs, gold, bonds, and other assets. Automatic prices are optional. Each member can choose red or green for gains in **Settings → Display Preferences**.
 
 ## Valuations and returns
 
@@ -92,7 +102,7 @@ For example, with a previous value of 1,000, a purchase of 200 and a closing val
 All providers start off, including after an upgrade. Setup needs no API key. The public demo uses fictional prices and makes no external quote requests.
 
 1. An administrator opens **Settings → Market Data**, enables a source and tests it. Check that your account permits the intended use, including display to other household members. Testing uses a sample symbol and costs one request. A successful test does not guarantee access to every instrument.
-2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. There is no FX conversion.
+2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. Market data providers must quote in the household currency.
 3. Select **Refresh prices** in Holdings or refresh one position in its details. Members can refresh positions they can edit. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
 
 | Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
@@ -103,7 +113,7 @@ All providers start off, including after an upgrade. Setup needs no API key. The
 | [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | Unofficial, no key. Requires prior permission for automated access. Use the Yahoo ticker, including its exchange suffix where applicable. | 10 / 200 |
 | Custom | Operator-configured HTTPS service. Optional bearer token. | 20 / 800 |
 
-China and global settings are independent. The China switch controls matching fund codes. Global providers cover supported stocks, ETFs and funds. A custom provider can also handle other coded assets. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
+China and global settings are independent. The China switch controls matching fund codes. Global providers cover supported stocks, ETFs and funds. A custom provider can also quote other coded assets such as gold. Bank wealth products and USD investments always use manual valuations. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
 
 The server reuses successful requests for 15 minutes and counts failures toward the quota. It can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
 
@@ -121,20 +131,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.5.1 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.5.2 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.2/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.1/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.2/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.5.1`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.1). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.5.2`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.2). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.1-linux-amd64.tar.gz
+docker load -i family-finance-1.5.2-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -199,7 +209,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.1 from v1.0 through v1.5.0 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.2 from v1.0 through v1.5.1 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

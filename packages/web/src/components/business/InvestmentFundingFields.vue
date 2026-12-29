@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n';
 import { demoAwareLabel, localizeMessage } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import InvestmentAccountField from './InvestmentAccountField.vue';
+import UsdAmountField from './UsdAmountField.vue';
 import {
   fundingPayload, fundingPreview, initialFundingMode, type HoldingAccount,
 } from '../../views/holdings/investmentForm';
@@ -13,6 +14,7 @@ import {
 const props = defineProps<{
   type: HoldingEventType;
   amount: string;
+  usdCnyRate?: string;
   date: string;
   ownerUserId: string;
   ownerName: string;
@@ -23,7 +25,12 @@ const props = defineProps<{
 const { t } = useI18n();
 const { amountInputMode, amountPlaceholder, currencyCode, currencySymbol, formatMoney, formatSignedProfit } = useMoney();
 const mode = ref(initialFundingMode(props.editing));
-const fee = ref(props.editing?.feeCents ? centsToDecimalString(props.editing.feeCents, currencyCode.value) : '');
+const originalFee = props.editing?.usdFeeCents ?? props.editing?.feeCents;
+const fee = ref(originalFee ? centsToDecimalString(originalFee, currencyCode.value) : '');
+let alternateFee = '';
+watch(() => props.usdCnyRate !== undefined, () => {
+  [fee.value, alternateFee] = [alternateFee, fee.value];
+});
 const initial = computed(() => props.type === 'buy_initial');
 const newHolding = computed(() => initial.value && !props.editing);
 const buying = computed(() => initial.value || props.type === 'buy_more');
@@ -55,7 +62,7 @@ watch(() => props.ownerUserId, () => {
   defaultAccountId.value = null;
 });
 
-const preview = computed(() => fundingPreview(props.type, props.amount, fee.value, currencyCode.value));
+const preview = computed(() => fundingPreview(props.type, props.amount, fee.value, currencyCode.value, props.usdCnyRate));
 const feeError = computed(() => localizeMessage(preview.value.feeError));
 const canSave = computed(() => !feeError.value && (mode.value !== 'account' || !!picker.value?.canSave));
 const payload = computed(() => fundingPayload(
@@ -74,7 +81,7 @@ defineExpose({ canSave, payload, reinvest });
       </span>
     </el-form-item>
 
-    <div class="funding-grid">
+    <div :class="{ 'funding-grid': usdCnyRate === undefined }">
       <InvestmentAccountField
         v-if="mode === 'account' || newHolding"
         ref="picker"
@@ -87,7 +94,14 @@ defineExpose({ canSave, payload, reinvest });
         :new-holding="newHolding"
         @backfill="mode = 'historical'"
       />
-      <el-form-item :label="t('investment.fee')" :error="feeError || undefined">
+      <UsdAmountField
+        v-if="usdCnyRate !== undefined"
+        v-model="fee"
+        :rate="usdCnyRate"
+        :label="t('investment.fee', { currency: 'USD' })"
+        :error="feeError || undefined"
+      />
+      <el-form-item v-else :label="t('investment.fee')" :error="feeError || undefined">
         <el-input v-model="fee" :inputmode="amountInputMode" :placeholder="amountPlaceholder" class="mono">
           <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
         </el-input>

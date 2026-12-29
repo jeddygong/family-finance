@@ -2,6 +2,25 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.2 — 2026-12-29
+
+### Bank wealth products, USD investments, gold and exchange selection
+
+- Record bank wealth products separately from money market funds and fixed deposits. Manually enter the total value or units and unit price. Product codes stay out of all price feeds.
+- CNY households can record USD investments with a dated ECB reference rate or a manually entered rate. The form previews CNY equivalents. Each event stores the original USD amounts and rate alongside the CNY accounting amounts.
+- Track gold by total value or by weight in grams and price per gram. Purchases, sales, valuation history and batch updates show the weight. Gold has its own allocation in the holdings chart.
+- Compare daily and cumulative gains and returns for each holding on desktop and mobile. A dash distinguishes missing daily data from a confirmed zero gain.
+- Search optional markets by name or code when adding or editing stocks, ETFs and funds. Suggestions prioritize the household currency and accept custom codes. The form explains whether a configured source can try a lookup before asking for units.
+- English and Simplified Chinese forms support narrow mobile screens, including the date picker.
+
+**Upgrade** — [Back up the database](https://github.com/jeddygong/family-finance/blob/v1.5.2/README.md#back-up) before starting the new version. The automatic migration supports v1.0 through v1.5.1. Existing classifications, market codes, valuations, account links and transactions are preserved. Use **Edit Info** to reclassify existing bank products.
+
+**API** — Holding creation and updates accept `type: "bank_wealth"` and `type: "gold"`. Create a USD holding with `type: "usd_wealth"` and `usdCnyRate` (CNY per USD, decimal string, up to eight decimal places). Enter amounts and fees in USD on those holdings, including batch valuations. Supply `valuationUsdCnyRate` to override the purchase rate for an initial valuation. The server reports `amountCents` and `feeCents` in CNY, and `usdAmountCents` and `usdFeeCents` in USD. The latest reference rate is available at `GET /api/holdings/usd-cny-rate` in CNY households. For gold, quantities are grams and unit prices are per gram in the household currency. Authenticated members can read `chinaEnabled`, `globalProvider` and `autoSync` from `GET /api/market/capabilities` without access to credentials or admin settings.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.2` supports Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.2/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.2/README.zh-CN.md)
+
 ## v1.5.1 — 2026-12-29
 
 ### Default accounts for holdings

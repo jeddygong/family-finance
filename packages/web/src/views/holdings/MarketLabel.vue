@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import type { HoldingMarketStatus } from '@family-finance/shared';
+import { supportsMarketQuotes, type HoldingMarketStatus, type HoldingType } from '@family-finance/shared';
 import { useI18n } from '../../i18n';
 import { marketLabel } from './marketDisplay';
 
-defineProps<{ market: HoldingMarketStatus; valuationDate: string | null }>();
+defineProps<{ market: HoldingMarketStatus; type: HoldingType; valuationDate: string | null }>();
 const { t } = useI18n();
 </script>
 
 <template>
-  <span class="quote" :class="{ muted: market.mode !== 'ready' }">
-    {{ marketLabel(market) }}
+  <span v-if="supportsMarketQuotes(type)" class="quote" :class="{ muted: market.mode !== 'ready' }">
+    {{ marketLabel(market, type) }}
     <template v-if="market.mode === 'ready'">
       <span v-if="market.quoteDate && market.quoteDate !== valuationDate">
         · {{ t('quotes.priceDate', { date: market.quoteDate }) }}

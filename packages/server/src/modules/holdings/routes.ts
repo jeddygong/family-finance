@@ -1,11 +1,15 @@
+import { MESSAGES } from '@family-finance/shared';
 import type { FastifyInstance } from 'fastify';
+import { AppError, ValidationError } from '../../http/errors';
 import {
   requireAdmin,
   requireAdminPreHandler,
   requireAuth,
   requireAuthPreHandler,
 } from '../../security/auth-hook';
+import { getFamilyOrThrow } from '../common';
 import * as holdingsService from './service';
+import { createUsdRateLookup } from './usd-rate';
 
 export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/institutions', { preHandler: requireAuthPreHandler }, async (request) => {
@@ -60,6 +64,18 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/holdings/performance', { preHandler: requireAuthPreHandler }, async (request) => {
     const auth = requireAuth(request);
     return holdingsService.getHoldingsPerformance(app.dbClient, auth, app.now());
+  });
+
+  const latestUsdRate = createUsdRateLookup();
+  app.get('/api/holdings/usd-cny-rate', { preHandler: requireAuthPreHandler }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const family = getFamilyOrThrow(app.dbClient.db, requireAuth(request).user.familyId);
+    if (family.currency !== 'CNY') throw new ValidationError(MESSAGES.usdCnyOnly);
+    const quote = await latestUsdRate(app.now());
+    if (!quote) {
+      throw new AppError({ statusCode: 503, code: 'INTERNAL_ERROR', message: '暂时无法获取参考汇率，请手动填写汇率' });
+    }
+    return quote;
   });
 
   app.post('/api/holdings/valuations', { preHandler: requireAuthPreHandler }, async (request) => {

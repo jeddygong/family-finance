@@ -1,4 +1,5 @@
 import type {
+  MarketCapabilities,
   MarketSettings,
   MarketSettingsInput,
   MarketSyncResult,
@@ -6,6 +7,10 @@ import type {
   MarketTestResult,
 } from '@family-finance/shared';
 import { apiRequest } from './client';
+
+export function fetchMarketCapabilities(): Promise<MarketCapabilities> {
+  return apiRequest('/api/market/capabilities');
+}
 
 export function fetchMarketSettings(): Promise<MarketSettings> {
   return apiRequest('/api/market/settings');

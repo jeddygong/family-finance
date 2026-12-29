@@ -1,3 +1,5 @@
+import type { MarketCapabilities } from '@family-finance/shared';
+import { readConfig } from './settings';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { parseOrThrow } from '../../http/parse';
@@ -9,6 +11,10 @@ const syncInput = z.object({ holdingId: z.string().trim().min(1).optional() }).s
 export async function marketRoutes(app: FastifyInstance) {
   const admin = { preHandler: requireAdminPreHandler };
   app.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'no-store'); });
+  app.get('/api/market/capabilities', { preHandler: requireAuthPreHandler }, async (request): Promise<MarketCapabilities> => {
+    const { chinaEnabled, globalProvider, autoSync } = readConfig(app.dbClient.db, requireAuth(request).user.familyId);
+    return { chinaEnabled, globalProvider, autoSync };
+  });
   app.get('/api/market/settings', admin, async (request) => {
     const family = getFamilyOrThrow(app.dbClient.db, requireAdmin(request).user.familyId);
     return app.market.settings.get(family, app.now());

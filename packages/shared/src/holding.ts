@@ -1,6 +1,7 @@
 import { DEFAULT_CURRENCY, HOLDING_REMINDER_DAYS, MESSAGES, type CurrencyCode } from './constants';
 import { daysBetween, isIsoDate } from './date';
-import { normalizeAmountText, toCents } from './money';
+import { centsToDecimalString } from './money';
+import { settlementAmounts, validateSettlement } from './usd';
 import type {
   FieldError,
   HoldingComputedSummary,
@@ -41,6 +42,9 @@ export function computeHoldingSummary(
   return {
     status,
     currentMarketCents,
+    ...(replay.usdMarketCents !== null ? {
+      usdMarketCents: replay.usdMarketCents, lastUsdCnyRate: replay.lastUsdCnyRate,
+    } : {}),
     totalBoughtCents,
     totalRedeemedCents,
     totalDividendCents,
@@ -174,6 +178,8 @@ export function validateNewHoldingEvent(options: {
 
   if (errors.length > 0) return errors;
 
+  const fxErrors = validateSettlement(holding.type, options.currency ?? DEFAULT_CURRENCY, draft.usdCnyRate, draft);
+  if (fxErrors.length) return fxErrors;
   const maxSeq = activeEvents.reduce((highest, item) => Math.max(highest, item.seq), 0);
   const simulatedEvent: HoldingEventRecord = {
     id: '__candidate__',
@@ -181,8 +187,7 @@ export function validateNewHoldingEvent(options: {
     type: draft.type,
     quantity: draft.quantity,
     unitPrice: draft.unitPrice,
-    amountCents: toCents(normalizeAmountText(draft.amount)),
-    feeCents: toCents(normalizeAmountText(draft.fee)),
+    ...settlementAmounts(draft.amount, draft.fee, draft.usdCnyRate),
     reinvest: draft.reinvest,
     occurredOn: draft.occurredOn,
     seq: maxSeq + 1,
@@ -213,6 +218,7 @@ export function validateEditHoldingEvent(options: {
   targetEventId: string;
   occurredOn: string;
   amount: string;
+  usdCnyRate?: string;
   fee?: string;
   reinvest?: boolean;
   quantity?: string | null;
@@ -256,6 +262,12 @@ export function validateEditHoldingEvent(options: {
 
   if (errors.length > 0) return errors;
 
+  const rate = options.usdCnyRate ?? target.usdCnyRate ?? undefined;
+  const fee = options.fee ?? centsToDecimalString(target.usdFeeCents ?? target.feeCents ?? 0);
+  const fxErrors = validateSettlement(holding.type, options.currency ?? DEFAULT_CURRENCY, rate, {
+    amount, fee, quantity, unitPrice,
+  });
+  if (fxErrors.length) return fxErrors;
   const updatedHolding =
     target.type === 'buy_initial'
       ? { ...holding, firstBoughtOn: occurredOn }
@@ -268,8 +280,7 @@ export function validateEditHoldingEvent(options: {
           occurredOn,
           quantity,
           unitPrice,
-          amountCents: toCents(normalizeAmountText(amount)),
-          feeCents: options.fee === undefined ? target.feeCents : toCents(normalizeAmountText(options.fee)),
+          ...settlementAmounts(amount, fee, rate),
           reinvest: options.reinvest ?? target.reinvest,
         }
       : event,

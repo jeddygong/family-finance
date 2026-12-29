@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { supportsBuiltInPrices, supportsMarketQuotes } from '@family-finance/shared';
 import { ChartNoAxesCombined, RefreshCw } from 'lucide-vue-next';
 import { ApiError } from '../../api/client';
 import type { EnrichedHolding } from '../../api/holdings';
@@ -16,20 +17,30 @@ const auth = useAuthStore();
 const ui = useUiStore();
 const { t, locale } = useI18n();
 const refreshing = ref(false);
-const linked = computed(() => props.holdings.filter((item) => item.market?.mode === 'ready'));
+const instruments = computed(() => props.holdings.filter(item => supportsMarketQuotes(item.type)));
+const linked = computed(() => instruments.value.filter((item) => item.market?.mode === 'ready'));
 const canRefresh = computed(() => linked.value.some((item) => item.canEdit));
 const issues = computed(() => linked.value.filter((item) => item.market?.error));
 const market = computed(() => props.detail ? props.holdings[0]?.market : undefined);
-const visible = computed(() => props.holdings.some((item) =>
+const visible = computed(() => instruments.value.some((item) =>
   item.market && item.market.mode !== 'settled' &&
-    (item.symbol || (props.detail && item.canEdit && ['stock', 'fund', 'etf'].includes(item.type))),
+    (item.symbol || (props.detail && item.canEdit && supportsBuiltInPrices(item.type))),
+));
+const coded = computed(() => instruments.value.filter(item => item.symbol && item.market?.mode !== 'settled'));
+const manualType = computed(() => coded.value.length > 0 && coded.value.every(item =>
+  !supportsBuiltInPrices(item.type) && item.market?.mode === 'unsupported',
 ));
 const title = computed(() => {
+  if (manualType.value) return t('quotes.manual');
   if (!market.value) return t('quotes.market');
   const name = marketLabel(market.value);
   return market.value.mode === 'ready' ? t('quotes.linked', { provider: name }) : name;
 });
 const hint = computed(() => {
+  if (manualType.value) {
+    if (coded.value.every(item => item.type === 'gold')) return t('gold.manual');
+    return t('quotes.manualOnly');
+  }
   if (linked.value.length) {
     const parts = [t(linked.value[0]?.market?.autoSync ? 'market.daily' : 'quotes.onDemand')];
     if (market.value) {
@@ -37,7 +48,7 @@ const hint = computed(() => {
         ? t('quotes.priceDate', { date: market.value.quoteDate })
         : t('quotes.pending'));
     } else {
-      parts.push(t('quotes.ready', { count: linked.value.length, total: props.holdings.length }));
+      parts.push(t('quotes.ready', { count: linked.value.length, total: instruments.value.length }));
     }
     const latest = linked.value.reduce((time, { market }) =>
       Math.max(time, Date.parse(market?.lastAttemptAt ?? '') || 0), 0);
@@ -49,8 +60,9 @@ const hint = computed(() => {
     }
     return parts.join(' · ');
   }
-  if (props.holdings.some((item) => item.market?.mode === 'missing_units')) return t('quotes.addUnits');
-  if (props.holdings.some((item) => item.market?.mode === 'off')) return t('quotes.enable');
+  const missing = instruments.value.filter((item) => item.market?.mode === 'missing_units');
+  if (missing.length) return t(missing.every(item => item.type === 'gold') ? 'gold.addUnits' : 'quotes.addUnits');
+  if (instruments.value.some((item) => item.market?.mode === 'off')) return t('quotes.enable');
   return t(market.value?.mode === 'manual' ? 'quotes.addCode' : 'quotes.noMatch');
 });
 
@@ -88,7 +100,7 @@ async function refresh() {
         {{ t('quotes.retained') }}
       </span>
     </div>
-    <div v-if="canRefresh || auth.isAdmin" class="actions">
+    <div v-if="canRefresh || (auth.isAdmin && !manualType)" class="actions">
       <RouterLink v-if="auth.isAdmin" to="/settings#market-data">
         {{ t('market.title') }}
       </RouterLink>

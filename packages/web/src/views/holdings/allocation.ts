@@ -4,10 +4,13 @@ import { holdingTypeLabel } from '../../i18n/domain';
 const TYPE_COLORS: Record<HoldingType, string> = {
   demand: '#0051d5',
   fixed: '#069669',
+  bank_wealth: '#4f46e5',
+  usd_wealth: '#167953',
   money_market: '#0891b2',
   fund: '#0b1c30',
   stock: '#7c3aed',
   etf: '#d97706',
+  gold: '#eab308',
   bond: '#be185d',
   other: '#64748b',
 };

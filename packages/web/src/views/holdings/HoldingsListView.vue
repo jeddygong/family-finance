@@ -26,6 +26,8 @@ import {
   type HoldingInstitutionGroup,
 } from '../../api/holdings';
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
+import HoldingGain from './HoldingGain.vue';
+import { useHoldingRefresh } from './useHoldingRefresh';
 import MarketLabel from './MarketLabel.vue';
 import MarketSummary from './MarketSummary.vue';
 import PerformancePanel from './PerformancePanel.vue';
@@ -50,7 +52,9 @@ const modals = useModalsStore();
 const { t } = useI18n();
 const {
   formatMoney,
+  formatUsd,
   formatSignedProfit,
+  formatRate,
   currencySymbol,
 } = useMoney();
 
@@ -84,7 +88,7 @@ const totalBoughtActiveCents = computed(() =>
 const overallYieldPct = computed(() => {
   if (totalBoughtActiveCents.value <= 0) return null;
   const pct = (totals.value.totalGainCents / totalBoughtActiveCents.value) * 100;
-  return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+  return formatRate(pct);
 });
 
 const attentionCount = computed(
@@ -129,11 +133,17 @@ function holdingPositionRatio(item: EnrichedHolding): number {
   );
 }
 
-function holdingYieldPct(item: EnrichedHolding): string {
-  const pct = item.summary.cumulativeReturnPct;
-  if (pct == null) return '—';
-  return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-}
+const gainColumns = [
+  { label: 'performance.daily', cents: 'dailyGainCents', rate: 'dailyReturnPct' },
+  { label: 'holdings.colGain', cents: 'cumulativeGainCents', rate: 'cumulativeReturnPct' },
+] as const;
+
+const dailyHint = computed(() =>
+  filteredHoldings.value.some(({ summary }) =>
+    summary.status === 'active' && summary.dailyGainCents == null)
+    ? t('performance.dailyMissing', { date: auth.today })
+    : '',
+);
 
 function institutionSharePct(group: HoldingInstitutionGroup): number {
   if (totals.value.totalMarketCents <= 0) return 0;
@@ -165,18 +175,22 @@ function openQuickEvent(item: EnrichedHolding, type: QuickEvent) {
 }
 
 let request = 0;
-const canPoll = computed(() =>
-  !isDemo && linkedMarket.value?.autoSync === true &&
-  !eventModalOpen.value && !batchOpen.value && !modals.holdingCreateOpen && !modals.transactionOpen,
+const refresh = useHoldingRefresh(
+  () => loading.value || eventModalOpen.value || batchOpen.value,
+  () => linkedMarket.value?.autoSync,
+  () => loadOverview(true),
 );
 async function loadOverview(background = false) {
   const token = ++request;
-  loading.value = true;
-  if (!background) loadError.value = '';
+  if (!background) {
+    loading.value = true;
+    loadError.value = '';
+  }
   try {
     const res = await fetchHoldingsOverview();
-    if (token !== request || (background && (!canPoll.value || document.hidden))) return;
+    if (token !== request || (background && !refresh.available())) return;
     loadError.value = '';
+    refresh.markLoaded();
     auth.setToday(res.today);
     totals.value = res.totals;
     maturingOrOverdue.value = res.attention.maturingOrOverdue;
@@ -194,16 +208,6 @@ async function loadOverview(background = false) {
   }
 }
 
-// Only read the local ledger. The server owns provider requests and their quotas.
-watch(canPoll, (enabled, _previous, onCleanup) => {
-  if (!enabled) return;
-  const timer = window.setInterval(() => {
-    if (!document.hidden && !loading.value) void loadOverview(true);
-  }, 75_000);
-  onCleanup(() => window.clearInterval(timer));
-});
-onBeforeUnmount(() => { request++; });
-
 watch(
   () => modals.holdingsVersion,
   () => {
@@ -211,9 +215,8 @@ watch(
   },
 );
 
-onMounted(() => {
-  void loadOverview();
-});
+onMounted(() => { void loadOverview(); });
+onBeforeUnmount(() => { request++; });
 </script>
 
 <template>
@@ -579,7 +582,7 @@ onMounted(() => {
       </div>
 
       <!-- PC High-Density Element Plus Table -->
-      <el-card shadow="never" class="desktop-only">
+      <el-card shadow="never" class="portfolio-table">
         <div class="stack-md">
           <div class="row-between">
             <div class="row-wrap">
@@ -610,7 +613,7 @@ onMounted(() => {
           />
 
           <el-table v-else :data="filteredHoldings" class="holdings-table">
-            <el-table-column :label="t('holdings.colNameInst')" min-width="175">
+            <el-table-column :label="t('holdings.colNameInst')" min-width="165">
               <template #default="{ row }">
                 <RouterLink :to="`/holdings/${row.id}`" class="table-name-link">
                   <span class="row-wrap">
@@ -618,6 +621,9 @@ onMounted(() => {
                     <el-tag size="small" effect="light" round>
                       {{ holdingTypeLabel(row.type as HoldingType) }}
                     </el-tag>
+                  </span>
+                  <span v-if="row.summary.usdMarketCents != null && !hideAmounts" class="table-sub mono">
+                    {{ formatUsd(row.summary.usdMarketCents) }} × {{ row.summary.lastUsdCnyRate }}
                   </span>
                   <span v-if="row.symbol" class="table-sub mono">
                     {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
@@ -633,13 +639,14 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colMarket')" align="right" width="140">
+            <el-table-column :label="t('holdings.colMarket')" align="right" min-width="110">
               <template #default="{ row }">
                 <AmountText :masked="hideAmounts" :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
+
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colBought')" align="right" width="134">
+            <el-table-column :label="t('holdings.colBought')" align="right" min-width="106">
               <template #default="{ row }">
                 <AmountText :masked="hideAmounts"
                   :cents="row.summary.totalBoughtCents"
@@ -649,16 +656,19 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colGain')" align="right" width="148">
+            <el-table-column
+              v-for="col in gainColumns"
+              :key="col.cents"
+              :label="t(col.label)"
+              align="right"
+              min-width="108"
+            >
               <template #default="{ row }">
-                <div class="gain-cell">
-                  <AmountText :masked="hideAmounts"
-                    :cents="row.summary.cumulativeGainCents"
-                    mode="holding-gain"
-                    class="table-amt"
-                  />
-                  <span class="gain-pct mono">{{ holdingYieldPct(row as EnrichedHolding) }}</span>
-                </div>
+                <HoldingGain
+                  :masked="hideAmounts"
+                  :cents="row.summary[col.cents]"
+                  :rate="row.summary[col.rate]"
+                />
               </template>
             </el-table-column>
 
@@ -679,7 +689,7 @@ onMounted(() => {
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('holdings.colTermUpdate')" width="154">
+            <el-table-column :label="t('holdings.colTermUpdate')" width="148">
               <template #default="{ row }">
                 <div class="stack-xs">
                   <span v-if="row.summary.status === 'settled'" class="mono table-sub">
@@ -696,15 +706,16 @@ onMounted(() => {
                     {{ t('holdings.updatedOn', { date: row.summary.lastValueUpdatedOn }) }}
                   </span>
                   <MarketLabel
-                    v-if="row.market && (row.symbol || linkedMarket) && row.summary.status === 'active'"
+                    v-if="row.market && row.summary.status === 'active'"
                     :market="row.market"
+                    :type="row.type"
                     :valuation-date="row.summary.lastValuationOn"
                   />
                 </div>
               </template>
             </el-table-column>
 
-            <el-table-column :label="t('common.actions')" align="center" width="185" fixed="right">
+            <el-table-column :label="t('common.actions')" align="center" min-width="120">
               <template #default="{ row }">
                 <div class="table-actions">
                   <template v-if="row.canEdit && row.summary.status === 'active'">
@@ -738,11 +749,12 @@ onMounted(() => {
               </template>
             </el-table-column>
           </el-table>
+          <p v-if="dailyHint" class="field-hint">{{ dailyHint }}</p>
         </div>
       </el-card>
 
       <!-- Mobile H5 Holdings Cards -->
-      <section class="mobile-only stack-md">
+      <section class="portfolio-cards stack-md">
         <div class="row-between">
           <div class="row-wrap">
             <h2 class="section-title">{{ t('holdings.h5ListTitle') }}</h2>
@@ -773,11 +785,12 @@ onMounted(() => {
           </el-check-tag>
         </div>
 
+        <p v-if="dailyHint" class="field-hint">{{ dailyHint }}</p>
         <el-card v-if="filteredHoldings.length === 0" shadow="never">
           <el-empty :description="t('holdings.emptyFilter')" :image-size="56" />
         </el-card>
 
-        <div v-else class="stack-md">
+        <div v-else class="stack-md holding-cards">
           <el-card v-for="item in filteredHoldings" :key="item.id" shadow="never">
             <div class="h5-holding-card">
               <div class="row-between">
@@ -814,11 +827,15 @@ onMounted(() => {
               </div>
 
               <MarketLabel
-                v-if="item.market && (item.symbol || linkedMarket) && item.summary.status === 'active'"
+                v-if="item.market && item.summary.status === 'active'"
                 :market="item.market"
+                :type="item.type"
                 :valuation-date="item.summary.lastValuationOn"
               />
 
+              <div v-if="item.summary.usdMarketCents != null && !hideAmounts" class="field-hint mono">
+                {{ formatUsd(item.summary.usdMarketCents) }} × {{ item.summary.lastUsdCnyRate }}
+              </div>
               <div class="mobile-amounts h5-metrics-strip">
                 <div class="stack-xs">
                   <span class="strip-label">{{ t('holdings.colMarket') }}</span>
@@ -836,14 +853,16 @@ onMounted(() => {
                     class="strip-val"
                   />
                 </div>
-                <div class="stack-xs text-right">
-                  <span class="strip-label">{{ t('holdings.colGain') }}</span>
-                  <AmountText :masked="hideAmounts"
-                    :cents="item.summary.cumulativeGainCents"
-                    mode="holding-gain"
-                    class="strip-val"
+                <div v-for="col in gainColumns" :key="col.cents" class="stack-xs">
+                  <span class="strip-label">{{ t(col.label) }}</span>
+                  <HoldingGain
+                    inline
+                    :masked="hideAmounts"
+                    :cents="item.summary[col.cents]"
+                    :rate="item.summary[col.rate]"
                   />
                 </div>
+
               </div>
 
               <div class="row-between h5-card-foot">
@@ -854,7 +873,7 @@ onMounted(() => {
                       : t('holdings.updatedOn', { date: item.summary.lastValueUpdatedOn })
                   }}
                 </span>
-                <div class="row-wrap">
+                <div class="row-wrap h5-actions">
                   <template v-if="item.canEdit && item.summary.status === 'active'">
                     <el-button size="small" plain @click="openQuickEvent(item, 'valuation')">
                       {{ t('holdings.actValuation') }}
@@ -1137,8 +1156,28 @@ onMounted(() => {
   margin-top: 1px;
 }
 
+/* Leave room for the sidebar and all eight columns. */
+@media (min-width: 1280px) {
+  .portfolio-cards {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .portfolio-table {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .holding-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .holdings-table :deep(.cell) {
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 
 .table-name-link {
@@ -1161,6 +1200,8 @@ onMounted(() => {
   color: var(--color-muted);
 }
 
+.h5-actions { margin-left: auto; }
+
 .table-maturity {
   font-size: 12px;
   font-weight: 600;
@@ -1181,18 +1222,6 @@ onMounted(() => {
   color: var(--color-ink-variant);
 }
 
-.gain-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0.1rem;
-}
-
-.gain-pct {
-  font-size: 11px;
-  color: var(--color-muted);
-}
-
 .pos-cell {
   display: inline-flex;
   flex-direction: column-reverse;
@@ -1210,11 +1239,28 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: 0.15rem;
+}
+
+.table-actions :deep(.el-button) {
+  padding-inline: 1px;
 }
 
 .table-actions :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+@media (max-width: 1365px) {
+  .holdings-table :deep(.amount-text) {
+    font-size: 12px;
+    letter-spacing: -0.025em;
+  }
+
+  .table-actions {
+    display: inline-grid;
+    grid-template-columns: repeat(2, auto);
+    column-gap: 0.5rem;
+  }
 }
 
 .attention-item,
@@ -1269,14 +1315,19 @@ onMounted(() => {
 }
 
 .h5-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 0.7rem 0.75rem;
   border-radius: var(--radius-md);
   background: var(--color-canvas);
 }
 
 @media (max-width: 520px) {
+  .h5-metrics-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .h5-metrics-strip > .stack-xs {
-    flex-basis: 100%;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;

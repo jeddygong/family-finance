@@ -117,6 +117,10 @@ export interface HoldingRecord {
 }
 
 export interface HoldingEventRecord {
+  /** Original USD values. amountCents and feeCents always use the household currency. */
+  usdAmountCents?: number | null;
+  usdFeeCents?: number | null;
+  usdCnyRate?: string | null;
   accountId?: string | null;
   feeCents?: number;
   reinvest?: boolean;
@@ -137,6 +141,8 @@ export interface HoldingEventRecord {
 }
 
 export interface HoldingFundingDraft {
+  /** For USD holdings only, amount and fee inputs are USD. */
+  usdCnyRate?: string;
   accountId?: string | null;
   funding?: 'account' | 'historical';
   fee?: string;
@@ -144,6 +150,7 @@ export interface HoldingFundingDraft {
 }
 
 export interface HoldingDraft extends HoldingFundingDraft {
+  valuationUsdCnyRate?: string;
   defaultAccountId?: string | null;
   symbol?: string;
   exchange?: string;
@@ -169,6 +176,8 @@ export interface HoldingEventDraft extends HoldingFundingDraft {
 }
 
 export interface HoldingComputedSummary {
+  usdMarketCents?: number;
+  lastUsdCnyRate?: string;
   quantity: string | null;
   lastUnitPrice: string | null;
   /** Gross distributions, including reinvested dividends. */

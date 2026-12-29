@@ -136,13 +136,17 @@ describe('database layer & schema constraints', () => {
     }
   });
 
-  it.each([0, 1, 2, 3, 4, 5])('upgrades a v1.%i file without losing financial records or user preferences', (minor) => {
+  const releases = [
+    '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview',
+  ];
+  it.each(releases)('upgrades a v%s file without losing financial records or user preferences', (version) => {
+    const migration = releases.indexOf(version);
     const dir = makeTempDir('family-finance-upgrade-');
     const databasePath = path.join(dir, 'ledger.db');
     const migrations = resolveMigrationsFolder();
     const journal = JSON.parse(fs.readFileSync(path.join(migrations, 'meta/_journal.json'), 'utf8'));
-    // Build the original schema using the published migrations and their actual timestamps.
-    const entries = journal.entries.slice(0, minor + 1);
+    // Include the bank wealth and gold previews as well as the published migrations.
+    const entries = journal.entries.slice(0, migration + 1);
     fs.mkdirSync(path.join(dir, 'meta'));
     fs.writeFileSync(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries }));
     for (const { tag } of entries) {
@@ -153,6 +157,9 @@ describe('database layer & schema constraints', () => {
     const records = (client: typeof legacy) => ({
       holdings: client.sqlite.prepare<[], { id: string }>('SELECT * FROM holdings ORDER BY id').all(),
       events: client.sqlite.prepare<[], object>('SELECT * FROM holding_events ORDER BY id').all(),
+      statuses: migration >= 3
+        ? client.db.select().from(marketStatus).orderBy(marketStatus.holdingId).all()
+        : [],
       transactions: client.sqlite.prepare<[], object>('SELECT * FROM transactions ORDER BY id').all(),
     });
     let before: ReturnType<typeof records>;
@@ -175,41 +182,61 @@ describe('database layer & schema constraints', () => {
           ('ev', 'a', 'valuation', 12500, '2026-01-02', 2, 'u', 3, '2026-01-05', '2026-01-02', '2026-01-05'),
           ('eb', 'b', 'buy_initial', 789, '2026-01-01', 1, 'u', 1, NULL, '2026-01-01', '2026-01-01');
       `);
-      if (minor >= 1) {
+      if (migration >= 1) {
         legacy.sqlite.exec(`
           UPDATE families SET currency = 'USD';
           UPDATE user_preferences SET gain_color = 'green-up';
           UPDATE holdings SET type = 'etf' WHERE id = 'a';
         `);
       }
-      if (minor >= 2) {
+      if (migration >= 2) {
         legacy.sqlite.exec(`
           UPDATE holdings SET symbol='IBM', exchange='NYSE' WHERE id='a';
           UPDATE holding_events SET quantity='1.00000001' WHERE id='ea';
           UPDATE holding_events SET unit_price='125' WHERE id='ev';
         `);
       }
-      if (minor >= 3) {
+      if (migration >= 3) {
         legacy.sqlite.exec(`
           UPDATE holding_events SET provider='yahoo' WHERE id='ev';
           INSERT INTO market_settings VALUES ('f', 4, 0, 'yahoo', 1, '{}', '2026-01-02');
           INSERT INTO market_status VALUES ('a', 'NYSE:IBM', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
         `);
       }
-      if (minor >= 4) {
+      if (migration >= 4) {
         legacy.sqlite.exec(`
           INSERT INTO accounts VALUES ('bank','f','Bank','bank','u',50000,'2026-01-01',NULL,3);
           UPDATE transactions SET account_id='bank' WHERE id='t';
           INSERT INTO account_movements VALUES ('adj','f','adjustment',NULL,'bank',200,'2026-01-03','','u','2026-01-03');
         `);
       }
-      if (minor >= 5) {
+      if (migration >= 5) {
         legacy.sqlite.exec(`
           UPDATE holding_events SET account_id='bank', fee_cents=25 WHERE id='ea';
           UPDATE holdings SET deleted_at=NULL WHERE id='b';
           INSERT INTO holding_events (id,holding_id,type,amount_cents,occurred_on,seq,created_by,version,created_at,updated_at,account_id)
             VALUES ('extra','b','buy_more',100,'2026-01-02',2,'u',1,'2026-01-02','2026-01-02','bank');
         `);
+      }
+      if (migration >= 6) {
+        // A paid purchase with its default cleared and a manually linked holding
+        // must keep their distinct settings, including the original type and code.
+        legacy.sqlite.exec(`
+          UPDATE holdings SET type='money_market', symbol='133064A', exchange='Legacy-X', default_account_id='bank' WHERE id='b';
+          INSERT INTO holding_events (id,holding_id,type,amount_cents,occurred_on,seq,created_by,version,created_at,updated_at,reinvest)
+            VALUES ('reinvest','b','dividend',35,'2026-01-03',3,'u',1,'2026-01-03','2026-01-03',1);
+          INSERT INTO market_status VALUES ('b', 'Legacy-X:133064A', '2026-01-04', NULL, NULL, 'invalid_symbol');
+        `);
+      }
+      if (migration >= 7) {
+        legacy.sqlite.exec("UPDATE holdings SET type='bank_wealth' WHERE id='b'");
+      }
+      if (migration === 7) {
+        expect(() => legacy.sqlite.exec("UPDATE holdings SET type='gold' WHERE id='a'")).toThrow();
+      }
+      if (migration >= 8) {
+        legacy.sqlite.exec("UPDATE holdings SET type='gold' WHERE id='a'");
+        expect(() => legacy.sqlite.exec("UPDATE holdings SET type='usd_wealth' WHERE id='a'")).toThrow();
       }
       before = records(legacy);
     } finally {
@@ -220,35 +247,44 @@ describe('database layer & schema constraints', () => {
     try {
       expect(records(upgraded)).toEqual({
         holdings: before.holdings.map((row) => ({
-          symbol: '', exchange: '', default_account_id: minor >= 5 && row.id === 'a' ? 'bank' : null, ...row,
+          symbol: '', exchange: '', default_account_id: migration >= 5 && row.id === 'a' ? 'bank' : null, ...row,
         })),
         events: before.events.map((row) => ({
-          quantity: null, unit_price: null, provider: null, account_id: null, fee_cents: 0, reinvest: 0, ...row,
+          quantity: null, unit_price: null, provider: null, account_id: null, fee_cents: 0, reinvest: 0,
+          usd_amount_cents: null, usd_fee_cents: null, usd_cny_rate: null, ...row,
         })),
+        statuses: before.statuses,
         transactions: before.transactions.map((row) => ({ account_id: null, ...row })),
       });
       expect(upgraded.db.select().from(accounts).all()).toMatchObject(
-        minor >= 4 ? [{ id: 'bank', version: 3, openingCents: 50000 }] : [],
+        migration >= 4 ? [{ id: 'bank', version: 3, openingCents: 50000 }] : [],
       );
       expect(upgraded.db.select().from(accountMovements).all()).toMatchObject(
-        minor >= 4 ? [{ id: 'adj', toAccountId: 'bank', amountCents: 200 }] : [],
+        migration >= 4 ? [{ id: 'adj', toAccountId: 'bank', amountCents: 200 }] : [],
       );
-      if (minor >= 3) {
+      if (migration >= 3) {
         expect(upgraded.db.select().from(marketSettings).get()).toMatchObject({
           globalProvider: 'yahoo', autoSync: true, version: 4,
         });
-        expect(upgraded.db.select().from(marketStatus).get()?.quoteDate).toBe('2026-01-02');
       }
-      expect(upgraded.db.select().from(families).get()?.currency).toBe(minor >= 1 ? 'USD' : 'CNY');
+      expect(upgraded.db.select().from(families).get()?.currency).toBe(migration >= 1 ? 'USD' : 'CNY');
       expect(upgraded.db.select().from(userPreferences).get()).toMatchObject({
-        gainColor: minor >= 1 ? 'green-up' : 'red-up',
+        gainColor: migration >= 1 ? 'green-up' : 'red-up',
         lastExpenseCategoryId: 'c',
         lastInstitutionId: 'i',
       });
       expect(upgraded.sqlite.pragma('foreign_key_check')).toEqual([]);
       expect(upgraded.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
       expect(() => upgraded.sqlite.exec("UPDATE holdings SET type='invalid'")).toThrow();
-      upgraded.sqlite.exec("UPDATE holdings SET type='etf' WHERE id='a'");
+      upgraded.sqlite.exec("UPDATE holdings SET type='bank_wealth' WHERE id='b'");
+      upgraded.sqlite.exec("UPDATE holdings SET type='gold' WHERE id='a'");
+      expect(upgraded.db.select().from(holdings).where(eq(holdings.id, 'a')).get()?.type).toBe('gold');
+      upgraded.sqlite.exec("UPDATE holdings SET type='usd_wealth' WHERE id='a'");
+      expect(upgraded.db.select().from(holdings).where(eq(holdings.id, 'a')).get()?.type).toBe('usd_wealth');
+      const indexes = upgraded.sqlite.prepare("SELECT name FROM pragma_index_list('holdings')").pluck().all();
+      expect(indexes).toEqual(expect.arrayContaining(['holdings_family_institution_idx', 'holdings_default_account_id_idx']));
+      const eventIndexes = upgraded.sqlite.prepare("SELECT name FROM pragma_index_list('holding_events')").pluck().all();
+      expect(eventIndexes).toEqual(expect.arrayContaining(['holding_events_holding_date_seq_idx', 'holding_events_account_id_idx']));
       expect(() => upgraded.sqlite.exec("UPDATE holding_events SET type='invalid'")).toThrow();
       upgraded.sqlite.exec("UPDATE holding_events SET type='dividend' WHERE id='ev'");
     } finally {

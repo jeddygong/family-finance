@@ -1,5 +1,5 @@
 import {
-  MESSAGES, isInvestmentAccount, normalizeAmountText, toCents,
+  MESSAGES, isInvestmentAccount,
   type HoldingEventDraft, type HoldingEventType,
 } from '@family-finance/shared';
 import type { DbExecutor } from '../../db/client';
@@ -8,8 +8,8 @@ import { ForbiddenError, NotFoundError, ValidationError } from '../../http/error
 import type { AuthenticatedUser } from '../../security/auth-hook';
 import { canManageAccount, touchLinkedAccount } from '../accounts/service';
 
-type FundingFields = Pick<HoldingEventRow, 'accountId' | 'feeCents' | 'reinvest'>;
-type FundingInput = Pick<HoldingEventDraft, 'accountId' | 'funding' | 'fee' | 'reinvest'>;
+type FundingFields = Pick<HoldingEventRow, 'accountId' | 'reinvest'>;
+type FundingInput = Pick<HoldingEventDraft, 'accountId' | 'funding' | 'reinvest'>;
 
 function invalidAccount(message: string, field = 'accountId'): never {
   throw new ValidationError(message, [{ field, message }]);
@@ -39,22 +39,19 @@ export function resolveFunding(
   input: FundingInput,
   previous?: FundingFields,
 ): FundingFields {
-  const feeCents = input.fee === undefined
-    ? previous?.feeCents ?? 0
-    : toCents(normalizeAmountText(input.fee));
   const reinvest = input.reinvest ?? previous?.reinvest ?? false;
   if (type === 'valuation' || reinvest) {
     if (input.accountId || input.funding) invalidAccount('估值和红利再投资不能关联资金账户');
-    return { feeCents, reinvest, accountId: null };
+    return { reinvest, accountId: null };
   }
   if (input.funding === 'historical') {
     if (input.accountId) invalidAccount('补录不能产生实际收付款，请清空本次收付款账户');
-    return { feeCents, reinvest, accountId: null };
+    return { reinvest, accountId: null };
   }
   const accountId = input.accountId === undefined ? previous?.accountId : input.accountId;
   const keepHistory = previous && !previous.reinvest && !previous.accountId && !input.funding;
   if (!accountId && !keepHistory) invalidAccount(MESSAGES.accountRequired);
-  return { accountId: accountId ?? null, feeCents, reinvest };
+  return { accountId: accountId ?? null, reinvest };
 }
 
 // Validate both the old and new side of a reassignment. Each affected account's

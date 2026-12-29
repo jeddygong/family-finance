@@ -4,6 +4,7 @@ import {
   isInvestmentAccount,
   normalizeAmountText,
   toCents,
+  usdToCnyCents,
   validateAmount,
   validateInvestmentFee,
   type AccountOption,
@@ -51,11 +52,16 @@ export function openingAfterDate(options: AccountOption[], date: string) {
   return options.map(item => item.openedOn).sort()[0]!;
 }
 
-export function fundingPreview(type: HoldingEventType, amount: string, fee: string, currency: CurrencyCode) {
+export function fundingPreview(type: HoldingEventType, amount: string, fee: string, currency: CurrencyCode, usdCnyRate?: string) {
   const feeError = validateInvestmentFee(fee, currency);
   if (feeError || validateAmount(amount, currency)) return { feeError, cents: null };
-  const amountCents = toCents(normalizeAmountText(amount));
-  const feeCents = toCents(normalizeAmountText(fee));
+  const convert = (value: string) => {
+    const cents = toCents(normalizeAmountText(value));
+    return usdCnyRate === undefined ? cents : usdToCnyCents(cents, usdCnyRate);
+  };
+  const amountCents = convert(amount);
+  const feeCents = convert(fee);
+  if (amountCents == null || feeCents == null) return { feeError, cents: null };
   // Reinvestment uses the same net proceeds as a cash dividend.
   const net = investmentCashDelta({ type, amountCents, feeCents });
   if (type !== 'buy_initial' && type !== 'buy_more' && net <= 0) {

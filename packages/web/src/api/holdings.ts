@@ -43,6 +43,9 @@ export interface EnrichedHolding {
 }
 
 export interface EnrichedHoldingEvent {
+  usdAmountCents?: number | null;
+  usdFeeCents?: number | null;
+  usdCnyRate?: string | null;
   accountId?: string | null;
   accountName?: string | null;
   accountArchived?: boolean;
@@ -131,6 +134,10 @@ export function fetchHoldingsOverview(): Promise<HoldingsOverviewResponse> {
   return apiRequest('/api/holdings');
 }
 
+export function fetchUsdCnyRate(): Promise<{ rate: string; date: string; source: 'ECB' }> {
+  return apiRequest('/api/holdings/usd-cny-rate');
+}
+
 export function fetchHoldingPerformance(): Promise<{
   today: string;
   items: Array<{ holdingId: string; points: HoldingReturnPoint[] }>;
@@ -140,7 +147,7 @@ export function fetchHoldingPerformance(): Promise<{
 
 export function batchValuateHoldings(payload: {
   occurredOn: string;
-  items: Array<{ holdingId: string; version: number; amount?: string; unitPrice?: string }>;
+  items: Array<{ holdingId: string; version: number; amount?: string; unitPrice?: string; usdCnyRate?: string }>;
 }): Promise<{ updatedCount: number }> {
   return apiRequest('/api/holdings/valuations', {
     method: 'POST',
@@ -154,6 +161,7 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 }
 
 export function createHolding(payload: HoldingFundingDraft & {
+  valuationUsdCnyRate?: string;
   defaultAccountId?: string | null;
   id?: string;
   symbol?: string;

@@ -1,5 +1,8 @@
 import {
   addDays,
+  alphaInstrument,
+  exchangeCode as market,
+  usExchanges,
   isIsoDate,
   nowStampInTimeZone,
   quoteToValuation,
@@ -96,22 +99,7 @@ function completedDate(input: ProviderInput, timezone: string, usMarket = false)
   return addDays(day, -1);
 }
 
-const aliases: Record<string, string> = {
-  NASDAQ: 'XNAS', NMS: 'XNAS', NGM: 'XNAS', NCM: 'XNAS',
-  NYSE: 'XNYS', NYQ: 'XNYS', AMEX: 'XASE', ASE: 'XASE',
-  ARCA: 'ARCX', NYSEARCA: 'ARCX', PCX: 'ARCX',
-  HK: 'XHKG', HKG: 'XHKG', HKEX: 'XHKG', SS: 'XSHG', SSE: 'XSHG', SHH: 'XSHG',
-  SZ: 'XSHE', SZSE: 'XSHE', SHZ: 'XSHE', LSE: 'XLON', TSE: 'XTKS', JPX: 'XTKS',
-  TWSE: 'XTAI', TAI: 'XTAI', ASX: 'XASX', TSX: 'XTSE', TOR: 'XTSE',
-  XETRA: 'XETR', GER: 'XETR', PAR: 'XPAR',
-};
-const usExchanges = new Set(['XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS']);
 const usZones = new Set(['America/New_York', 'US/Eastern']);
-
-function market(exchange: string) {
-  const name = exchange.toUpperCase().replaceAll(' ', '');
-  return aliases[name] ?? name;
-}
 
 function checkMarket(expected: string, ...actual: (string | undefined)[]) {
   if (!expected) return;
@@ -248,8 +236,7 @@ async function alpha(input: ProviderInput): Promise<MarketQuote[]> {
   // TIME_SERIES_DAILY lacks a currency field. Only accept unqualified US
   // symbols on the USD market and verify the exchange time zone in the reply.
   check(currency === 'USD', 'currency');
-  const mic = market(exchange);
-  check(/^[a-z]{1,6}$/i.test(symbol) && (!mic || mic === 'US' || usExchanges.has(mic)), 'invalid_symbol');
+  check(alphaInstrument(symbol, exchange), 'invalid_symbol');
   const url = new URL('https://www.alphavantage.co/query');
   url.search = new URLSearchParams({ function: 'TIME_SERIES_DAILY', symbol, apikey: input.apiKey }).toString();
   const data = JSON.parse(await download(input, url));

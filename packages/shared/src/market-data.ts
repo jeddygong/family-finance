@@ -59,6 +59,9 @@ export interface MarketSettings {
   lastSyncAt: string | null;
   version: number;
 }
+// Public subset for authenticated members. Credentials and quotas stay admin-only.
+export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'globalProvider' | 'autoSync'>;
+
 export interface MarketSettingsInput {
   yahooAuthorized?: boolean;
   version: number;

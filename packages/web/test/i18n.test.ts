@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MESSAGES, validateAndParseImportCsv } from '@family-finance/shared';
 import { csvExportUrl } from '../src/api/csv';
 import { setLocale, t } from '../src/i18n';
-import { localizeMessage } from '../src/i18n/domain';
+import { localizeMessage, unitLabel } from '../src/i18n/domain';
 import { useMoney } from '../src/i18n/money';
 import { useAuthStore } from '../src/stores/auth';
 
@@ -11,6 +11,19 @@ describe('household currency and interface language', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     setLocale('en');
+  });
+
+  it('labels gold in grams and keeps the household currency and ordinary fund units', () => {
+    useAuthStore().setFamily({ id: '1', name: 'Home', timezone: 'America/New_York', currency: 'USD' });
+    expect(unitLabel('gold', 'unitPrice')).toBe('Gold price (USD/g)');
+    expect(unitLabel('gold', 'firstQuantity')).toBe('Initial weight (g)');
+    expect(localizeMessage(MESSAGES.invalidQuantity, 'gold')).toContain('grams');
+    expect(unitLabel('etf', 'firstQuantity')).toBe('Initial units');
+    setLocale('zh-CN');
+    expect(unitLabel('gold', 'unitPrice')).toBe('每克金价（USD/克）');
+    expect(unitLabel('gold', 'unitMode')).toBe('克重 × 金价');
+    expect(localizeMessage(MESSAGES.quantityExceeded, 'gold')).toContain('克重');
+    expect(localizeMessage(MESSAGES.quantityExceeded, 'fund')).toBe(MESSAGES.quantityExceeded);
   });
 
   it('retains the household currency when the user changes languages', () => {

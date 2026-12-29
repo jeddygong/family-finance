@@ -7,6 +7,7 @@ import {
   MESSAGES,
   computeHoldingReturns,
   investmentCashDelta,
+  validInstrumentField,
   type HoldingComputedSummary,
   type HoldingEventType,
   type HoldingType,
@@ -14,6 +15,7 @@ import {
 import { ApiError } from '../../api/client';
 import { isDemo } from '../../demo-mode';
 import MarketSummary from './MarketSummary.vue';
+import { useHoldingRefresh } from './useHoldingRefresh';
 import { accountReversals } from './investmentForm';
 import {
   deleteHolding,
@@ -39,6 +41,7 @@ import {
   holdingTypeLabel,
   institutionLabel,
   localizeMessage,
+  unitLabel,
 } from '../../i18n/domain';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -53,8 +56,8 @@ const dict = useDictionaryStore();
 const modals = useModalsStore();
 const ui = useUiStore();
 const undo = useUndoStore();
-const { t, locale } = useI18n();
-const { currencyCode, formatMoney, formatSignedProfit } = useMoney();
+const { t } = useI18n();
+const { currencyCode, formatMoney, formatUsd, formatSignedProfit, formatRate } = useMoney();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -95,13 +98,6 @@ const gainLabel = computed(() => {
     ? t('quotes.recent', { date: point.date })
     : t('performance.today');
 });
-const pctFormat = computed(() => new Intl.NumberFormat(locale.value, {
-  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2,
-}));
-
-function formatRate(value: number) {
-  return pctFormat.value.format(value / 100);
-}
 
 // The API returns newest first. Show the day's gain once alongside its final event.
 const history = computed(() => events.value.map((event, index, all) => ({
@@ -132,19 +128,33 @@ function resetDefaultForOwner(ownerId: string) {
     ? holding.value.defaultAccountId ?? null : null;
 }
 
-async function loadDetail() {
-  loading.value = true;
-  loadError.value = '';
+let request = 0;
+const refresh = useHoldingRefresh(
+  () => loading.value || infoModalOpen.value || eventModalOpen.value,
+  () => holding.value?.market?.autoSync,
+  () => loadDetail(true),
+);
+
+async function loadDetail(background = false) {
+  const token = ++request;
+  if (!background) {
+    loading.value = true;
+    loadError.value = '';
+  }
   try {
     const res = await fetchHoldingDetail(holdingId);
+    if (token !== request || (background && !refresh.available())) return;
+    refresh.markLoaded();
+    loadError.value = '';
     auth.setToday(res.today);
     holding.value = res.holding;
     summary.value = res.summary;
     events.value = res.events;
   } catch (error) {
+    if (token !== request || background) return;
     loadError.value = error instanceof ApiError ? error.message : t('holdingDetail.loadError');
   } finally {
-    loading.value = false;
+    if (token === request) loading.value = false;
   }
 }
 
@@ -218,6 +228,10 @@ async function openEditInfoModal() {
 
 async function handleSaveInfo() {
   if (!holding.value) return;
+  if (!validInstrumentField(infoForm.exchange)) {
+    infoError.value = MESSAGES.invalidExchange;
+    return;
+  }
   infoError.value = '';
   infoConflict.value = false;
   infoSubmitting.value = true;
@@ -432,12 +446,12 @@ onMounted(() => {
             <dd><AmountText :cents="summary.totalFeeCents" /></dd>
           </div>
           <div>
-            <dt>{{ t('position.quantity') }}</dt>
-            <dd class="mono">{{ summary.quantity ?? '—' }}</dd>
+            <dt>{{ holding.type === 'usd_wealth' ? t('usd.balance') : unitLabel(holding.type, 'quantity') }}</dt>
+            <dd class="mono">{{ summary.usdMarketCents != null ? formatUsd(summary.usdMarketCents) : summary.quantity ?? '—' }}</dd>
           </div>
           <div>
-            <dt>{{ t('position.unitPrice') }}</dt>
-            <dd class="mono">{{ summary.lastUnitPrice ?? '—' }}</dd>
+            <dt>{{ holding.type === 'usd_wealth' ? t('usd.lastRate') : unitLabel(holding.type, 'unitPrice') }}</dt>
+            <dd class="mono">{{ summary.lastUsdCnyRate ?? summary.lastUnitPrice ?? '—' }}</dd>
           </div>
           <div>
             <dt>{{ t('holdingDetail.owner') }}</dt>
@@ -493,7 +507,7 @@ onMounted(() => {
               <tr>
                 <th>{{ t('holdingDetail.colDate') }}</th>
                 <th>{{ t('holdingDetail.colEventType') }}</th>
-                <th>{{ t('position.historyUnits') }}</th>
+                <th>{{ holding.type === 'usd_wealth' ? t('usd.history') : unitLabel(holding.type, 'historyUnits') }}</th>
                 <th class="numeric">{{ t('holdingDetail.colAmount') }}</th>
                 <th class="numeric">{{ t('position.gainRate') }}</th>
                 <th v-if="holding.canEdit" class="numeric">{{ t('common.actions') }}</th>
@@ -534,13 +548,20 @@ onMounted(() => {
                     {{ t('investment.historical') }}
                   </span>
                 </td>
-                <td class="event-units" :class="{ blank: event.quantity == null && event.unitPrice == null }">
+                <td v-if="event.usdAmountCents != null" class="event-units">
+                  <strong class="mono">{{ formatUsd(event.usdAmountCents) }}</strong>
+                  <span class="field-hint mono">× {{ event.usdCnyRate }}</span>
+                  <span v-if="event.usdFeeCents" class="field-hint">
+                    {{ t('investment.feeShort') }} {{ formatUsd(event.usdFeeCents) }}
+                  </span>
+                </td>
+                <td v-else class="event-units" :class="{ blank: event.quantity == null && event.unitPrice == null }">
                   <span v-if="event.quantity != null" class="field-hint">
-                    {{ t('position.units') }}
+                    {{ unitLabel(holding.type, 'units') }}
                     <strong class="mono">{{ event.type === 'redeem_part' ? '−' : '' }}{{ event.quantity }}</strong>
                   </span>
                   <span v-if="event.unitPrice != null" class="field-hint">
-                    {{ t('position.price') }}
+                    {{ unitLabel(holding.type, 'price') }}
                     <strong class="mono">{{ event.unitPrice }}</strong>
                   </span>
                   <span v-if="event.quantity == null && event.unitPrice == null">—</span>
@@ -651,14 +672,23 @@ onMounted(() => {
             </el-form-item>
 
             <el-form-item :label="t('holdingCreate.typeLabel')" required>
-              <HoldingTypeSelect v-model="infoForm.type" />
+              <HoldingTypeSelect v-model="infoForm.type" editing />
             </el-form-item>
           </div>
 
+          <p
+            v-if="holding && summary?.quantity && (holding.type === 'gold') !== (infoForm.type === 'gold')"
+            class="field-hint"
+            role="status"
+          >
+            {{ t('gold.changeType') }}
+          </p>
           <HoldingInstrumentFields
             v-model:symbol="infoForm.symbol"
             v-model:exchange="infoForm.exchange"
             :type="infoForm.type"
+            :has-units="!!summary?.quantity"
+            :settled="summary?.status === 'settled'"
           />
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>

@@ -6,6 +6,9 @@ import {
   normalizeAmountText,
   toCents,
   unitValueCents,
+  usdToCnyCents,
+  isUsdCnyRate,
+  MESSAGES,
   validateValuationAmount,
   type HoldingReturnPoint,
 } from '@family-finance/shared';
@@ -16,6 +19,7 @@ import {
   type EnrichedHolding,
 } from '../../api/holdings';
 import { useI18n } from '../../i18n';
+import UsdRateField from '../../components/business/UsdRateField.vue';
 import { demoAwareLabel, institutionLabel, localizeMessage } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import { useUiStore } from '../../stores/ui';
@@ -36,6 +40,8 @@ interface Draft {
 }
 const date = ref(props.today);
 const drafts = ref<Draft[]>([]);
+const usdCnyRate = ref('');
+const hasUsd = computed(() => drafts.value.some(item => item.holding.type === 'usd_wealth'));
 const saving = ref(false);
 const serverError = ref('');
 const history = shallowRef<Map<string, HoldingReturnPoint[]> | null>(null);
@@ -49,6 +55,7 @@ watch(open, (visible) => {
   session++;
   if (!visible) return;
   date.value = props.today;
+  usdCnyRate.value = '';
   serverError.value = '';
   fetching.value = historyFailed.value = false;
   history.value = null;
@@ -95,6 +102,8 @@ function disableDate(value: Date) {
 // Use the recorded quantity on the selected date. Today's units are unsafe after a purchase or sale.
 const rows = computed(() => drafts.value.map((draft) => {
   const { holding, mode } = draft;
+  const gold = holding.type === 'gold';
+  const priceLabel = t(gold ? 'gold.price' : 'batch.price');
   const beforeBuy = validDate.value && date.value < holding.firstBoughtOn;
   const quantity = backdated.value
     ? history.value?.get(holding.id)?.findLast((point) => point.date <= date.value)?.quantity
@@ -105,18 +114,26 @@ const rows = computed(() => drafts.value.map((draft) => {
   if (beforeBuy) {
     error = t('batch.beforeBuy', { date: holding.firstBoughtOn });
   } else if (mode === 'unitPrice' && !quantity && !fetching.value && !historyFailed.value) {
-    error = t('batch.needQuantity');
+    error = t(gold ? 'gold.needQuantity' : 'batch.needQuantity');
   } else if (input && mode === 'unitPrice' && quantity) {
     preview = unitValueCents(quantity, input, currencyCode.value);
-    if (preview === null) error = t('batch.invalidPrice');
+    if (preview === null) error = t(gold ? 'gold.invalidPrice' : 'batch.invalidPrice');
   } else if (input && mode === 'amount') {
     error = localizeMessage(validateValuationAmount(input, currencyCode.value));
-    if (!error) preview = toCents(normalizeAmountText(input));
+    if (!error) {
+      const cents = toCents(normalizeAmountText(input));
+      if (holding.type === 'usd_wealth') {
+        preview = usdToCnyCents(cents, usdCnyRate.value);
+        if (preview == null) {
+          error = localizeMessage(isUsdCnyRate(usdCnyRate.value) ? MESSAGES.usdConversionRange : MESSAGES.usdRateInvalid);
+        }
+      } else preview = cents;
+    }
   }
   const change = preview !== null && !backdated.value
     ? preview - holding.summary.currentMarketCents
     : null;
-  return { holding, draft, input, quantity, error, preview, change, beforeBuy };
+  return { holding, draft, input, quantity, priceLabel, error, preview, change, beforeBuy };
 }));
 
 const entered = computed(() => rows.value.filter(({ input }) => input !== ''));
@@ -136,6 +153,7 @@ async function save() {
       items: batch.map(({ holding, draft, input }) => ({
         holdingId: holding.id,
         version: holding.version,
+        usdCnyRate: holding.type === 'usd_wealth' ? usdCnyRate.value.trim() : undefined,
         [draft.mode]: input,
       })),
     });
@@ -181,10 +199,13 @@ async function save() {
           :clearable="false"
           :disabled="saving"
           :disabled-date="disableDate"
-          style="width: 158px"
+          style="width: 158px; max-width: 100%"
         />
       </div>
       <span class="field-hint">{{ t('batch.hint') }}</span>
+      <el-form v-if="hasUsd && open" label-position="top" :disabled="saving" @submit.prevent>
+        <UsdRateField v-model="usdCnyRate" :past="backdated" />
+      </el-form>
       <div v-if="backdated && historyFailed" class="row-wrap" role="alert">
         {{ t('common.loadFailed') }}
         <el-button link type="primary" @click="loadHistory">{{ t('common.refreshLatest') }}</el-button>
@@ -212,17 +233,17 @@ async function save() {
               @change="serverError = ''"
             >
               <el-option :label="t('batch.market')" value="amount" />
-              <el-option :label="t('batch.price')" value="unitPrice" :disabled="!row.quantity" />
+              <el-option :label="row.priceLabel" value="unitPrice" :disabled="!row.quantity" />
             </el-select>
-            <span v-else>{{ t('batch.market') }}</span>
+            <span v-else>{{ t(row.holding.type === 'usd_wealth' ? 'usd.batch' : 'batch.market') }}</span>
             <span v-if="row.quantity && !hidden" class="field-hint mono">
-              {{ t('batch.quantity', { units: row.quantity }) }}
+              {{ t(row.holding.type === 'gold' ? 'gold.batchQuantity' : 'batch.quantity', { units: row.quantity }) }}
             </span>
           </div>
           <div class="stack-xs">
             <el-input
               v-model="row.draft[row.draft.mode]"
-              :aria-label="row.holding.name + ' · ' + t(row.draft.mode === 'amount' ? 'batch.market' : 'batch.price')"
+              :aria-label="row.holding.name + ' · ' + (row.draft.mode === 'amount' ? t(row.holding.type === 'usd_wealth' ? 'usd.batch' : 'batch.market') : row.priceLabel)"
               :inputmode="row.draft.mode === 'amount' ? amountInputMode : 'decimal'"
               :placeholder="row.draft.mode === 'amount' ? amountPlaceholder : '0.0000'"
               :disabled="saving || (row.beforeBuy && !row.input)"

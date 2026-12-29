@@ -50,6 +50,10 @@ describe('holdings, institutions & backup modules', () => {
     };
     for (const type of HOLDING_TYPES) {
       const result = await admin.post('/api/holdings', { ...draft, type, maturityOn: '2027-01-01' });
+      if (type === 'usd_wealth') {
+        expect(result.statusCode).toBe(400);
+        continue;
+      }
       expect(result.statusCode).toBe(201);
       expect(result.json().holding).toMatchObject({
         type,
@@ -58,6 +62,100 @@ describe('holdings, institutions & backup modules', () => {
       });
     }
     expect((await admin.post('/api/holdings', { ...draft, type: 'unknown' })).statusCode).toBe(400);
+  });
+
+  it('records a bank wealth product using a manual total or a unit price without requiring a market or maturity', async () => {
+    const { admin, institutions } = await setupLedger(await makeApp());
+    const draft = {
+      type: 'bank_wealth', institutionId: institutions[0]!.id, firstBoughtOn: '2026-03-01',
+      funding: 'historical', initialAmount: '1000',
+    };
+    const total = await admin.post('/api/holdings', {
+      ...draft, name: 'Bank plan', initialValuation: '1025.50',
+    });
+    expect(total.statusCode).toBe(201);
+    expect(total.json()).toMatchObject({
+      holding: { type: 'bank_wealth', symbol: '', exchange: '', maturityOn: null },
+      summary: { currentMarketCents: 102550, cumulativeGainCents: 2550, quantity: null },
+    });
+    const units = await admin.post('/api/holdings', {
+      ...draft, name: '30-day plan', symbol: '133064A', initialQuantity: '1000', initialUnitPrice: '1.0255',
+    });
+    expect(units.statusCode).toBe(201);
+    expect(units.json()).toMatchObject({
+      holding: { type: 'bank_wealth', symbol: '133064A', exchange: '', maturityOn: null },
+      summary: { currentMarketCents: 102550, cumulativeGainCents: 2550, quantity: '1000' },
+    });
+  });
+
+  it('backfills gold at a total value without a weight, exchange or account debit', async () => {
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp());
+    const created = await admin.post('/api/holdings', {
+      type: 'gold', name: 'Gold bar', institutionId: institutions[0]!.id, firstBoughtOn: '2026-03-01',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '1000', initialValuation: '1075.50',
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({
+      holding: { type: 'gold', symbol: '', exchange: '', maturityOn: null },
+      summary: { quantity: null, currentMarketCents: 107550, cumulativeGainCents: 7550 },
+    });
+    expect((await admin.get('/api/accounts/' + adminAccountId)).json().items).toEqual([]);
+  });
+
+  it('prices fractional grams of gold after a purchase, top-up and partial sale', async () => {
+    const { admin, adminUser, institutions } = await setupAdminAndMember(await makeApp());
+    await admin.post('/api/accounts', {
+      name: 'Bank', type: 'bank', ownerUserId: adminUser.id, openingAmount: '2000', openedOn: '2026-04-01',
+    });
+    const accountId = (await admin.get('/api/accounts')).json().items[0].id;
+    const created = await admin.post('/api/holdings', {
+      type: 'gold', name: 'Gold savings', institutionId: institutions[0]!.id, accountId,
+      initialAmount: '1250', initialQuantity: '2.5', initialUnitPrice: '510',
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().summary).toMatchObject({ quantity: '2.5', currentMarketCents: 127500 });
+    const events = '/api/holdings/' + created.json().holding.id + '/events';
+    const add = await admin.post(events, { accountId, type: 'buy_more', amount: '325', quantity: '0.625' });
+    expect(add.json().summary.quantity).toBe('3.125');
+    const sell = await admin.post(events, { accountId, type: 'redeem_part', amount: '455', quantity: '0.875' });
+    expect(sell.json().summary.quantity).toBe('2.25');
+    const mark = await admin.post(events, { type: 'valuation', unitPrice: '534.56' });
+    expect(mark.json().summary).toMatchObject({
+      quantity: '2.25', lastUnitPrice: '534.56', currentMarketCents: 120276, cumulativeGainCents: 8276,
+    });
+    expect((await admin.get('/api/accounts/wealth')).json().current).toMatchObject({
+      liquidCents: 88000, totalAssetsCents: 208276,
+    });
+  });
+
+  it('keeps history, account links and balances when reclassifying a legacy holding as a bank product', async () => {
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp());
+    const created = await admin.post('/api/holdings', {
+      type: 'money_market', name: '30-day plan', symbol: '133064A', institutionId: institutions[0]!.id,
+      funding: 'historical', defaultAccountId: adminAccountId, firstBoughtOn: '2026-03-01', initialAmount: '1000',
+    });
+    expect(created.statusCode).toBe(201);
+    const url = '/api/holdings/' + created.json().holding.id;
+    const account = async () => (await admin.get('/api/accounts/' + adminAccountId)).json();
+    const wealth = async () => (await admin.get('/api/accounts/wealth')).json().history;
+    expect((await admin.post(url + '/events', {
+      type: 'dividend', accountId: adminAccountId, amount: '8', fee: '0.50',
+    })).statusCode).toBe(201);
+    const previous = (await admin.get(url)).json();
+    expect(previous.holding.type).toBe('money_market');
+    const balances = await account();
+    expect(balances.account.balanceCents).toBe(750);
+    const history = await wealth();
+    const updated = await admin.patch(url, { version: previous.holding.version, type: 'bank_wealth' });
+    expect(updated.statusCode).toBe(200);
+    const saved = (await admin.get(url)).json();
+    expect(saved.holding).toMatchObject({
+      type: 'bank_wealth', symbol: '133064A', defaultAccountId: adminAccountId, firstBoughtOn: '2026-03-01',
+    });
+    expect(saved.events).toEqual(previous.events);
+    expect(saved.summary).toEqual(previous.summary);
+    expect(await account()).toEqual(balances);
+    expect(await wealth()).toEqual(history);
   });
 
   it('Section 5.6 + TF10 + TF11: 6-step calculation, excess redeem blocked, settle/delete/restore, idempotency, and zero impact on daily/monthly ledger', async () => {

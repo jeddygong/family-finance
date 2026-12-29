@@ -18,6 +18,15 @@ const bank: AccountOption = {
 const wallet: AccountOption = { ...bank, id: 'wallet', openedOn: '2026-04-01', type: 'wallet' };
 
 describe('investment funding forms', () => {
+  it('previews USD cash flows as separately rounded CNY amounts and waits for a valid rate', () => {
+    expect(fundingPreview('buy_initial', '1000', '2', 'CNY', '7.2').cents).toBe(721440);
+    expect(fundingPreview('buy_more', '100.01', '0.01', 'CNY', '7.5').cents).toBe(75016);
+    expect(fundingPreview('redeem_part', '10', '0.50', 'CNY', '7.1').cents).toBe(6745);
+    expect(fundingPreview('dividend', '10', '0.50', 'CNY', '').cents).toBeNull();
+    expect(fundingPreview('buy_initial', '100', '', 'CNY', '0').cents).toBeNull();
+    expect(fundingPreview('buy_initial', '100', '', 'CNY').cents).toBe(10000);
+  });
+
   it('defaults to real purchases but keeps historical entries unlinked when edited', () => {
     expect(initialFundingMode()).toBe('account');
     expect(initialFundingMode(event)).toBe('historical');

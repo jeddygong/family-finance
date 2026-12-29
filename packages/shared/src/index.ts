@@ -1,6 +1,7 @@
 export * from './constants';
 export * from './types';
 export * from './money';
+export * from './usd';
 export * from './date';
 export * from './validation';
 export * from './ledger';
@@ -9,4 +10,5 @@ export * from './holding';
 export * from './performance';
 export { decimalUnits, unitValueCents } from './valuation';
 export * from './market-data';
+export * from './instruments';
 export * from './accounts';

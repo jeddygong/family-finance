@@ -168,6 +168,8 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
           activeDates: [...datesWithRecords(selected, month)].sort(),
         };
       }
+      case '/api/market/capabilities':
+        return { chinaEnabled: false, globalProvider: 'off', autoSync: false };
       case '/api/holdings':
         return holdingsOverview(today);
       case '/api/holdings/performance':

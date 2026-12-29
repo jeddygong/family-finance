@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { FieldError } from '@family-finance/shared';
+import type { FieldError, HoldingType } from '@family-finance/shared';
 import { localizeMessage } from '../../i18n/domain';
 
 defineProps<{
   summary?: string;
   errors?: ReadonlyArray<FieldError>;
+  holdingType?: HoldingType;
 }>();
 </script>
 
@@ -14,12 +15,12 @@ defineProps<{
     type="error"
     show-icon
     :closable="false"
-    :title="localizeMessage(summary || errors?.[0]?.message || '')"
+    :title="localizeMessage(summary || errors?.[0]?.message || '', holdingType)"
   >
     <template v-if="errors && errors.length > 1" #default>
       <ul class="error-list">
         <li v-for="(err, idx) in errors" :key="`${err.field}-${idx}`">
-          {{ localizeMessage(err.message) }}
+          {{ localizeMessage(err.message, holdingType) }}
         </li>
       </ul>
     </template>

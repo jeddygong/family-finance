@@ -269,7 +269,7 @@ export const holdings = sqliteTable(
     index('holdings_default_account_id_idx').on(table.defaultAccountId),
     check(
       'holdings_type_check',
-      sql`${table.type} in ('demand', 'fixed', 'money_market', 'fund', 'stock', 'etf', 'bond', 'other')`,
+      sql`${table.type} in ('demand', 'fixed', 'bank_wealth', 'usd_wealth', 'money_market', 'fund', 'stock', 'etf', 'gold', 'bond', 'other')`,
     ),
     check('holdings_version_positive_check', sql`${table.version} >= 1`),
   ],
@@ -288,6 +288,11 @@ export const holdingEvents = sqliteTable(
     amountCents: integer('amount_cents').notNull(),
     accountId: text('account_id').references(() => accounts.id),
     feeCents: integer('fee_cents').notNull().default(0),
+    // Original USD amounts and the exact rate applied to this event. Account
+    // balances and reports continue to use amountCents and feeCents in CNY.
+    usdAmountCents: integer('usd_amount_cents'),
+    usdFeeCents: integer('usd_fee_cents'),
+    usdCnyRate: text('usd_cny_rate'),
     reinvest: integer('reinvest', { mode: 'boolean' }).notNull().default(false),
     quantity: text('quantity'),
     unitPrice: text('unit_price'),

@@ -104,6 +104,47 @@ describe('unit valuations', () => {
   });
 });
 
+describe('manual holding summaries', () => {
+  const bank = { ...holding, type: 'bank_wealth' } as const;
+  const first = event(1, 1, 'buy_initial', 100000);
+
+  it('keeps legacy totals and first-day marks as a baseline without inventing NAV or returns', () => {
+    const baseline = computeHoldingSummary(bank, [first, event(2, 1, 'valuation', 100300)], '2026-01-02');
+    expect(baseline).toMatchObject({
+      lastValuationOn: '2026-01-01', lastUnitPrice: null, quantity: null, dailyGainCents: null,
+      currentMarketCents: 100300, cumulativeGainCents: 300,
+    });
+  });
+
+  it('keeps historical prices and later cash flows out of today\'s gain', () => {
+    const events = [
+      first, event(2, 2, 'valuation', 0, '1000', '1.0000'),
+      { ...event(3, 3, 'buy_more', 10000, '100'), feeCents: 10 },
+      { ...event(4, 5, 'valuation', 0, undefined, '1.0010'), provider: 'custom' as const },
+      event(5, 6, 'dividend', 200),
+    ];
+    const result = computeHoldingSummary(bank, events, '2026-01-06');
+    expect(result).toMatchObject({
+      lastValuationOn: '2026-01-05', lastUnitPrice: '1.0010', quantity: '1100',
+      dailyGainCents: null, dailyReturnPct: null, cumulativeGainCents: 300,
+    });
+    const backfilled = computeHoldingSummary(bank, [...events, event(6, 4, 'valuation', 110110)], '2026-01-06');
+    expect(backfilled.dailyGainCents).toBeNull();
+  });
+
+  it('uses the last active valuation on a date and omits the rate when the previous value was zero', () => {
+    const quoted = { ...event(3, 3, 'valuation', 0, undefined, '1.01'), provider: 'custom' as const };
+    const events = [
+      { ...first, quantity: '1000' }, event(2, 2, 'valuation', 0), quoted,
+      event(4, 3, 'valuation', 100000), { ...quoted, id: '5', seq: 5, deletedAt: '2026-01-03' },
+    ];
+    expect(computeHoldingSummary(bank, events.reverse(), '2026-01-03')).toMatchObject({
+      lastValuationOn: '2026-01-03', lastUnitPrice: null, quantity: '1000',
+      dailyGainCents: 100000, dailyReturnPct: null, cumulativeGainCents: 0,
+    });
+  });
+});
+
 describe('cash-flow adjusted returns', () => {
   it('combines same-day marks, cash payouts, deposits and redemptions in ledger order', () => {
     const events = [

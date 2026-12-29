@@ -375,6 +375,9 @@ export function updateHoldingEventWithOptimisticLock(
     provider?: HoldingEventRow['provider'];
     accountId?: string | null;
     feeCents?: number;
+    usdAmountCents?: number | null;
+    usdFeeCents?: number | null;
+    usdCnyRate?: string | null;
     reinvest?: boolean;
     updatedAt: string;
   },
@@ -386,6 +389,9 @@ export function updateHoldingEventWithOptimisticLock(
       amountCents: options.amountCents,
       accountId: options.accountId,
       feeCents: options.feeCents,
+      usdAmountCents: options.usdAmountCents,
+      usdFeeCents: options.usdFeeCents,
+      usdCnyRate: options.usdCnyRate,
       reinvest: options.reinvest,
       quantity: options.quantity,
       unitPrice: options.unitPrice,

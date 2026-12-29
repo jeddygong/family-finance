@@ -1,6 +1,7 @@
 import { DEFAULT_CURRENCY, MAX_CENTS, MESSAGES, type CurrencyCode } from './constants';
 import { daysBetween } from './date';
 import { currencyFractionDigits } from './money';
+import { usdToCnyCents } from './usd';
 import type {
   FieldError,
   HoldingEventRecord,
@@ -60,6 +61,8 @@ export function replayHoldingEvents(
   let units: bigint | null = null;
   let lastUnitPrice: string | null = null;
   let currentMarketCents = 0;
+  let usdMarketCents: number | null = null;
+  let lastUsdCnyRate: string | undefined;
   let totalBoughtCents = 0;
   let totalRedeemedCents = 0;
   let totalDividendCents = 0;
@@ -128,7 +131,7 @@ export function replayHoldingEvents(
     } else if (type === 'redeem_part') {
       totalRedeemedCents += cashDelta;
       currentMarketCents -= amountCents;
-      if (currentMarketCents < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
+      if (event.usdAmountCents == null && currentMarketCents < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
     } else if (type === 'redeem_all') {
       totalRedeemedCents += cashDelta;
       currentMarketCents = 0;
@@ -154,6 +157,24 @@ export function replayHoldingEvents(
       lastUnitPrice = priceText || null;
       lastValuationOn = date;
       hasMark = true;
+    }
+
+    // A partial sale removes dollars, not the yuan equivalent at the buy rate.
+    // Only the remaining position is marked to the event's recorded rate.
+    if (event.usdAmountCents != null && event.usdCnyRate) {
+      const usd = event.usdAmountCents;
+      let balance: number = usdMarketCents ?? 0;
+      if (type === 'buy_initial' || type === 'valuation') balance = usd;
+      else if (type === 'buy_more') balance += usd;
+      else if (type === 'redeem_part') balance -= usd;
+      else if (type === 'redeem_all') balance = 0;
+      else if (reinvest) balance += usd - (event.usdFeeCents ?? 0);
+      if (balance < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
+      const cny = usdToCnyCents(balance, event.usdCnyRate);
+      if (cny === null || balance > MAX_CENTS) fail('amount', MESSAGES.usdConversionRange);
+      usdMarketCents = balance;
+      lastUsdCnyRate = event.usdCnyRate;
+      currentMarketCents = cny ?? 0;
     }
 
     if (ordered[i + 1]?.occurredOn === date) continue;
@@ -183,7 +204,7 @@ export function replayHoldingEvents(
 
   return {
     events: ordered, errors, points, quantity: units === null ? null : unitsText(units),
-    lastUnitPrice, currentMarketCents, totalBoughtCents, totalRedeemedCents, totalDividendCents,
+    lastUnitPrice, currentMarketCents, usdMarketCents, lastUsdCnyRate, totalBoughtCents, totalRedeemedCents, totalDividendCents,
     totalFeeCents, cumulativeGainCents, lastValuationOn, settledOn,
   };
 }

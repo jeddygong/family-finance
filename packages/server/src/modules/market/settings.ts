@@ -1,5 +1,5 @@
 import {
-  MARKET_PROVIDERS, type HoldingComputedSummary, type HoldingMarketStatus,
+  MARKET_PROVIDERS, mainlandListing, marketRoute, type HoldingComputedSummary, type HoldingMarketStatus,
   type MarketProviderId, type MarketSettings,
 } from '@family-finance/shared';
 import { eq, gt, lte } from 'drizzle-orm';
@@ -121,19 +121,6 @@ export class MarketPreferences {
   }
 }
 
-// The same six digits may identify both an OTC fund and an exchange listing.
-// Never route by prefix alone. Avoid B shares, indices and unrecognized venues.
-function mainlandListing(holding: Pick<HoldingRow, 'type' | 'symbol' | 'exchange'>) {
-  const { symbol, type } = holding;
-  const market = holding.exchange.toUpperCase();
-  if (type !== 'stock' && type !== 'etf') return undefined;
-  const sh = type === 'stock' ? /^6[08]\d{4}$/ : /^5[168]\d{4}$/;
-  const sz = type === 'stock' ? /^(?:00|30)\d{4}$/ : /^15\d{4}$/;
-  if (sh.test(symbol) && ['', 'CN', 'SH', 'SS', 'SSE', 'XSHG'].includes(market)) return 'XSHG';
-  if (sz.test(symbol) && ['', 'CN', 'SZ', 'SZSE', 'XSHE'].includes(market)) return 'XSHE';
-  return undefined;
-}
-
 export function quoteIdentity(provider: MarketProviderId, holding: HoldingRow) {
   return {
     symbol: holding.symbol,
@@ -147,19 +134,10 @@ export function instrument(provider: MarketProviderId, holding: Pick<HoldingRow,
 
 export function eligibility(config: Config, holding: HoldingRow, family: FamilyRow,
   summary?: Pick<HoldingComputedSummary, 'status' | 'quantity'>): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
-  const disabled = (mode: HoldingMarketStatus['mode']) => ({ mode, provider: null });
-  if (summary?.status === 'settled') return disabled('settled');
-  if (!holding.symbol.trim()) return disabled('manual');
-  if (summary && !summary.quantity) return disabled('missing_units');
-  const china = family.currency === 'CNY' && (!!mainlandListing(holding) ||
-    (holding.type === 'fund' && /^\d{6}$/.test(holding.symbol) &&
-      ['', 'CN', 'EASTMONEY'].includes(holding.exchange.toUpperCase())));
-  if (china && config.chinaEnabled) return { mode: 'ready', provider: 'eastmoney' };
-  if (config.globalProvider === 'custom') return { mode: 'ready', provider: 'custom' };
-  if (china) return disabled('off');
-  if (!['stock', 'fund', 'etf'].includes(holding.type)) return disabled('unsupported');
-  if (config.globalProvider === 'off') return disabled('off');
-  return { mode: 'ready', provider: config.globalProvider };
+  if (summary?.status === 'settled') return { mode: 'settled', provider: null };
+  const route = marketRoute(config, holding, family.currency);
+  if (route.mode === 'ready' && summary && !summary.quantity) return { mode: 'missing_units', provider: null };
+  return route;
 }
 
 export function statusReader(db: DbExecutor, family: FamilyRow) {

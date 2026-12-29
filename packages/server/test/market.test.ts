@@ -8,6 +8,7 @@ import { createTestApp } from './helpers/create-test-app';
 import { createSessionClient, setupAdminAndMember, type SessionClient } from './helpers/api-client';
 
 const settings = '/api/market/settings';
+const capabilities = '/api/market/capabilities';
 const probe = '/api/market/test';
 const sync = '/api/market/sync';
 const endpoint = 'https://example.org/quotes';
@@ -63,6 +64,24 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('exposes only the provider selection and automatic sync preference to signed-in family members', async () => {
+    const { app, admin, member, calls } = await household();
+    expect((await createSessionClient(app).get(capabilities)).statusCode).toBe(401);
+    expect((await member.get(capabilities)).json()).toEqual({
+      chinaEnabled: false, globalProvider: 'off', autoSync: true,
+    });
+    const selection = { chinaEnabled: true, globalProvider: 'custom', autoSync: false };
+    expect((await save(admin, { ...selection, version: 0, keys: { custom: 'test-only' } })).statusCode).toBe(200);
+    for (const client of [admin, member]) {
+      const response = await client.get(capabilities);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(selection);
+      expect(response.headers['cache-control']).toBe('no-store');
+    }
+    expect((await member.get(settings)).statusCode).toBe(403);
+    expect(calls).toHaveLength(0);
+  });
+
   it('keeps setup offline, restricts configuration to admins and enforces permissions on held assets', async () => {
     const { admin, member, calls, app, create, detail } = await household();
     const holdingId = await create();
@@ -138,6 +157,93 @@ describe('market connections', () => {
 });
 
 describe('confirmed market valuations', () => {
+  it('keeps bank products, money market funds and gold out of built-in feeds even with six-digit codes or units', async () => {
+    const { admin, create, detail, app, calls } = await household();
+    expect((await save(admin, {
+      ...enabled, chinaEnabled: true, globalProvider: 'yahoo', yahooAuthorized: true,
+    })).statusCode).toBe(200);
+    const blank = await create({ type: 'bank_wealth', symbol: '', initialQuantity: undefined });
+    expect((await detail(blank)).holding.market.mode).toBe('manual');
+    for (const type of ['bank_wealth', 'demand', 'money_market', 'gold']) {
+      const manual = await create({ type, symbol: '133064A', initialQuantity: undefined });
+      const coded = await create({ type, symbol: '133064A' });
+      const withUnits = await create({ type, symbol: '000001', exchange: 'CN' });
+      for (const id of [manual, coded, withUnits]) {
+        expect((await detail(id)).holding.market).toMatchObject({
+          mode: type === 'bank_wealth' ? 'manual' : 'unsupported', provider: null, autoSync: false,
+        });
+      }
+      expect((await admin.post(sync, { holdingId: withUnits })).json()).toEqual({ items: [] });
+    }
+    await app.market.runScheduled();
+    expect((await admin.post(sync, {})).json()).toEqual({ items: [] });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('only shows a daily bank gain in the list when consecutive values are available through today', async () => {
+    const { admin, create, clock } = await household();
+    const id = await create({ type: 'bank_wealth', symbol: '133064A', initialQuantity: undefined });
+    const summary = async () => (await admin.get('/api/holdings')).json().groups[0].items[0].summary;
+    const mark = async (occurredOn: string, amount: string) => {
+      expect((await admin.post('/api/holdings/' + id + '/events', {
+        type: 'valuation', occurredOn, amount,
+      })).statusCode).toBe(201);
+    };
+    await mark('2026-05-08', '1060.50');
+    expect(await summary()).toMatchObject({
+      cumulativeGainCents: 6050, dailyGainCents: null, dailyReturnPct: null,
+    });
+    await mark('2026-05-07', '1050');
+    expect(await summary()).toMatchObject({
+      cumulativeGainCents: 6050, dailyGainCents: 1050, dailyReturnPct: 1,
+    });
+    clock.now = new Date('2026-05-09T12:30:00Z');
+    expect(await summary()).toMatchObject({
+      dailyGainCents: null, dailyReturnPct: null, lastValuationOn: '2026-05-08',
+    });
+    await mark('2026-05-09', '1060.50');
+    expect(await summary()).toMatchObject({
+      dailyGainCents: 0, dailyReturnPct: 0,
+    });
+  });
+
+  it('skips manual bank products in custom, scheduled, and single-holding sync', async () => {
+    const { admin, create, detail, calls, app } = await household();
+    const id = await create({ type: 'bank_wealth', symbol: '000001', exchange: 'Legacy-X' });
+    const before = await detail(id);
+    expect((await save(admin, { ...enabled, chinaEnabled: true })).statusCode).toBe(200);
+    expect((await detail(id)).holding.market).toMatchObject({
+      mode: 'manual', provider: null, autoSync: false, quoteDate: null,
+    });
+    await app.market.runScheduled();
+    expect((await admin.post(sync, {})).json()).toEqual({ items: [] });
+    expect((await admin.post(sync, { holdingId: id })).json()).toEqual({ items: [] });
+    expect(calls).toHaveLength(0);
+    expect((await detail(id)).events).toEqual(before.events);
+  });
+
+  it('supports gold with units through an explicitly configured custom feed', async () => {
+    const { admin, create, detail, calls } = await household();
+    const symbol = 'GOLD-G';
+    const exchange = '';
+    const draft = { type: 'gold', symbol };
+    const id = await create({ ...draft, exchange });
+    const manual = await create({ ...draft, initialQuantity: undefined });
+    expect((await save(admin, { ...enabled, chinaEnabled: true })).statusCode).toBe(200);
+    expect((await detail(manual)).holding.market.mode).toBe('missing_units');
+    expect((await detail(id)).holding.market).toMatchObject({ mode: 'ready', provider: 'custom' });
+    expect((await admin.post(sync, {})).json().items).toMatchObject([{ holdingId: id, status: 'updated' }]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url.origin + calls[0]!.url.pathname).toBe(endpoint);
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({
+      symbol, exchange, currency: 'CNY', date: '2026-05-08',
+    });
+    expect((await detail(id)).summary).toMatchObject({
+      currentMarketCents: 110000, dailyGainCents: 5000, cumulativeGainCents: 10000,
+    });
+    expect((await detail(manual)).summary.currentMarketCents).toBe(100000);
+  });
+
   it('distinguishes a Shenzhen stock and a mutual fund with identical numeric symbols', async () => {
     const { admin, create, detail, calls, scenario } = await household();
     const stock = await create({ type: 'stock', symbol: '000001' });

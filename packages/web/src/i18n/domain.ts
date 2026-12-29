@@ -41,10 +41,13 @@ const INSTITUTION_EN_MAP: Record<string, string> = {
 const HOLDING_LABELS: Record<HoldingType, Record<Locale, string>> = {
   demand: { en: 'Cash & Savings', 'zh-CN': '现金及储蓄' },
   fixed: { en: 'Fixed Deposit', 'zh-CN': '定期存款' },
+  bank_wealth: { en: 'Bank Wealth Product', 'zh-CN': '银行理财' },
+  usd_wealth: { en: 'USD Investment', 'zh-CN': '美元理财' },
   money_market: { en: 'Money Market Fund', 'zh-CN': '货币基金' },
   fund: { en: 'Mutual Fund', 'zh-CN': '基金' },
   stock: { en: 'Stock', 'zh-CN': '股票' },
   etf: { en: 'ETF', 'zh-CN': 'ETF' },
+  gold: { en: 'Gold', 'zh-CN': '黄金' },
   bond: { en: 'Bond', 'zh-CN': '债券' },
   other: { en: 'Other', 'zh-CN': '其他' },
 };
@@ -103,6 +106,12 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.invalidSymbol]: 'Enter a product code of up to 32 characters without control characters',
   [MESSAGES.invalidExchange]: 'Enter a market of up to 32 characters without control characters',
   [MESSAGES.invalidQuantity]: 'Enter positive units with up to 12 whole digits and 8 decimal places',
+  [MESSAGES.usdRateInvalid]: 'Enter a positive USD to CNY rate with up to 8 decimal places.',
+  [MESSAGES.usdCnyOnly]: 'USD investments are available in CNY households.',
+  [MESSAGES.usdTotalOnly]: 'Enter the USD amount without units or a unit price.',
+  [MESSAGES.usdRateUnexpected]: 'Only USD investments accept a USD to CNY rate.',
+  [MESSAGES.usdConversionRange]: 'The converted CNY value is out of range. Check the amount and rate.',
+  [MESSAGES.usdTypeLocked]: 'The currency of a saved holding cannot be changed.',
   [MESSAGES.invalidUnitPrice]: 'Enter a nonnegative unit price with up to 12 whole digits and 8 decimal places',
   [MESSAGES.quantityRequired]: 'Enter the number of units for this transaction',
   [MESSAGES.trackingRequired]: 'Set units on the initial purchase or the first unit price valuation',
@@ -195,8 +204,35 @@ const EN_MONTHS_LONG = [
 ];
 const EN_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-export function localizeMessage(msg: string): string {
+const GOLD_ERRORS: Record<string, Record<Locale, string>> = {
+  [MESSAGES.invalidQuantity]: {
+    en: 'Enter a positive weight in grams with up to 12 whole digits and 8 decimal places.',
+    'zh-CN': '克重须大于 0，整数最多 12 位，小数最多 8 位。',
+  },
+  [MESSAGES.invalidUnitPrice]: {
+    en: 'Enter a nonnegative price per gram with up to 12 whole digits and 8 decimal places.',
+    'zh-CN': '每克金价须大于或等于 0，整数最多 12 位，小数最多 8 位。',
+  },
+  [MESSAGES.quantityRequired]: { en: 'Enter the weight in grams.', 'zh-CN': '请填写黄金克重。' },
+  [MESSAGES.trackingRequired]: {
+    en: 'Set the weight on the initial purchase or the first valuation using a price per gram.',
+    'zh-CN': '请先在首次买入或首次按金价估值时设置持有克重。',
+  },
+  [MESSAGES.quantityExceeded]: {
+    en: 'Sell less than the weight held or choose full redemption to close the holding.',
+    'zh-CN': '卖出克重须少于当前持有克重，清仓请选择全部赎回。',
+  },
+  [MESSAGES.unexpectedQuantity]: {
+    en: 'This event cannot set a new weight. Check earlier weight records.',
+    'zh-CN': '这条记录不能填写克重，请检查历史克重记录。',
+  },
+  [MESSAGES.valuationConflict]: { en: 'Enter either the total value or the price per gram.', 'zh-CN': '总市值和每克金价只能填写一项。' },
+  [MESSAGES.valuationOverflow]: { en: 'The gold value exceeds the amount limit.', 'zh-CN': '按克重和金价计算的市值超出金额上限。' },
+};
+
+export function localizeMessage(msg: string, holdingType?: HoldingType): string {
   const { locale } = useI18n();
+  if (holdingType === 'gold' && Object.hasOwn(GOLD_ERRORS, msg)) return GOLD_ERRORS[msg]![locale.value];
   if (locale.value === 'zh-CN') return msg;
   const row = msg.match(/^第 (\d+) 行：(.+)$/);
   if (!row) return SHARED_MESSAGES_EN[msg] ?? msg;
@@ -216,6 +252,14 @@ export function txTypeLabel(type: TransactionType): string {
 export function holdingTypeLabel(type: HoldingType): string {
   const { locale } = useI18n();
   return HOLDING_LABELS[type][locale.value];
+}
+
+type UnitField = 'unitMode' | 'quantity' | 'firstQuantity' | 'unitsAdded' | 'unitsSold' | 'units' |
+  'historyUnits' | 'unitPrice' | 'price' | 'available' | 'setUnits' | 'fullRedemption' | 'changes';
+
+export function unitLabel(type: HoldingType, field: UnitField): string {
+  const { t } = useI18n();
+  return t(type === 'gold' ? `gold.${field}` : `position.${field}`);
 }
 
 export function holdingEventLabel(type: HoldingEventType): string {

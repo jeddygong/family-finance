@@ -1,8 +1,9 @@
-import type { HoldingMarketStatus, MarketSyncItem } from '@family-finance/shared';
+import { supportsBuiltInPrices, type HoldingMarketStatus, type HoldingType, type MarketSyncItem } from '@family-finance/shared';
 import { t } from '../../i18n';
 
-export function marketLabel(market: HoldingMarketStatus) {
+export function marketLabel(market: HoldingMarketStatus, type?: HoldingType) {
   if (market.mode === 'settled') return t('holdings.statusSettled');
+  if (market.mode === 'unsupported' && type && !supportsBuiltInPrices(type)) return t('quotes.manual');
   if (market.mode !== 'ready') return t(`quotes.${market.mode}`);
   return market.provider ? t(`market.provider.${market.provider}`) : t('quotes.market');
 }

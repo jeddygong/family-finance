@@ -36,7 +36,7 @@ export const DEFAULT_GAIN_COLOR = 'red-up';
 
 export const TRANSACTION_TYPES: readonly TransactionType[] = ['expense', 'income'];
 export const HOLDING_TYPES = [
-  'demand', 'fixed', 'money_market', 'fund', 'stock', 'etf', 'bond', 'other',
+  'demand', 'fixed', 'bank_wealth', 'usd_wealth', 'money_market', 'fund', 'stock', 'etf', 'gold', 'bond', 'other',
 ] as const;
 
 export const PRESET_CATEGORIES: readonly PresetCategoryDefinition[] = [
@@ -86,6 +86,12 @@ export const MESSAGES = {
   invalidSymbol: '产品代码不能超过 32 个字符，且不能包含控制字符',
   invalidExchange: '交易市场不能超过 32 个字符，且不能包含控制字符',
   invalidQuantity: '份额须大于 0，整数最多 12 位，小数最多 8 位',
+  usdRateInvalid: '请填写大于 0 的美元兑人民币汇率，最多 8 位小数',
+  usdCnyOnly: '美元理财仅适用于人民币账本',
+  usdTotalOnly: '美元理财请填写美元总额，无需填写份额或单位净值',
+  usdRateUnexpected: '仅美元理财可以使用美元兑人民币汇率',
+  usdConversionRange: '折算后的人民币金额超出可记录范围，请核对美元金额与汇率',
+  usdTypeLocked: '已保存的持仓不能更改计价币种',
   invalidUnitPrice: '单位净值须大于或等于 0，整数最多 12 位，小数最多 8 位',
   quantityRequired: '请填写对应的份额',
   trackingRequired: '请先在首次买入或首次净值估值时设置持有份额',
