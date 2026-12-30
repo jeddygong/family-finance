@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ChevronRight,
   Building2,
+  Settings2,
   ListChecks,
   CheckCircle2,
   Clock,
@@ -18,7 +19,6 @@ import {
 import { MESSAGES } from '@family-finance/shared';
 import type { EnrichedHolding, HoldingInstitutionGroup } from '../../api/holdings';
 import { useHoldingsOverview } from './useHoldingsOverview';
-import MarketSummary from './MarketSummary.vue';
 import PerformancePanel from './PerformancePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
@@ -141,6 +141,12 @@ function maskOrFormat(cents: number, signed = false): string {
               {{ t('holdings.manageInstitutions') }}
             </el-button>
           </RouterLink>
+          <RouterLink v-if="auth.isAdmin" to="/settings#market-data">
+            <el-button plain type="primary">
+              <Settings2 :size="15" :stroke-width="1.75" class="btn-ico" />
+              {{ t('market.title') }}
+            </el-button>
+          </RouterLink>
         </template>
       </div>
     </header>
@@ -225,6 +231,12 @@ function maskOrFormat(cents: number, signed = false): string {
           <el-button plain type="primary" round>
             <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
             {{ t('holdings.manageInstitutions') }}
+          </el-button>
+        </RouterLink>
+        <RouterLink v-if="auth.isAdmin" to="/settings#market-data">
+          <el-button plain type="primary" round>
+            <Settings2 :size="15" :stroke-width="1.75" class="btn-ico" />
+            {{ t('market.title') }}
           </el-button>
         </RouterLink>
       </div>
@@ -316,14 +328,6 @@ function maskOrFormat(cents: number, signed = false): string {
       :title="localizeMessage(loadError)"
       show-icon
       :closable="false"
-    />
-
-    <MarketSummary
-      v-if="!isDemo"
-      :holdings="activeItems"
-      :member-id="memberId"
-      :loading="loading"
-      @synced="loadOverview"
     />
 
     <!-- ==================== ATTENTION BANNER ==================== -->
@@ -580,8 +584,19 @@ function maskOrFormat(cents: number, signed = false): string {
 }
 
 .mobile-quick-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
   gap: 0.55rem;
+}
+
+.mobile-quick-actions .el-button {
+  width: 100%;
+  margin: 0;
+}
+
+.attention-item .mono-bold {
+  flex-shrink: 0;
+  max-width: 50%;
 }
 
 .eyebrow-dot {
@@ -715,7 +730,7 @@ function maskOrFormat(cents: number, signed = false): string {
 }
 
 .attention-item, .inst-bar-row, .hero-amount, .subpanel-value { overflow-wrap: anywhere; }
-.inst-bar-row .row-between, .metric-foot, .mobile-quick-actions { flex-wrap: wrap; }
+.inst-bar-row .row-between, .metric-foot { flex-wrap: wrap; }
 .list-link { display: inline-flex; align-items: center; font-weight: 600; font-size: 13px; color: var(--color-accent); }
 .metric-card, .hero-main-row, .hero-dark-subpanel, .hero-label-row a, .alert-link { color: inherit; text-decoration: none; }
 .metric-card:is(:hover, :focus-visible) { border-color: var(--color-accent); transform: translateY(-2px); }

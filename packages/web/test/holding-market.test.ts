@@ -78,7 +78,7 @@ it('only suggests units when a price source matches the product, code, market an
   expect(instrumentHint(etf, 'CNY', east, false))
     .toEqual({ text: expect.stringContaining('Eastmoney'), suggestUnits: true });
   expect(instrumentHint(etf, 'CNY', east, true))
-    .toEqual({ text: expect.stringContaining('Refresh prices'), suggestUnits: false });
+    .toEqual({ text: expect.stringContaining('Update gain'), suggestUnits: false });
 });
 
 it('respects opt-in custom feeds, blank codes and scheduled updates', () => {

@@ -9,12 +9,12 @@ export function productTypes(currency: CurrencyCode, editing?: HoldingType) {
 
 type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type'> & {
   summary: Pick<EnrichedHolding['summary'], 'status' | 'hasBuyMore' | 'isMaturingSoonOrOverdue' | 'isValuationStale'
-    | 'cumulativeGainCents' | 'totalBoughtCents' | 'currentMarketCents'>;
+    | 'dailyGainCents' | 'cumulativeGainCents' | 'totalBoughtCents' | 'currentMarketCents'>;
 };
 
 export function filterPositions<T extends FilterRow>(
   items: readonly T[],
-  filters: { status: string; alertsOnly?: boolean; owner: string; type: string; institution: string; sort: string },
+  filters: { status: string; alertsOnly?: boolean; owner: string; type: string; institution: string; sort: string; ascending?: boolean },
 ) {
   const { status, owner, type, institution, sort } = filters;
   const rows = items.filter(item => {
@@ -26,7 +26,16 @@ export function filterPositions<T extends FilterRow>(
       && (!institution || institution === item.institutionId)
       && (!type || type === item.type);
   });
+  if (sort === 'daily' || sort === 'gain') {
+    const metric = sort === 'daily' ? 'dailyGainCents' : 'cumulativeGainCents';
+    return rows.sort((a, b) => {
+      const left = a.summary[metric];
+      const right = b.summary[metric];
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      return filters.ascending ? left - right : right - left;
+    });
+  }
   if (status === 'settled') return rows;
-  const metric = sort === 'gain' ? 'cumulativeGainCents' : sort === 'bought' ? 'totalBoughtCents' : 'currentMarketCents';
+  const metric = sort === 'bought' ? 'totalBoughtCents' : 'currentMarketCents';
   return rows.sort((a, b) => b.summary[metric] - a.summary[metric]);
 }

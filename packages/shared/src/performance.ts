@@ -1,5 +1,5 @@
 import { DEFAULT_CURRENCY, MAX_CENTS, MESSAGES, type CurrencyCode } from './constants';
-import { daysBetween } from './date';
+import { addDays, daysBetween } from './date';
 import { currencyFractionDigits } from './money';
 import { usdToCnyCents } from './usd';
 import type {
@@ -214,6 +214,46 @@ export function computeHoldingReturns(
   currency: CurrencyCode = DEFAULT_CURRENCY,
 ): HoldingReturnPoint[] {
   return replayHoldingEvents(events, currency).points;
+}
+
+export type GainPeriod = 'day' | 'week' | 'month' | 'year';
+
+function periodStart(date: string, period: GainPeriod) {
+  if (period === 'day') return date;
+  if (period === 'month') return date.slice(0, 7) + '-01';
+  if (period === 'year') return date.slice(0, 4) + '-01-01';
+  // Ledger dates already reflect the household timezone. Monday starts the week.
+  const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
+  return addDays(date, -((weekday + 6) % 7));
+}
+
+/** Group the ordered, cash-flow-adjusted results from computeHoldingReturns.
+ * An interval begins the day after its baseline close. If it crosses a period
+ * boundary we cannot split it. Report the actual coverage of each bar. */
+export function holdingPeriodGains(points: readonly HoldingReturnPoint[], period: GainPeriod) {
+  const bars: { periodStart: string; from: string; to: string; gainCents: number }[] = [];
+  for (const point of points) {
+    const start = periodStart(point.date, period);
+    if (point.kind === 'initial') {
+      // Opening fees or a same-day change count towards longer periods, but
+      // there is no comparable previous close for a daily gain.
+      if (period !== 'day' && point.cumulativeGainCents !== 0) {
+        bars.push({ periodStart: start, from: point.date, to: point.date, gainCents: point.cumulativeGainCents });
+      }
+      continue;
+    }
+    if (point.gainCents == null || !point.fromDate) continue;
+    const from = addDays(point.fromDate, 1);
+    if (from < start) continue;
+    const bar = bars.at(-1);
+    if (bar?.periodStart === start) {
+      bar.to = point.date;
+      bar.gainCents += point.gainCents;
+    } else {
+      bars.push({ periodStart: start, from, to: point.date, gainCents: point.gainCents });
+    }
+  }
+  return bars;
 }
 
 /** Preserve settled gains. Never fill missing dates with zero or assign a

@@ -109,7 +109,7 @@ All providers start off, including after an upgrade. Setup needs no API key. The
 
 1. An administrator opens **Settings → Market Data**, enables a source and tests it. Check that your account permits the intended use, including display to other household members. Testing uses a sample symbol and costs one request. A successful test does not guarantee access to every instrument.
 2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. Market data providers must quote in the household currency.
-3. Select **Refresh prices** in Holdings or refresh one position in its details. Members can refresh positions they can edit. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
+3. Administrators can also open **Market Data** next to **Institutions** in Holdings. Open a linked position and select **Update gain** next to the daily gain to fetch its latest available price. Members can refresh positions they can edit. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
 
 | Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
 |---|---|---|

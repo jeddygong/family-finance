@@ -5,7 +5,8 @@ import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
 
 const props = defineProps<{
-  points: PortfolioReturnPoint[];
+  points: Pick<PortfolioReturnPoint, 'date' | 'cumulativeGainCents'>[];
+  fullHistory?: boolean;
   today: string;
   selected: string;
 }>();
@@ -20,7 +21,7 @@ const periods = computed(() => [
   { label: t('common.all'), value: 0 },
 ]);
 const start = computed(() => {
-  if (period.value === 0) return props.points[0]?.date ?? props.today;
+  if (props.fullHistory || period.value === 0) return props.points[0]?.date ?? props.today;
   if (period.value === 365) return addDays(shiftYears(props.today, -1), 1);
   return addDays(props.today, 1 - period.value);
 });
@@ -40,7 +41,7 @@ const chart = computed(() => {
   const y = (amount: number) => max === min ? 50 : 90 - 80 * (amount - min) / (max - min);
   const nodes = visible.map((point, index) => ({
     ...point,
-    x: 2 + 96 * daysBetween(start.value, point.date) / span,
+    x: start.value === props.today ? 50 : 2 + 96 * daysBetween(start.value, point.date) / span,
     y: y(point.cumulativeGainCents),
     gap: index > 0 && daysBetween(visible[index - 1]!.date, point.date) > 1,
   }));
@@ -79,7 +80,7 @@ function pick(event: MouseEvent) {
 
 <template>
   <section class="stack-sm">
-    <div class="row-between head">
+    <div v-if="!fullHistory" class="row-between head">
       <h3 class="section-title">{{ t('performance.chart') }}</h3>
       <el-segmented v-model="period" size="small" :options="periods" :aria-label="t('performance.range')" />
     </div>
@@ -136,7 +137,7 @@ function pick(event: MouseEvent) {
       </div>
     </template>
     <div v-else class="empty field-hint">{{ t('performance.noValues') }}</div>
-    <span class="field-hint">{{ t('performance.chartHint') }}</span>
+    <span class="field-hint">{{ t(fullHistory ? 'trend.totalHint' : 'performance.chartHint') }}</span>
   </section>
 </template>
 

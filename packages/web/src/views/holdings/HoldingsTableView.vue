@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Eye, EyeOff, RotateCcw } from 'lucide-vue-next';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Eye, EyeOff, RotateCcw } from 'lucide-vue-next';
 import { sumActiveHoldingsOverview, type HoldingEventType, type HoldingType } from '@family-finance/shared';
 import type { EnrichedHolding } from '../../api/holdings';
 import { useAuthStore } from '../../stores/auth';
@@ -22,7 +22,7 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
-const { t } = useI18n();
+const { t, isZh } = useI18n();
 const { currencyCode, formatUsd } = useMoney();
 const dailyTarget = ref<EnrichedHolding | null>(null);
 const { allHoldings, activeItems, loading, loadError, hideAmounts, loadOverview } =
@@ -66,15 +66,20 @@ const institutions = computed(() => new Map(allHoldings.value.map(item => [
   item.institutionId, institutionLabel(item.institutionName),
 ])));
 const types = computed(() => productTypes(currencyCode.value));
+const ascending = computed(() => route.query.order === 'asc');
+function toggleSort(sort: string) {
+  const order = route.query.sort === sort && !ascending.value ? 'asc' : undefined;
+  void router.replace({ query: { ...route.query, sort, order } });
+}
 const filteredHoldings = computed(() => filterPositions(allHoldings.value, {
   status: status.value, alertsOnly: alertsOnly.value, owner: owner.value, type: type.value, institution: institution.value,
-  sort: String(route.query.sort ?? 'market'),
+  sort: String(route.query.sort ?? 'market'), ascending: ascending.value,
 }));
 function detailLink(id: string) {
   return { name: 'holding-detail', params: { id }, query: { ...route.query, from: 'list' } };
 }
 function resetFilters() {
-  void router.replace({ name: 'holdings-list', query: { sort: route.query.sort } });
+  void router.replace({ name: 'holdings-list', query: { sort: route.query.sort, order: route.query.order } });
 }
 function openValuation() {
   if (dailyTarget.value) openQuickEvent(dailyTarget.value, 'valuation');
@@ -105,10 +110,17 @@ function holdingPositionRatio(item: EnrichedHolding): number {
   );
 }
 
-const gainColumns = [
-  { label: 'performance.daily', cents: 'dailyGainCents', rate: 'dailyReturnPct' },
-  { label: 'holdings.colGain', cents: 'cumulativeGainCents', rate: 'cumulativeReturnPct' },
-] as const;
+const gainColumns = computed(() => ([
+  { sort: 'daily', label: 'performance.daily', cents: 'dailyGainCents', rate: 'dailyReturnPct' },
+  { sort: 'gain', label: 'holdings.colGain', cents: 'cumulativeGainCents', rate: 'cumulativeReturnPct' },
+] as const).map(col => {
+  const active = route.query.sort === col.sort;
+  return {
+    ...col, active,
+    icon: !active ? ArrowUpDown : ascending.value ? ArrowUp : ArrowDown,
+    action: t(active && !ascending.value ? 'positions.sortAsc' : 'positions.sortDesc', { label: t(col.label) }),
+  };
+}));
 
 const dailyHint = computed(() =>
   filteredHoldings.value.some(({ summary }) =>
@@ -179,9 +191,17 @@ const dailyHint = computed(() =>
     <el-skeleton v-if="loading && !allHoldings.length" :rows="6" animated />
     <el-empty v-else-if="!filteredHoldings.length && !loadError" :description="t('holdings.emptyFilter')" />
     <template v-else-if="filteredHoldings.length">
+      <div class="mobile-sort">
+        <button
+          v-for="col in gainColumns" :key="col.sort" type="button" class="gain-sort"
+          :class="{ active: col.active }" :aria-label="col.action" @click="toggleSort(col.sort)"
+        >
+          {{ t(col.label) }} <component :is="col.icon" :size="15" aria-hidden="true" />
+        </button>
+      </div>
       <el-card shadow="never" class="portfolio-table">
         <el-table :data="filteredHoldings" row-key="id" class="holdings-table">
-          <el-table-column :label="t('holdingCreate.nameLabel')" min-width="140">
+          <el-table-column :label="t('holdingCreate.nameLabel')" min-width="116">
             <template #default="{ row }">
               <RouterLink :to="detailLink(row.id)" class="table-name-link">
                 <span class="row-wrap">
@@ -200,19 +220,22 @@ const dailyHint = computed(() =>
             </template>
           </el-table-column>
 
-          <el-table-column :label="t('holdingCreate.ownerLabel')" min-width="62">
+          <el-table-column :label="t('holdingCreate.ownerLabel')" :min-width="isZh ? 50 : 56">
             <template #default="{ row }">{{ owners.get(row.ownerUserId) }}</template>
           </el-table-column>
-          <el-table-column :label="t('holdingCreate.instLabel')" min-width="74">
+          <el-table-column :label="t('holdingCreate.instLabel')" :min-width="isZh ? 60 : 86">
             <template #default="{ row }">{{ institutions.get(row.institutionId) }}</template>
           </el-table-column>
-          <el-table-column :label="t('holdings.colMarket')" align="right" min-width="98">
+          <el-table-column :label="t('positions.boughtOn')" min-width="86">
+            <template #default="{ row }"><time class="mono table-sub">{{ row.firstBoughtOn }}</time></template>
+          </el-table-column>
+          <el-table-column :label="t('holdings.colMarket')" align="right" :min-width="isZh ? 94 : 102">
             <template #default="{ row }">
               <AmountText :masked="hideAmounts" :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
             </template>
           </el-table-column>
 
-          <el-table-column :label="t('holdings.colBought')" align="right" min-width="98">
+          <el-table-column :label="t('holdings.colBought')" align="right" :min-width="isZh ? 98 : 102">
             <template #default="{ row }">
               <AmountText :masked="hideAmounts"
                 :cents="row.summary.totalBoughtCents"
@@ -227,8 +250,16 @@ const dailyHint = computed(() =>
             :key="col.cents"
             :label="t(col.label)"
             align="right"
-            min-width="92"
+            :min-width="isZh ? 94 : 98"
           >
+            <template #header>
+              <button
+                type="button" class="gain-sort" :class="{ active: col.active }"
+                :aria-label="col.action" :title="col.action" @click="toggleSort(col.sort)"
+              >
+                {{ t(col.label) }} <component :is="col.icon" :size="14" aria-hidden="true" />
+              </button>
+            </template>
             <template #default="{ row }">
               <HoldingGain
                 :masked="hideAmounts"
@@ -238,7 +269,7 @@ const dailyHint = computed(() =>
             </template>
           </el-table-column>
 
-          <el-table-column :label="t('holdings.colWeight')" min-width="60" align="center">
+          <el-table-column :label="t('holdings.colWeight')" min-width="56" align="center">
             <template #default="{ row }">
               <div v-if="row.summary.status === 'active'" class="pos-cell">
                 <el-progress
@@ -255,7 +286,7 @@ const dailyHint = computed(() =>
             </template>
           </el-table-column>
 
-          <el-table-column :label="t('holdings.colTermUpdate')" min-width="128">
+          <el-table-column :label="t('holdings.colTermUpdate')" min-width="116">
             <template #default="{ row }">
               <div class="stack-xs">
                 <span v-if="row.summary.status === 'settled'" class="mono table-sub">
@@ -281,7 +312,7 @@ const dailyHint = computed(() =>
             </template>
           </el-table-column>
 
-          <el-table-column :label="t('common.actions')" align="center" fixed="right" width="128">
+          <el-table-column :label="t('common.actions')" align="center" fixed="right" :width="isDemo ? 64 : isZh ? 116 : 136">
             <template #default="{ row }">
               <div class="table-actions">
                 <template v-if="!isDemo && row.canEdit && row.summary.status === 'active'">
@@ -358,6 +389,7 @@ const dailyHint = computed(() =>
                 {{ t('holdingCreate.instLabel') }} · {{ institutions.get(item.institutionId) }}
               </span>
               <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
+              <span>{{ t('positions.boughtOn') }} · <time class="mono">{{ item.firstBoughtOn }}</time></span>
               <span v-if="item.maturityOn && !alertsOnly" class="mono">
                 {{ t('holdings.dueOn', { date: item.maturityOn }) }}
               </span>
@@ -468,14 +500,35 @@ const dailyHint = computed(() =>
 .filter-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .filters .el-button :deep(span) { gap: 0.3rem; }
 .positions .page-header { align-items: center; }
-.portfolio-table :deep(.el-card__body) { padding: 0.75rem; }
+.portfolio-table :deep(.el-card__body) { padding: 0.5rem; }
 .table-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.1rem; justify-items: center; }
 .daily-btn, .detail-link:only-child { grid-column: 1 / -1; font-weight: 600; }
 .table-actions .el-button, .h5-actions .el-button { margin: 0; }
 .table-name-link, .h5-holding-card { overflow-wrap: anywhere; }
 .h5-holding-card .row-between { flex-wrap: wrap; }
+.gain-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.gain-sort svg { flex: none; }
+.gain-sort.active, .gain-sort:hover { color: var(--color-accent); }
+.mobile-sort { display: flex; gap: 0.5rem; font-size: 13px; color: var(--color-muted); }
+.mobile-sort .gain-sort {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+.mobile-sort .active { border-color: currentColor; }
 @media (min-width: 1024px) {
-  .positions .portfolio-cards { display: none; }
+  .positions .portfolio-cards, .mobile-sort { display: none; }
 }
 @media (max-width: 1023px) {
   .portfolio-table { display: none; }
@@ -493,6 +546,7 @@ const dailyHint = computed(() =>
 .holdings-table :deep(.cell) {
   padding-inline: 5px;
 }
+.holdings-table :deep(th .cell) { white-space: normal; }
 
 @media (max-width: 1359px) {
   .holdings-table :deep(.amount-text) { font-size: 12px; letter-spacing: -0.025em; }

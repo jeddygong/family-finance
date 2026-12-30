@@ -7,7 +7,7 @@ const base = {
   id: 'a', ownerUserId: 'one', institutionId: 'bank', type: 'fund',
   summary: {
     status: 'active', hasBuyMore: true, isMaturingSoonOrOverdue: true, isValuationStale: true,
-    currentMarketCents: 100, totalBoughtCents: 90, cumulativeGainCents: 10,
+    currentMarketCents: 100, totalBoughtCents: 90, cumulativeGainCents: 10, dailyGainCents: null,
   },
 } as const;
 const rows = [
@@ -42,5 +42,20 @@ describe('portfolio list', () => {
     expect(filterPositions(rows, { ...filters, sort: 'gain' })[0]?.id).toBe('a');
     expect(filterPositions(rows, { ...filters, sort: 'bought' })[0]?.id).toBe('b');
     expect(rows[0]?.id).toBe('a');
+  });
+  it('sorts daily amounts in either direction, leaving missing values last and ties stable', () => {
+    const items = [null, 0, -28, 92, 0, null].map((dailyGainCents, id) => ({
+      ...base, id, summary: { ...base.summary, dailyGainCents },
+    }));
+    const sort = (ascending: boolean) =>
+      filterPositions(items, { ...filters, sort: 'daily', ascending }).map(row => row.id);
+    expect(sort(false)).toEqual([3, 1, 4, 2, 0, 5]);
+    expect(sort(true)).toEqual([2, 1, 4, 3, 0, 5]);
+  });
+  it('supports cumulative sorting on redeemed positions and respects filters', () => {
+    const items = rows.map(row => ({ ...row, summary: { ...row.summary, status: 'settled' as const } }));
+    const query = { ...filters, status: 'settled', sort: 'gain', type: 'fund' };
+    expect(filterPositions(items, query).map(row => row.id)).toEqual(['a', 'd', 'b']);
+    expect(filterPositions(items, { ...query, ascending: true }).map(row => row.id)).toEqual(['b', 'a', 'd']);
   });
 });

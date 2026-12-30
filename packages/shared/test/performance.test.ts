@@ -6,6 +6,7 @@ import {
   computeHoldingSummary,
   dailyGainBasis,
   dailyGainPlan,
+  holdingPeriodGains,
   investmentCashDelta,
   quoteToValuation,
   replayHoldingEvents,
@@ -49,6 +50,45 @@ function event(
     quantity, unitPrice, version: 1, createdBy: 'user', createdAt: date, updatedAt: date, deletedAt: null,
   };
 }
+
+describe('holding gain chart', () => {
+  it('groups actual closes, including zero and a loss, without counting capital flows twice', () => {
+    const points = computeHoldingReturns([
+      { ...event(1, 1, 'buy_initial', 10000), feeCents: 10 },
+      event(2, 2, 'buy_more', 2000),
+      event(3, 2, 'valuation', 12050),
+      event(4, 2, 'valuation', 12100),
+      event(5, 3, 'valuation', 12100),
+      event(6, 4, 'dividend', 50),
+      event(7, 5, 'valuation', 12000),
+      event(8, 6, 'redeem_all', 11800),
+    ]);
+    expect(holdingPeriodGains(points, 'day').map(b => b.gainCents)).toEqual([100, 0, -200]);
+    // Jan 5 is Monday. The interval Jan 4–5 cannot be assigned to either week.
+    expect(holdingPeriodGains(points, 'week')).toEqual([
+      { periodStart: '2025-12-29', from: '2026-01-01', to: '2026-01-03', gainCents: 90 },
+      { periodStart: '2026-01-05', from: '2026-01-06', to: '2026-01-06', gainCents: -200 },
+    ]);
+    expect(holdingPeriodGains(points, 'month')[0]?.gainCents).toBe(-160);
+    expect(holdingPeriodGains(points, 'year')[0]?.gainCents).toBe(points.at(-1)?.cumulativeGainCents);
+  });
+
+  it('allows an exact boundary close and excludes gaps across a month or year', () => {
+    const points = computeHoldingReturns([
+      { ...event(1, 1, 'buy_initial', 1000), occurredOn: '2025-12-29' },
+      event(2, 2, 'valuation', 1050),
+      event(3, 31, 'valuation', 1080),
+      { ...event(4, 1, 'valuation', 1150), occurredOn: '2026-02-02' },
+    ]);
+    expect(holdingPeriodGains(points, 'day')).toEqual([]);
+    expect(holdingPeriodGains(points, 'month')).toEqual([
+      { periodStart: '2026-01-01', from: '2026-01-03', to: '2026-01-31', gainCents: 30 },
+      { periodStart: '2026-02-01', from: '2026-02-01', to: '2026-02-02', gainCents: 70 },
+    ]);
+    expect(holdingPeriodGains(points, 'year').map(b => b.gainCents)).toEqual([100]);
+    expect(points.at(-1)?.cumulativeGainCents).toBe(150);
+  });
+});
 
 describe('unit valuations', () => {
   it('rounds only after multiplying exact decimals, including whole currencies', () => {
