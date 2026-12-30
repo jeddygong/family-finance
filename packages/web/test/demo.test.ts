@@ -176,6 +176,13 @@ it('uses a synthetic in-memory ledger and keeps demo requests off the network', 
   const holdings = await fetchHoldingsOverview();
   expect(holdings.groups).toHaveLength(2);
   expect(holdings.settled).toHaveLength(1);
+  const deposit = (await fetchHoldingDetail('demo-deposit')).holding;
+  const selected = await fetchHoldingsOverview(deposit.ownerUserId);
+  expect(selected.groups.flatMap(group => group.items.map(item => item.id)).sort()).toEqual(['demo-deposit', 'demo-growth']);
+  expect(selected.settled).toEqual([]);
+  expect((await fetchHoldingPerformance(deposit.ownerUserId)).items.map(item => item.holdingId).sort())
+    .toEqual(['demo-deposit', 'demo-growth']);
+  expect(holdings.groups.flatMap(group => group.items).find(item => item.id === 'demo-index')?.summary.hasBuyMore).toBe(true);
   expect((await fetchHoldingDetail('demo-index')).holding.canEdit).toBe(false);
   const history = await fetchHoldingPerformance();
   const latest = history.items.find((item) => item.holdingId === 'demo-index')?.points.at(-1);

@@ -24,9 +24,9 @@ export function testMarketProvider(input: MarketTestInput): Promise<MarketTestRe
   return apiRequest('/api/market/test', { method: 'POST', body: input });
 }
 
-export function syncMarket(holdingId?: string): Promise<MarketSyncResult> {
+export function syncMarket(scope: { holdingId?: string; memberId?: string }): Promise<MarketSyncResult> {
   return apiRequest('/api/market/sync', {
     method: 'POST',
-    body: holdingId === undefined ? {} : { holdingId },
+    body: scope,
   });
 }

@@ -131,19 +131,23 @@ export function deleteInstitution(id: string): Promise<{ ok: boolean }> {
   });
 }
 
-export function fetchHoldingsOverview(): Promise<HoldingsOverviewResponse> {
-  return apiRequest('/api/holdings');
+function memberQuery(memberId?: string) {
+  return memberId ? '?memberId=' + encodeURIComponent(memberId) : '';
+}
+
+export function fetchHoldingsOverview(memberId?: string): Promise<HoldingsOverviewResponse> {
+  return apiRequest('/api/holdings' + memberQuery(memberId));
 }
 
 export function fetchUsdCnyRate(): Promise<{ rate: string; date: string; source: 'ECB' }> {
   return apiRequest('/api/holdings/usd-cny-rate');
 }
 
-export function fetchHoldingPerformance(): Promise<{
+export function fetchHoldingPerformance(memberId?: string): Promise<{
   today: string;
   items: Array<{ holdingId: string; points: HoldingReturnPoint[] }>;
 }> {
-  return apiRequest('/api/holdings/performance');
+  return apiRequest('/api/holdings/performance' + memberQuery(memberId));
 }
 
 export function batchValuateHoldings(payload: {

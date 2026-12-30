@@ -60,7 +60,7 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 **Account details.** The combined value adds the balance to the market value of open linked holdings for reference. Household assets count each holding once. You can edit an active account's opening date up to today or its first transaction, whichever comes first. A default link alone does not limit this date.
 
-Member filters use the owner for accounts and holdings, and the person who recorded the entry for income and expenses. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
+Select a member at the top of the overview, holdings or daily ledger. Accounts and holdings are filtered by owner. Income, expenses and ledger CSV exports are filtered by the person who recorded each entry. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
 
 Use **Export report** for a summary of the selected member or household. The original ledger CSV format is unchanged. A full SQLite backup preserves balances, transfers and account links.
 
@@ -93,7 +93,9 @@ Existing holdings keep their history and can still use a total market value.
 
 **Cumulative gain** equals market value plus net redemption proceeds and net cash dividends, less purchase costs including fees. Cumulative return divides this gain by total purchase costs.
 
-Open the portfolio from the market value, cumulative gain, purchases or alerts card. Filter by holder, product type and institution together. Choose **Update daily gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
+Open the portfolio from the market value, cumulative gain, purchases or alerts card. Combine owner, product type, institution and status filters. **Active** includes positions with additional purchases. **Topped up** shows only active positions with at least one additional purchase still on record. Fully redeemed positions appear under **Redeemed**. Use **Alerts only** to narrow active positions to those with maturity or stale valuation alerts.
+
+Choose **Update daily gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
 
 **Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
 

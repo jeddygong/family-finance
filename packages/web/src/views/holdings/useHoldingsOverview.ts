@@ -1,25 +1,28 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue';
 import { ApiError } from '../../api/client';
-import { fetchHoldingsOverview, type EnrichedHolding, type HoldingInstitutionGroup } from '../../api/holdings';
+import { fetchHoldingsOverview, type HoldingsOverviewResponse } from '../../api/holdings';
 import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../stores/auth';
+import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
 import { useHoldingRefresh } from './useHoldingRefresh';
 
 const hideAmounts = ref(false);
 
-export function useHoldingsOverview(paused: () => boolean) {
+export function useHoldingsOverview(paused: () => boolean, memberId?: Ref<string>) {
   const auth = useAuthStore();
+  const dict = useDictionaryStore();
   const modals = useModalsStore();
   const { t } = useI18n();
   const loading = ref(true);
   const loadError = ref('');
 
-  const totals = ref({ totalMarketCents: 0, totalGainCents: 0 });
-  const maturingOrOverdue = ref<EnrichedHolding[]>([]);
-  const staleValuation = ref<EnrichedHolding[]>([]);
-  const groups = ref<HoldingInstitutionGroup[]>([]);
-  const settled = ref<EnrichedHolding[]>([]);
+  const data = shallowRef<HoldingsOverviewResponse>();
+  const totals = computed(() => data.value?.totals ?? { totalMarketCents: 0, totalGainCents: 0 });
+  const maturingOrOverdue = computed(() => data.value?.attention.maturingOrOverdue ?? []);
+  const staleValuation = computed(() => data.value?.attention.staleValuation ?? []);
+  const groups = computed(() => data.value?.groups ?? []);
+  const settled = computed(() => data.value?.settled ?? []);
 
   const activeItems = computed(() => groups.value.flatMap((group) => group.items));
   const linkedMarket = computed(() => activeItems.value.find((item) => item.market?.mode === 'ready')?.market);
@@ -37,16 +40,12 @@ export function useHoldingsOverview(paused: () => boolean) {
       loadError.value = '';
     }
     try {
-      const res = await fetchHoldingsOverview();
+      const [res] = await Promise.all([fetchHoldingsOverview(memberId?.value), dict.loadMembers()]);
       if (token !== request || (background && !refresh.available())) return;
       loadError.value = '';
       refresh.markLoaded();
       auth.setToday(res.today);
-      totals.value = res.totals;
-      maturingOrOverdue.value = res.attention.maturingOrOverdue;
-      staleValuation.value = res.attention.staleValuation;
-      groups.value = res.groups;
-      settled.value = res.settled;
+      data.value = res;
     } catch (error) {
       if (token !== request || background) return;
       loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
@@ -55,12 +54,10 @@ export function useHoldingsOverview(paused: () => boolean) {
     }
   }
 
-  watch(
-    () => modals.holdingsVersion,
-    () => {
-      void loadOverview();
-    },
-  );
+  watch([() => memberId?.value, () => modals.holdingsVersion], ([member], [previous]) => {
+    if (member !== previous) data.value = undefined;
+    void loadOverview();
+  });
 
   onMounted(() => { void loadOverview(); });
   onBeforeUnmount(() => { request++; });

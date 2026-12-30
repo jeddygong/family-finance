@@ -51,6 +51,7 @@ const dashboard = shallowRef<{
 }>();
 
 const accountRoute = computed(() => ({ path: '/accounts', query: { memberId: memberId.value || undefined } }));
+const holdingsRoute = computed(() => ({ path: '/holdings', query: { memberId: memberId.value || undefined } }));
 const ledgerRoute = computed(() => ({ path: '/ledger', query: { memberId: memberId.value || undefined } }));
 const reportRoute = computed(() => ({ path: '/month', query: { memberId: memberId.value || undefined } }));
 const updatedAt = computed(() => {
@@ -98,17 +99,16 @@ async function loadDashboard() {
       fetchWealth(id),
       fetchMonthTransactions({ memberId: id }),
       fetchRecentTransactions(id),
-      fetchHoldingsOverview(),
+      fetchHoldingsOverview(id),
       dict.loadMembers(),
     ]);
     if (ticket !== request) return;
-    const owned = (item: EnrichedHolding) => !id || item.ownerUserId === id;
     auth.setToday(wealth.today);
     dashboard.value = {
       wealth, month, recent: recent.items,
-      holdings: investments.groups.flatMap(group => group.items).filter(owned),
-      maturing: investments.attention.maturingOrOverdue.filter(owned),
-      stale: investments.attention.staleValuation.filter(owned),
+      holdings: investments.groups.flatMap(group => group.items),
+      maturing: investments.attention.maturingOrOverdue,
+      stale: investments.attention.staleValuation,
     };
   } catch (cause) {
     if (ticket === request) {
@@ -132,7 +132,7 @@ function openAssets(key?: string) {
 function exportReport(command: string) {
   if (isDemo || masked.value || !dashboard.value) return;
   if (command === 'ledger') {
-    window.location.href = csvExportUrl(locale.value);
+    window.location.href = csvExportUrl(locale.value, memberId.value);
     return;
   }
   const { wealth, month } = dashboard.value;
@@ -212,13 +212,21 @@ function exportReport(command: string) {
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="report">{{ t('overview.report') }}</el-dropdown-item>
-              <el-dropdown-item v-if="!memberId" command="ledger">{{ t('overview.exportLedger') }}</el-dropdown-item>
+              <el-dropdown-item command="ledger">
+                {{ t(memberId ? 'overview.exportMemberLedger' : 'overview.exportLedger') }}
+              </el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
       </div>
     </header>
 
+    <MemberFilterBar
+      v-model="memberId"
+      :members="dict.members"
+      :label="t('holdingCreate.ownerLabel')"
+      :hint="memberId ? t('overview.memberHint') : ''"
+    />
     <el-skeleton v-if="loading" :rows="5" animated />
     <el-alert v-else-if="error" type="error" show-icon :closable="false" :title="error">
       <el-button link type="primary" @click="loadDashboard">{{ t('common.refreshLatest') }}</el-button>
@@ -245,7 +253,7 @@ function exportReport(command: string) {
           <el-button plain round size="small" :icon="ReceiptText" @click="router.push(ledgerRoute)">
             {{ t('nav.ledgerShort') }}
           </el-button>
-          <el-button plain round size="small" :icon="TrendingUp" @click="router.push('/holdings')">
+          <el-button plain round size="small" :icon="TrendingUp" @click="router.push(holdingsRoute)">
             {{ t('nav.holdings') }}
           </el-button>
           <el-button plain round size="small" :icon="BarChart3" @click="router.push(reportRoute)">
@@ -254,10 +262,6 @@ function exportReport(command: string) {
         </div>
       </div>
 
-      <div v-if="dict.members.length > 1" class="stack-xs">
-        <MemberFilterBar v-model="memberId" :members="dict.members" />
-        <span v-if="memberId" class="field-hint">{{ t('overview.memberHint') }}</span>
-      </div>
       <el-alert v-if="!dashboard.wealth.accounts.length" type="info" show-icon :closable="false">
         <span>{{ t('overview.noAccounts') }} </span>
         <RouterLink :to="accountRoute" class="mini-link">{{ t('accounts.create') }}</RouterLink>

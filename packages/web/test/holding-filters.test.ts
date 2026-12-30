@@ -6,7 +6,7 @@ const filters = { status: 'active', owner: '', type: '', institution: '', sort: 
 const base = {
   id: 'a', ownerUserId: 'one', institutionId: 'bank', type: 'fund',
   summary: {
-    status: 'active', isMaturingSoonOrOverdue: true, isValuationStale: true,
+    status: 'active', hasBuyMore: true, isMaturingSoonOrOverdue: true, isValuationStale: true,
     currentMarketCents: 100, totalBoughtCents: 90, cumulativeGainCents: 10,
   },
 } as const;
@@ -16,7 +16,7 @@ const rows = [
     ...base.summary, isMaturingSoonOrOverdue: false, isValuationStale: false,
     currentMarketCents: 200, cumulativeGainCents: -10, totalBoughtCents: 210,
   } },
-  { ...base, id: 'c', type: 'stock' as const, institutionId: 'wallet' },
+  { ...base, id: 'c', type: 'stock' as const, institutionId: 'wallet', summary: { ...base.summary, hasBuyMore: false } },
   { ...base, id: 'd', summary: { ...base.summary, status: 'settled' as const } },
 ];
 describe('portfolio list', () => {
@@ -28,7 +28,14 @@ describe('portfolio list', () => {
     expect(filterPositions(rows, { ...filters, owner: 'one', type: 'fund', institution: 'bank' })).toEqual([base]);
     expect(filterPositions(rows, { ...filters, owner: 'two', institution: 'wallet' })).toEqual([]);
     expect(filterPositions(rows, { ...filters, status: 'settled' }).map(r => r.id)).toEqual(['d']);
-    expect(filterPositions(rows, { ...filters, status: 'attention' }).map(r => r.id)).toEqual(['a', 'c']);
+    expect(filterPositions(rows, { ...filters, alertsOnly: true }).map(r => r.id)).toEqual(['a', 'c']);
+  });
+  it('limits added positions to active holdings and combines with owner, institution, type and alerts', () => {
+    const added = { ...filters, status: 'added' };
+    expect(filterPositions(rows, added).map(r => r.id)).toEqual(['b', 'a']);
+    expect(filterPositions(rows, { ...added, alertsOnly: true })).toEqual([base]);
+    expect(filterPositions(rows, { ...added, owner: 'one', type: 'fund', institution: 'bank' })).toEqual([base]);
+    expect(filterPositions(rows, { ...added, owner: 'one', type: 'stock' })).toEqual([]);
   });
   it('orders the active holdings by the selected metric without changing the source', () => {
     expect(filterPositions(rows, filters)[0]?.id).toBe('b');

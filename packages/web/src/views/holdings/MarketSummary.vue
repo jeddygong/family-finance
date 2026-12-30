@@ -11,7 +11,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 import { marketLabel, syncFeedback } from './marketDisplay';
 
-const props = defineProps<{ holdings: EnrichedHolding[]; detail?: boolean; loading: boolean }>();
+const props = defineProps<{ holdings: EnrichedHolding[]; detail?: boolean; loading: boolean; memberId?: string }>();
 const emit = defineEmits<{ synced: [] }>();
 const auth = useAuthStore();
 const ui = useUiStore();
@@ -70,7 +70,9 @@ async function refresh() {
   if (!canRefresh.value || refreshing.value || props.loading) return;
   refreshing.value = true;
   try {
-    const { items } = await syncMarket(props.detail ? props.holdings[0]!.id : undefined);
+    const { items } = await syncMarket(props.detail
+      ? { holdingId: props.holdings[0]!.id }
+      : { memberId: props.memberId || undefined });
     const { message, variant } = syncFeedback(items);
     ui.showToast(message, variant, 4200);
     emit('synced');
@@ -94,7 +96,7 @@ async function refresh() {
       <span v-if="issues[0]?.market?.error" class="warning" role="status">
         <template v-if="!detail">
           {{ t('quotes.failed', { count: issues.length }) }} ·
-          <RouterLink :to="'/holdings/' + issues[0].id">{{ demoAwareLabel(issues[0].name) }}</RouterLink> ·
+          <RouterLink :to="{ path: '/holdings/' + issues[0].id, query: { memberId: memberId || undefined } }">{{ demoAwareLabel(issues[0].name) }}</RouterLink> ·
         </template>
         {{ t(`market.error.${issues[0].market.error}`) }}
         {{ t('quotes.retained') }}

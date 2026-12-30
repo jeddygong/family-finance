@@ -410,13 +410,21 @@ export function deleteInstitution(
   return { ok: true };
 }
 
+const portfolioQuery = zod.object({ memberId: zod.string().trim().optional() });
+
+function portfolioHistories(db: DatabaseClient['db'], familyId: string, query: unknown) {
+  const { memberId } = parseOrThrow(portfolioQuery, query);
+  return holdingsRepo.familyHoldingHistories(db, familyId, row => !memberId || row.ownerUserId === memberId);
+}
+
 export function getHoldingsPerformance(
   dbClient: DatabaseClient,
   authContext: AuthContext,
   now: Date,
+  query: unknown,
 ) {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
-  const items = holdingsRepo.familyHoldingHistories(dbClient.db, family.id).map(({ holding, events }) => ({
+  const items = portfolioHistories(dbClient.db, family.id, query).map(({ holding, events }) => ({
     holdingId: holding.id,
     points: computeHoldingReturns(events, family.currency),
   }));
@@ -427,6 +435,7 @@ export function listHoldingsOverview(
   dbClient: DatabaseClient,
   authContext: AuthContext,
   now: Date,
+  query: unknown,
 ) {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const { familyInstitutions, institutionsById, usersById, accountsById } = buildLookupContext(
@@ -434,7 +443,7 @@ export function listHoldingsOverview(
     family.id,
   );
 
-  const histories = holdingsRepo.familyHoldingHistories(dbClient.db, family.id);
+  const histories = portfolioHistories(dbClient.db, family.id, query);
   const readMarket = statusReader(dbClient.db, family);
   const enrichedAll = histories.map(({ holding, events }) => {
     const summary = computeHoldingSummary(holding, events, today, family.currency);

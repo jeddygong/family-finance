@@ -51,13 +51,17 @@ export async function csvRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.get<{ Querystring: { locale?: string } }>(
+  app.get(
     '/api/transactions/export.csv',
     { preHandler: requireAuthPreHandler },
     async (request, reply) => {
       const auth = requireAuth(request);
-      const locale = request.query.locale === 'en' ? 'en' : 'zh-CN';
-      const { filename, content } = csvService.exportFamilyCsv(app.dbClient, auth, app.now(), locale);
+      const query = parseOrThrow(zod.object({
+        locale: zod.string().optional(),
+        memberId: zod.string().trim().min(1).optional(),
+      }), request.query);
+      const locale = query.locale === 'en' ? 'en' : 'zh-CN';
+      const { filename, content } = csvService.exportFamilyCsv(app.dbClient, auth, app.now(), locale, query.memberId);
       const fallback = locale === 'en' ? filename : 'family-finance-export.csv';
       return reply
         .header('Content-Type', 'text/csv; charset=utf-8')

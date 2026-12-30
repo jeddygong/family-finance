@@ -6,7 +6,10 @@ import { parseOrThrow } from '../../http/parse';
 import { requireAdmin, requireAdminPreHandler, requireAuth, requireAuthPreHandler } from '../../security/auth-hook';
 import { getFamilyOrThrow } from '../common';
 
-const syncInput = z.object({ holdingId: z.string().trim().min(1).optional() }).strict();
+const syncInput = z.object({
+  holdingId: z.string().trim().min(1).optional(),
+  memberId: z.string().trim().min(1).optional(),
+}).strict();
 
 export async function marketRoutes(app: FastifyInstance) {
   const admin = { preHandler: requireAdminPreHandler };
@@ -30,7 +33,6 @@ export async function marketRoutes(app: FastifyInstance) {
   app.post('/api/market/sync', { preHandler: requireAuthPreHandler }, async (request) => {
     const { user } = requireAuth(request);
     const family = getFamilyOrThrow(app.dbClient.db, user.familyId);
-    const { holdingId } = parseOrThrow(syncInput, request.body ?? {});
-    return app.market.sync(family, user, holdingId);
+    return app.market.sync(family, user, parseOrThrow(syncInput, request.body ?? {}));
   });
 }

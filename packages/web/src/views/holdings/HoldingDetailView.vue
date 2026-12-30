@@ -52,6 +52,7 @@ import { useUndoStore } from '../../stores/undo';
 
 const route = useRoute();
 const router = useRouter();
+const holdingsRoute = computed(() => ({ path: '/holdings', query: { memberId: route.query.memberId } }));
 const backToList = computed(() => {
   const { from, ...query } = route.query;
   return from === 'list' ? { name: 'holdings-list', query } : null;
@@ -292,7 +293,7 @@ async function handleDeleteHolding() {
         await router.replace(`/holdings/${target.id}`);
       },
     });
-    await router.replace('/holdings');
+    await router.replace(backToList.value ?? holdingsRoute.value);
   } catch (error) {
     ui.showToast(error instanceof ApiError ? error.message : t('common.deleteFailed'), 'error');
   }
@@ -307,7 +308,7 @@ onMounted(() => {
   <section class="stack-lg">
     <header class="page-header">
       <div class="row-wrap">
-        <RouterLink :to="backToList ?? '/holdings'">
+        <RouterLink :to="backToList ?? holdingsRoute">
           <el-button text>
             <ArrowLeft :size="16" :stroke-width="1.75" class="btn-ico" />
             {{ t(backToList ? 'holdings.listTitle' : 'nav.holdings') }}

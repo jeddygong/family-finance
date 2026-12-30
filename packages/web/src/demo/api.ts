@@ -55,8 +55,12 @@ function demoWealth(today: string, memberId: string | null) {
   };
 }
 
-function holdingsOverview(today: string): HoldingsOverviewResponse {
-  const entries = holdings.map(({ holding }) => holding);
+function portfolio(memberId: string | null) {
+  return holdings.filter(({ holding }) => !memberId || holding.ownerUserId === memberId);
+}
+
+function holdingsOverview(today: string, memberId: string | null): HoldingsOverviewResponse {
+  const entries = portfolio(memberId).map(({ holding }) => holding);
   const active = entries.filter(({ summary }) => summary.status === 'active');
   return {
     today,
@@ -72,7 +76,7 @@ function holdingsOverview(today: string): HoldingsOverviewResponse {
         institutionId: institution.id, institutionName: institution.name, items,
         subtotalMarketCents: totals.totalMarketCents, subtotalGainCents: totals.totalGainCents,
       };
-    }),
+    }).filter(group => group.items.length > 0),
     settled: entries.filter(({ summary }) => summary.status === 'settled'),
   };
 }
@@ -171,11 +175,11 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
       case '/api/market/capabilities':
         return { chinaEnabled: false, globalProvider: 'off', autoSync: false };
       case '/api/holdings':
-        return holdingsOverview(today);
+        return holdingsOverview(today, searchParams.get('memberId'));
       case '/api/holdings/performance':
         return {
           today,
-          items: holdings.map(({ holding, events }) => ({
+          items: portfolio(searchParams.get('memberId')).map(({ holding, events }) => ({
             holdingId: holding.id,
             points: computeHoldingReturns(events.map((row) => ({ ...row, deletedAt: null })), family.currency),
           })),

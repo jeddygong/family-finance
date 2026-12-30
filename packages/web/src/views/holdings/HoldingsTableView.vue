@@ -2,9 +2,10 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Eye, EyeOff, RotateCcw } from 'lucide-vue-next';
-import type { HoldingEventType, HoldingType } from '@family-finance/shared';
+import { sumActiveHoldingsOverview, type HoldingEventType, type HoldingType } from '@family-finance/shared';
 import type { EnrichedHolding } from '../../api/holdings';
 import { useAuthStore } from '../../stores/auth';
+import { useDictionaryStore } from '../../stores/dictionary';
 import { isDemo } from '../../demo-mode';
 import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
@@ -20,10 +21,11 @@ import { filterPositions, productTypes } from './holdingFilters';
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const dict = useDictionaryStore();
 const { t } = useI18n();
 const { currencyCode, formatUsd } = useMoney();
 const dailyTarget = ref<EnrichedHolding | null>(null);
-const { allHoldings, activeItems, settled, totals, loading, loadError, hideAmounts, loadOverview } =
+const { allHoldings, activeItems, loading, loadError, hideAmounts, loadOverview } =
   useHoldingsOverview(() => eventModalOpen.value || !!dailyTarget.value);
 
 function filterParam(key: string, fallback = '') {
@@ -37,24 +39,35 @@ function filterParam(key: string, fallback = '') {
     },
   });
 }
-const status = filterParam('status', 'active');
+const status = computed(() => {
+  const value = route.query.status;
+  return value === 'settled' || value === 'added' ? value : 'active';
+});
+// Older reminder links used status=attention. Keep them usable alongside the new filter.
+const alertsOnly = computed(() => status.value !== 'settled' &&
+  (route.query.alerts === '1' || route.query.status === 'attention'));
+function setStatus(value: string, alerts: boolean) {
+  void router.replace({ query: {
+    ...route.query,
+    status: value === 'active' ? undefined : value,
+    alerts: value !== 'settled' && alerts ? '1' : undefined,
+  } });
+}
 const owner = filterParam('owner');
 const type = filterParam('type');
 const institution = filterParam('institution');
-const statusOptions = computed(() => [
-  { label: t('holdings.statusActive') + ' (' + activeItems.value.length + ')', value: 'active' },
-  { label: t('positions.alerts'), value: 'attention' },
-  { label: t('holdings.filterSettled', { count: settled.value.length }), value: 'settled' },
-]);
-const owners = computed(() => new Map(allHoldings.value.map(item => [
-  item.ownerUserId, demoAwareLabel(item.ownerNickname) + (item.ownerStatus === 'removed' ? t('common.removedSuffix') : ''),
+const owners = computed(() => new Map(dict.members.map(member => [
+  member.id, demoAwareLabel(member.nickname) + (member.status === 'removed' ? t('common.removedSuffix') : ''),
 ])));
+const totals = computed(() => sumActiveHoldingsOverview(activeItems.value
+  .filter(item => !owner.value || item.ownerUserId === owner.value)
+  .map(item => item.summary)));
 const institutions = computed(() => new Map(allHoldings.value.map(item => [
   item.institutionId, institutionLabel(item.institutionName),
 ])));
 const types = computed(() => productTypes(currencyCode.value));
 const filteredHoldings = computed(() => filterPositions(allHoldings.value, {
-  status: status.value, owner: owner.value, type: type.value, institution: institution.value,
+  status: status.value, alertsOnly: alertsOnly.value, owner: owner.value, type: type.value, institution: institution.value,
   sort: String(route.query.sort ?? 'market'),
 }));
 function detailLink(id: string) {
@@ -110,14 +123,15 @@ const dailyHint = computed(() =>
   <section class="stack-md positions">
     <header class="page-header">
       <div class="row-wrap list-heading">
-        <RouterLink to="/holdings" class="back-link"><ArrowLeft :size="16" /> {{ t('nav.holdings') }}</RouterLink>
+        <RouterLink :to="{ path: '/holdings', query: { memberId: owner || undefined } }" class="back-link">
+          <ArrowLeft :size="16" /> {{ t('nav.holdings') }}
+        </RouterLink>
         <h1 class="page-title">{{ t('holdings.listTitle') }}</h1>
         <el-tag class="count" round type="info" effect="plain">{{ t('holdings.totalRecords', { count: filteredHoldings.length }) }}</el-tag>
         <el-button text circle :aria-label="t('common.toggleAmounts')" @click="hideAmounts = !hideAmounts">
           <EyeOff v-if="hideAmounts" :size="17" /><Eye v-else :size="17" />
         </el-button>
       </div>
-      <el-segmented v-model="status" :options="statusOptions" :aria-label="t('positions.status')" />
     </header>
     <el-alert v-if="loadError" type="error" :title="localizeMessage(loadError)" :closable="false" show-icon />
     <el-card shadow="never" class="filter-card">
@@ -143,9 +157,23 @@ const dailyHint = computed(() =>
             <el-option v-for="[id, name] in institutions" :key="id" :value="id" :label="name" />
           </el-select>
         </label>
-        <el-button text type="primary" @click="resetFilters">
-          <RotateCcw :size="14" /> {{ t('positions.reset') }}
-        </el-button>
+        <label>
+          {{ t('positions.status') }}
+          <el-select :model-value="status" :aria-label="t('positions.status')" @change="setStatus($event, alertsOnly)">
+            <el-option value="active" :label="t('holdings.statusActive')" />
+            <el-option value="settled" :label="t('positions.redeemed')" />
+            <el-option value="added" :label="t('positions.added')" />
+          </el-select>
+        </label>
+        <div class="filter-actions">
+          <el-checkbox
+            :model-value="alertsOnly" :disabled="status === 'settled'"
+            @change="setStatus(status, Boolean($event))"
+          >{{ t('positions.alerts') }}</el-checkbox>
+          <el-button text type="primary" @click="resetFilters">
+            <RotateCcw :size="14" /> {{ t('positions.reset') }}
+          </el-button>
+        </div>
       </div>
     </el-card>
     <el-skeleton v-if="loading && !allHoldings.length" :rows="6" animated />
@@ -222,7 +250,7 @@ const dailyHint = computed(() =>
                 <span class="mono pos-pct">{{ holdingPositionPct(row as EnrichedHolding) }}</span>
               </div>
               <el-tag v-else size="small" type="info" effect="plain" round>
-                {{ t('holdings.statusSettled') }}
+                {{ t('positions.redeemed') }}
               </el-tag>
             </template>
           </el-table-column>
@@ -310,11 +338,11 @@ const dailyHint = computed(() =>
                 {{ t('holdings.h5Weight', { pct: holdingPositionPct(item) }) }}
               </el-tag>
               <el-tag v-else size="small" type="info" effect="plain" round>
-                {{ t('holdings.statusSettled') }}
+                {{ t('positions.redeemed') }}
               </el-tag>
             </div>
 
-            <div v-if="status === 'attention'" class="row-wrap">
+            <div v-if="alertsOnly" class="row-wrap">
               <el-tag v-if="item.summary.isMaturingSoonOrOverdue" size="small" type="warning">
                 {{ t('holdings.dueOn', { date: item.maturityOn ?? '' }) }}
               </el-tag>
@@ -330,7 +358,7 @@ const dailyHint = computed(() =>
                 {{ t('holdingCreate.instLabel') }} · {{ institutions.get(item.institutionId) }}
               </span>
               <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
-              <span v-if="item.maturityOn && status !== 'attention'" class="mono">
+              <span v-if="item.maturityOn && !alertsOnly" class="mono">
                 {{ t('holdings.dueOn', { date: item.maturityOn }) }}
               </span>
             </div>
@@ -435,8 +463,9 @@ const dailyHint = computed(() =>
 
 <style scoped>
 .back-link, .detail-link { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--color-accent); font-size: 13px; }
-.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 1rem; }
-.filters label { display: grid; gap: 0.4rem; min-width: 0; font-size: 13px; font-weight: 500; }
+.filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; align-items: end; gap: 1rem; }
+.filters > label { display: grid; gap: 0.4rem; min-width: 0; font-size: 13px; font-weight: 500; }
+.filter-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .filters .el-button :deep(span) { gap: 0.3rem; }
 .positions .page-header { align-items: center; }
 .portfolio-table :deep(.el-card__body) { padding: 0.75rem; }
@@ -451,15 +480,15 @@ const dailyHint = computed(() =>
 @media (max-width: 1023px) {
   .portfolio-table { display: none; }
 }
-@media (max-width: 700px) {
+@media (max-width: 850px) {
   .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .filter-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
   .list-heading { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 0.45rem; }
   .list-heading .count { grid-row: 1; grid-column: 2; }
   .list-heading .page-title { grid-row: 2; grid-column: 1; }
   .list-heading .el-button { justify-self: end; }
-  .filters label:nth-child(3) { grid-column: 1; }
-  .positions .el-segmented { width: 100%; }
-  .positions :deep(.el-segmented__item) { padding-inline: 0.3rem; }
 }
 .holdings-table :deep(.cell) {
   padding-inline: 5px;

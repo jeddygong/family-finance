@@ -21,6 +21,9 @@ import { useHoldingsOverview } from './useHoldingsOverview';
 import MarketSummary from './MarketSummary.vue';
 import PerformancePanel from './PerformancePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
+import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
+import { useDictionaryStore } from '../../stores/dictionary';
+import { useLedgerMember } from '../ledger/useLedgerMember';
 import AmountText from '../../components/common/AmountText.vue';
 import DonutChart from '../../components/common/DonutChart.vue';
 import { isDemo } from '../../demo-mode';
@@ -42,11 +45,17 @@ const {
   formatMoney, formatSignedProfit, formatRate, currencySymbol,
 } = useMoney();
 
+const dict = useDictionaryStore();
+const memberId = useLedgerMember();
+function listLink(query: { sort?: 'gain' | 'bought'; alerts?: '1' } = {}) {
+  return { name: 'holdings-list', query: { ...query, owner: memberId.value || undefined } };
+}
+
 const batchOpen = ref(false);
 const {
   activeItems, allHoldings, groups, settled, maturingOrOverdue, staleValuation, linkedMarket,
   loading, loadError, totals, hideAmounts, loadOverview,
-} = useHoldingsOverview(() => batchOpen.value);
+} = useHoldingsOverview(() => batchOpen.value, memberId);
 const pricingMode = computed(() =>
   t(!linkedMarket.value ? 'holdings.liveCalc' : linkedMarket.value.autoSync ? 'market.daily' : 'quotes.market'),
 );
@@ -101,12 +110,53 @@ function maskOrFormat(cents: number, signed = false): string {
 
 <template>
   <section class="stack-lg">
+    <header class="desktop-only page-header">
+      <div>
+        <p class="eyebrow">
+          <span class="eyebrow-dot" /> {{ t('holdings.eyebrow') }} ·
+          {{ demoAwareLabel(auth.family?.name) }}
+        </p>
+        <div class="pc-title-row">
+          <h1 class="page-title">{{ t('holdings.title') }}</h1>
+          <span class="pc-date-hint mono">
+            {{ linkedMarket ? auth.today + ' · ' + pricingMode : t('holdings.dateHint', { date: auth.today }) }}
+          </span>
+        </div>
+      </div>
+
+      <div class="row-wrap">
+        <RouterLink :to="listLink()" class="list-link">{{ t('holdings.listTitle') }} <ChevronRight :size="15" /></RouterLink>
+        <template v-if="!isDemo">
+          <el-button type="primary" @click="modals.openHoldingCreate()">
+            <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
+            {{ t('holdings.addHolding') }}
+          </el-button>
+          <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
+            <ListChecks :size="16" class="btn-ico" />
+            {{ t('batch.title') }}
+          </el-button>
+          <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
+            <el-button plain type="primary">
+              <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
+              {{ t('holdings.manageInstitutions') }}
+            </el-button>
+          </RouterLink>
+        </template>
+      </div>
+    </header>
+
+    <MemberFilterBar
+      v-model="memberId"
+      :members="dict.members"
+      :label="t('holdingCreate.ownerLabel')"
+    />
+
     <!-- ==================== MOBILE H5 HERO ==================== -->
     <div class="mobile-only stack-md">
       <div class="hero-dark-card">
         <div class="row-between">
           <div class="hero-label-row">
-            <RouterLink to="/holdings/list">{{ t('holdings.h5MarketValue') }} ›</RouterLink>
+            <RouterLink :to="listLink()">{{ t('holdings.h5MarketValue') }} ›</RouterLink>
             <button
               type="button"
               class="eye-btn"
@@ -120,7 +170,7 @@ function maskOrFormat(cents: number, signed = false): string {
           <span class="hero-pill">{{ pricingMode }} · {{ auth.today }}</span>
         </div>
 
-        <RouterLink to="/holdings/list" class="hero-main-row">
+        <RouterLink :to="listLink()" class="hero-main-row">
           <span class="hero-amount mono">{{ maskOrFormat(totals.totalMarketCents) }}</span>
           <span
             v-if="overallYieldPct && !hideAmounts"
@@ -132,13 +182,13 @@ function maskOrFormat(cents: number, signed = false): string {
         </RouterLink>
 
         <div class="mobile-amounts">
-          <RouterLink to="/holdings/list?sort=bought" class="hero-dark-subpanel">
+          <RouterLink :to="listLink({ sort: 'bought' })" class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.totalBought') }}</span>
             <strong class="subpanel-value mono">
               {{ maskOrFormat(totalBoughtActiveCents) }}
             </strong>
           </RouterLink>
-          <RouterLink to="/holdings/list?sort=gain" class="hero-dark-subpanel">
+          <RouterLink :to="listLink({ sort: 'gain' })" class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.activeGain') }}</span>
             <strong class="subpanel-value mono" :class="`hero-gain-${gainDirection}`">
               {{ maskOrFormat(totals.totalGainCents, true) }}
@@ -156,7 +206,7 @@ function maskOrFormat(cents: number, signed = false): string {
               })
             }}
           </span>
-          <RouterLink to="/holdings/list?status=attention" class="alert-link">
+          <RouterLink :to="listLink({ alerts: '1' })" class="alert-link">
             <AlertTriangle :size="14" /> {{ t('holdings.kpiAlerts') }} ({{ attentionCount }}) ›
           </RouterLink>
         </div>
@@ -180,45 +230,10 @@ function maskOrFormat(cents: number, signed = false): string {
       </div>
     </div>
 
-    <!-- ==================== DESKTOP PC HEADER & 4 KPI CARDS ==================== -->
+    <!-- ==================== DESKTOP KPI CARDS ==================== -->
     <div class="desktop-only stack-lg">
-      <header class="page-header">
-        <div>
-          <p class="eyebrow">
-            <span class="eyebrow-dot" /> {{ t('holdings.eyebrow') }} ·
-            {{ demoAwareLabel(auth.family?.name) }}
-          </p>
-          <div class="pc-title-row">
-            <h1 class="page-title">{{ t('holdings.title') }}</h1>
-            <span class="pc-date-hint mono">
-              {{ linkedMarket ? auth.today + ' · ' + pricingMode : t('holdings.dateHint', { date: auth.today }) }}
-            </span>
-          </div>
-        </div>
-
-        <div class="row-wrap">
-          <RouterLink to="/holdings/list" class="list-link">{{ t('holdings.listTitle') }} <ChevronRight :size="15" /></RouterLink>
-          <template v-if="!isDemo">
-            <el-button type="primary" @click="modals.openHoldingCreate()">
-              <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
-              {{ t('holdings.addHolding') }}
-            </el-button>
-            <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
-              <ListChecks :size="16" class="btn-ico" />
-              {{ t('batch.title') }}
-            </el-button>
-            <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
-              <el-button plain type="primary">
-                <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
-                {{ t('holdings.manageInstitutions') }}
-              </el-button>
-            </RouterLink>
-          </template>
-        </div>
-      </header>
-
       <div class="metrics-grid-4">
-        <RouterLink to="/holdings/list" class="metric-card">
+        <RouterLink :to="listLink()" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiMarketValue') }}</span>
             <span class="metric-icon metric-icon-blue">
@@ -236,7 +251,7 @@ function maskOrFormat(cents: number, signed = false): string {
           </div>
         </RouterLink>
 
-        <RouterLink to="/holdings/list?sort=gain" class="metric-card">
+        <RouterLink :to="listLink({ sort: 'gain' })" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiGain') }}</span>
             <span class="metric-icon" :class="`badge-gain-${gainDirection}`">
@@ -255,7 +270,7 @@ function maskOrFormat(cents: number, signed = false): string {
           </div>
         </RouterLink>
 
-        <RouterLink to="/holdings/list?sort=bought" class="metric-card">
+        <RouterLink :to="listLink({ sort: 'bought' })" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('investment.bought') }}</span>
             <span class="metric-icon">
@@ -269,7 +284,7 @@ function maskOrFormat(cents: number, signed = false): string {
           </div>
         </RouterLink>
 
-        <RouterLink to="/holdings/list?status=attention" class="metric-card">
+        <RouterLink :to="listLink({ alerts: '1' })" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiAlerts') }}</span>
             <span
@@ -306,6 +321,7 @@ function maskOrFormat(cents: number, signed = false): string {
     <MarketSummary
       v-if="!isDemo"
       :holdings="activeItems"
+      :member-id="memberId"
       :loading="loading"
       @synced="loadOverview"
     />
@@ -328,7 +344,7 @@ function maskOrFormat(cents: number, signed = false): string {
           <RouterLink
             v-for="item in attentionItems"
             :key="item.id"
-            :to="`/holdings/${item.id}`"
+            :to="{ path: '/holdings/' + item.id, query: { memberId: memberId || undefined } }"
             class="attention-item"
           >
             <div class="stack-xs">
@@ -377,6 +393,7 @@ function maskOrFormat(cents: number, signed = false): string {
     <template v-else>
       <PerformancePanel
         :holdings="allHoldings"
+        :member-id="memberId"
         :today="auth.today"
         :hidden="hideAmounts"
       />

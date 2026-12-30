@@ -21,7 +21,8 @@ const props = defineProps<{
 const modals = useModalsStore();
 const { t } = useI18n();
 const { amount } = useOverviewFormat(() => props.masked);
-const ledgerRoute = computed(() => ({ path: '/ledger', query: { memberId: props.memberId || undefined } }));
+const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
+const ledgerRoute = computed(() => ({ path: '/ledger', query: memberQuery.value }));
 const gain = computed(() => props.holdings.reduce((sum, item) => sum + item.summary.cumulativeGainCents, 0));
 const syncIssues = computed(() => props.holdings.flatMap(item => {
   const market = item.market;
@@ -97,7 +98,7 @@ function maturityText(item: EnrichedHolding) {
       <div class="stack-md">
         <header class="row-between">
           <h2 class="section-title">{{ t('overview.alertsTitle') }}</h2>
-          <RouterLink to="/holdings" class="mini-link">{{ t('overview.manageHoldings') }}</RouterLink>
+          <RouterLink :to="{ path: '/holdings', query: memberQuery }" class="mini-link">{{ t('overview.manageHoldings') }}</RouterLink>
         </header>
         <div class="holdings-summary-banner stack-xs">
           <span class="field-hint">{{ t('overview.cumulativeGainLabel') }}</span>
@@ -115,7 +116,7 @@ function maturityText(item: EnrichedHolding) {
           <RouterLink
             v-for="{ item, reason } in syncIssues.slice(0, 4)"
             :key="item.id"
-            :to="'/holdings/' + item.id"
+            :to="{ path: '/holdings/' + item.id, query: memberQuery }"
             class="reminder-row row-between"
           >
             <div class="stack-xs">
@@ -132,7 +133,7 @@ function maturityText(item: EnrichedHolding) {
           <RouterLink
             v-for="{ item, stale: isStale } in alerts"
             :key="item.id + isStale"
-            :to="'/holdings/' + item.id"
+            :to="{ path: '/holdings/' + item.id, query: memberQuery }"
             class="reminder-row row-between"
           >
             <div class="stack-xs">

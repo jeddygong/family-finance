@@ -41,6 +41,7 @@ export function computeHoldingSummary(
 
   return {
     status,
+    hasBuyMore: replay.events.some(event => event.type === 'buy_more'),
     currentMarketCents,
     ...(replay.usdMarketCents !== null ? {
       usdMarketCents: replay.usdMarketCents, lastUsdCnyRate: replay.lastUsdCnyRate,

@@ -152,10 +152,12 @@ export class MarketSync {
     const config = readConfig(db, family.id);
     if (!config.autoSync || (!config.chinaEnabled && config.globalProvider === 'off')) return;
     const admin = listFamilyUsers(db, family.id).find((u) => u.role === 'admin' && u.status === 'active');
-    if (admin) await this.sync(family, admin, undefined, true);
+    if (admin) await this.sync(family, admin, { automatic: true });
   }
 
-  async sync(family: FamilyRow, actor: Actor, holdingId?: string, automatic = false): Promise<MarketSyncResult> {
+  async sync(family: FamilyRow, actor: Actor, {
+    holdingId, memberId, automatic = false,
+  }: { holdingId?: string; memberId?: string; automatic?: boolean }): Promise<MarketSyncResult> {
     const { db } = this.client;
     const config = readConfig(db, family.id);
     const now = this.clock();
@@ -169,6 +171,7 @@ export class MarketSync {
     // A minute tick should not load years of events for instruments already synced.
     const candidates = new Map<string, Target>();
     const histories = familyHoldingHistories(db, family.id, (holding) => {
+      if (memberId && holding.ownerUserId !== memberId) return false;
       if ((holdingId && holdingId !== holding.id) || !editable(actor, holding)) return false;
       const { provider } = eligibility(config, holding, family);
       if (!provider) return false;

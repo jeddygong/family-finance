@@ -187,6 +187,8 @@ export interface HoldingComputedSummary {
   dailyReturnPct: number | null;
   cumulativeReturnPct: number | null;
   status: HoldingStatus;
+  /** At least one additional purchase remains in the event history. */
+  hasBuyMore: boolean;
   currentMarketCents: number;
   /** External capital invested, including purchase fees. */
   totalBoughtCents: number;

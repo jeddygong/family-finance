@@ -75,7 +75,7 @@ describe('csv export & import module', () => {
 
   it('T16: exports 8-column UTF-8 BOM CSV with recorder nickname for any active member', async () => {
     const app = await makeApp();
-    const { admin, member, categories, adminAccountId, memberAccountId } = await setupLedger(app);
+    const { admin, member, memberUser, categories, adminAccountId, memberAccountId } = await setupLedger(app);
 
     const food = categories.find((c) => c.type === 'expense' && c.name === '餐饮')!;
     const salary = categories.find((c) => c.type === 'income' && c.name === '工资')!;
@@ -123,6 +123,9 @@ describe('csv export & import module', () => {
     expect(lines[2]).toContain('2026-05-10');
     expect(lines[2]).toContain('收入,工资,1000.00,补贴');
     expect(lines[2]).toContain(',妈妈');
+    const scoped = await admin.get('/api/transactions/export.csv?memberId=' + memberUser.id);
+    expect(scoped.body).toContain('补贴');
+    expect(scoped.body).not.toContain('早茶');
 
     const english = await member.get('/api/transactions/export.csv?locale=en');
     expect(english.headers['content-disposition']).toContain('family-finance-transactions-20260510.csv');

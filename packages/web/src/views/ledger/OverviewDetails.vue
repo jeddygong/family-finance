@@ -116,7 +116,7 @@ const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
     <template v-else-if="detail.kind === 'holdings'">
       <p class="field-hint">{{ t('overview.gainHint') }}</p>
       <div class="detail-list">
-        <RouterLink v-for="item in visibleHoldings" :key="item.id" class="row" :to="'/holdings/' + item.id">
+        <RouterLink v-for="item in visibleHoldings" :key="item.id" class="row" :to="{ path: '/holdings/' + item.id, query: memberQuery }">
           <span>
             {{ demoAwareLabel(item.name) }}
             <small class="field-hint">{{ holdingTypeLabel(item.type) }} · {{ institutionLabel(item.institutionName) }} · {{ demoAwareLabel(item.ownerNickname) }}</small>
@@ -160,7 +160,7 @@ const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
 
     <template #footer>
       <RouterLink v-if="detail.kind === 'expenses'" class="more" :to="{ path: '/month', query: memberQuery }">{{ t('overview.fullReport') }}</RouterLink>
-      <RouterLink v-else-if="detail.kind === 'holdings'" class="more" to="/holdings">{{ t('overview.manageHoldings') }}</RouterLink>
+      <RouterLink v-else-if="detail.kind === 'holdings'" class="more" :to="{ path: '/holdings', query: memberQuery }">{{ t('overview.manageHoldings') }}</RouterLink>
       <RouterLink v-else class="more" :to="{ path: '/accounts', query: memberQuery }">{{ t('accounts.title') }}</RouterLink>
     </template>
   </AppDialog>

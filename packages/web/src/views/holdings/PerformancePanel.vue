@@ -14,7 +14,7 @@ import { calendarWeekdays, daySubtitle, demoAwareLabel, institutionLabel, monthL
 import { useMoney } from '../../i18n/money';
 import GainTrend from './GainTrend.vue';
 
-const props = defineProps<{ holdings: EnrichedHolding[]; today: string; hidden: boolean }>();
+const props = defineProps<{ holdings: EnrichedHolding[]; today: string; hidden: boolean; memberId?: string }>();
 const { t, locale } = useI18n();
 const { formatSignedProfit } = useMoney();
 const expanded = ref(true);
@@ -30,7 +30,7 @@ async function load() {
   loading.value = true;
   failed.value = false;
   try {
-    const response = await fetchHoldingPerformance();
+    const response = await fetchHoldingPerformance(props.memberId);
     if (token !== request) return;
     histories.value = new Map(response.items.map((item) => [item.holdingId, item.points]));
   } catch {
@@ -301,7 +301,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
             <span v-if="!dayDetails.length" class="field-hint">{{ t('performance.inactive') }}</span>
             <div v-else class="records">
               <div v-for="{ holding, point } in dayDetails" :key="holding.id" class="row-between record">
-                <RouterLink :to="'/holdings/' + holding.id">{{ name(holding) }}</RouterLink>
+                <RouterLink :to="{ path: '/holdings/' + holding.id, query: { memberId: memberId || undefined } }">{{ name(holding) }}</RouterLink>
                 <div v-if="point && point.gainCents !== null" class="numbers">
                   <span v-if="point.kind === 'interval'" class="interval">
                     {{ t('performance.interval') }} · {{ point.fromDate }} → {{ point.date }}

@@ -1,9 +1,11 @@
 import { apiRequest } from './client';
 import type { Locale } from '../i18n';
 
-export function csvExportUrl(locale: Locale): string {
-  const url = '/api/transactions/export.csv';
-  return locale === 'en' ? url + '?locale=en' : url;
+export function csvExportUrl(locale: Locale, memberId?: string): string {
+  const query = new URLSearchParams();
+  if (locale === 'en') query.set('locale', locale);
+  if (memberId) query.set('memberId', memberId);
+  return '/api/transactions/export.csv' + (query.size ? '?' + query.toString() : '');
 }
 
 export const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;

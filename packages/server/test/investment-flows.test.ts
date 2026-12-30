@@ -48,6 +48,35 @@ describe('holding cash flows', () => {
     return { ...family, bank, draft, list, detail, wealth, open, create };
   }
 
+  it('scopes totals, groups, alerts, redemptions and history to the owner even for entries made by an admin', async () => {
+    const { admin, adminUser, memberUser, draft, open, create } = await setup();
+    const account = await open('Wallet', 'wallet', '0', memberUser.id);
+    await create(draft);
+    const backfill = {
+      ...draft, funding: 'historical', defaultAccountId: account, accountId: null, ownerUserId: memberUser.id,
+      firstBoughtOn: '2026-03-01', initialAmount: '50',
+    };
+    const current = await create({ ...backfill, id: randomUUID(), name: 'Member' });
+    await current.append({ type: 'buy_more', amount: '10', funding: 'historical' });
+    const closed = await create({ ...backfill, id: randomUUID(), name: 'Redeemed' });
+    await closed.append({ type: 'redeem_all', amount: '51', funding: 'historical' });
+    const query = '?memberId=' + memberUser.id;
+    const result = (await admin.get(holdings + query)).json();
+    expect(result).toMatchObject({
+      totals: { totalMarketCents: 6000, totalGainCents: 0 },
+      groups: [{ subtotalMarketCents: 6000, items: [{ id: current.holding.id, summary: { hasBuyMore: true } }] }],
+      attention: { staleValuation: [{ id: current.holding.id }] },
+      settled: [{ id: closed.holding.id }],
+    });
+    const performance = (await admin.get(holdings + '/performance' + query)).json();
+    expect(performance.items.map((row: { holdingId: string }) => row.holdingId).sort())
+      .toEqual([current.holding.id, closed.holding.id].sort());
+    expect((await admin.get(holdings + '?memberId=' + adminUser.id)).json()).toMatchObject({
+      totals: { totalMarketCents: 30000 }, attention: { staleValuation: [] }, settled: [],
+    });
+    expect((await admin.get(holdings)).json().totals.totalMarketCents).toBe(36000);
+  });
+
   it('records a missing close and daily result together, then replaces the result without moving cash', async () => {
     const { admin, member, draft, bank, detail, today, create } = await setup();
     const { path, append } = await create(draft);

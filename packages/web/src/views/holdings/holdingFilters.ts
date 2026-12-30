@@ -8,19 +8,20 @@ export function productTypes(currency: CurrencyCode, editing?: HoldingType) {
 }
 
 type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type'> & {
-  summary: Pick<EnrichedHolding['summary'], 'status' | 'isMaturingSoonOrOverdue' | 'isValuationStale'
+  summary: Pick<EnrichedHolding['summary'], 'status' | 'hasBuyMore' | 'isMaturingSoonOrOverdue' | 'isValuationStale'
     | 'cumulativeGainCents' | 'totalBoughtCents' | 'currentMarketCents'>;
 };
 
 export function filterPositions<T extends FilterRow>(
   items: readonly T[],
-  filters: { status: string; owner: string; type: string; institution: string; sort: string },
+  filters: { status: string; alertsOnly?: boolean; owner: string; type: string; institution: string; sort: string },
 ) {
   const { status, owner, type, institution, sort } = filters;
   const rows = items.filter(item => {
     const { summary } = item;
     return summary.status === (status === 'settled' ? 'settled' : 'active')
-      && (status !== 'attention' || summary.isMaturingSoonOrOverdue || summary.isValuationStale)
+      && (status !== 'added' || summary.hasBuyMore)
+      && (!filters.alertsOnly || summary.isMaturingSoonOrOverdue || summary.isValuationStale)
       && (!owner || owner === item.ownerUserId)
       && (!institution || institution === item.institutionId)
       && (!type || type === item.type);

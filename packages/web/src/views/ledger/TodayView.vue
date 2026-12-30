@@ -261,11 +261,16 @@ async function handleDelete(item: EnrichedTransaction) {
 }
 
 function exportCsv() {
-  window.location.href = csvExportUrl(locale.value);
+  window.location.href = csvExportUrl(locale.value, selectedMemberId.value);
 }
 
-watch([currentDate, selectedMemberId, () => modals.ledgerVersion], () => {
-  quickForm.date = currentDate.value;
+watch([currentDate, selectedMemberId, () => modals.ledgerVersion], ([date, member], [oldDate, previous]) => {
+  if (member !== previous) {
+    items.value = [];
+    totals.value = { income: 0, expense: 0, balance: 0 };
+    monthBreakdown.value = { total: 0, rows: [] };
+  }
+  if (date !== oldDate) quickForm.date = date;
   void loadDayAndMonth();
 });
 
@@ -286,6 +291,12 @@ onMounted(async () => {
 
 <template>
   <section class="stack-lg">
+    <MemberFilterBar
+      v-model="selectedMemberId"
+      :members="dict.members"
+      :label="t('holdingCreate.ownerLabel')"
+      :hint="t('ledger.recorderHint')"
+    />
     <!-- ==================== MOBILE H5 HERO + QUICK CATEGORY GRID ==================== -->
     <div class="mobile-only stack-md">
       <div class="row-between">
@@ -414,7 +425,10 @@ onMounted(async () => {
         <div class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('ledger.topCategories') }}</span>
-            <RouterLink to="/month" class="mini-link">{{ t('ledger.allBreakdown') }}</RouterLink>
+            <RouterLink
+              :to="{ path: '/month', query: { month: currentDate.slice(0, 7), memberId: selectedMemberId || undefined } }"
+              class="mini-link"
+            >{{ t('ledger.allBreakdown') }}</RouterLink>
           </div>
           <div v-if="monthBreakdown.rows.length === 0" class="field-hint">
             {{ t('ledger.noMonthExpense') }}
@@ -537,40 +551,30 @@ onMounted(async () => {
     <el-card shadow="never">
       <div class="stack-md">
         <div class="toolbar row-between">
-          <div class="row-wrap">
-            <div class="desktop-only">
-              <div class="date-stepper">
-                <el-button size="small" plain :disabled="!canGoPrev" @click="shiftDate(-1)">
-                  <ChevronLeft :size="15" :stroke-width="2" />
-                </el-button>
-                <el-button
-                  size="small"
-                  :type="currentDate === auth.today ? 'primary' : 'default'"
-                  :plain="currentDate !== auth.today"
-                  @click="jumpToToday"
-                >
-                  {{ t('common.today') }}
-                </el-button>
-                <el-button size="small" plain :disabled="!canGoNext" @click="shiftDate(1)">
-                  <ChevronRight :size="15" :stroke-width="2" />
-                </el-button>
-                <el-date-picker
-                  v-model="currentDate"
-                  size="small"
-                  type="date"
-                  value-format="YYYY-MM-DD"
-                  format="YYYY-MM-DD"
-                  :clearable="false"
-                  :disabled-date="disableOutOfRangeDate"
-                  style="width: 142px"
-                />
-              </div>
-            </div>
-
-            <MemberFilterBar
-              v-if="dict.members.length > 1"
-              v-model="selectedMemberId"
-              :members="dict.members"
+          <div class="desktop-only date-stepper">
+            <el-button size="small" plain :disabled="!canGoPrev" @click="shiftDate(-1)">
+              <ChevronLeft :size="15" :stroke-width="2" />
+            </el-button>
+            <el-button
+              size="small"
+              :type="currentDate === auth.today ? 'primary' : 'default'"
+              :plain="currentDate !== auth.today"
+              @click="jumpToToday"
+            >
+              {{ t('common.today') }}
+            </el-button>
+            <el-button size="small" plain :disabled="!canGoNext" @click="shiftDate(1)">
+              <ChevronRight :size="15" :stroke-width="2" />
+            </el-button>
+            <el-date-picker
+              v-model="currentDate"
+              size="small"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY-MM-DD"
+              :clearable="false"
+              :disabled-date="disableOutOfRangeDate"
+              style="width: 142px"
             />
           </div>
 

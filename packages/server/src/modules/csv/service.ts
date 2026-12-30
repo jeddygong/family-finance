@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildFamilyCsvFilename,
+  filterTransactionsByMember,
   formatFamilyTransactionsCsv,
   validateAndParseImportCsv,
   type CsvLocale,
@@ -18,6 +19,7 @@ export function exportFamilyCsv(
   authContext: AuthContext,
   now: Date,
   locale: CsvLocale = 'zh-CN',
+  memberId?: string,
 ): { filename: string; content: string } {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const activeTransactions = txRepo.listAllActiveFamilyTransactions(
@@ -31,7 +33,7 @@ export function exportFamilyCsv(
   return {
     filename: buildFamilyCsvFilename(today, locale),
     content: formatFamilyTransactionsCsv(
-      activeTransactions,
+      memberId ? filterTransactionsByMember(activeTransactions, memberId) : activeTransactions,
       familyCategories,
       memberNicknamesById,
       family.currency,

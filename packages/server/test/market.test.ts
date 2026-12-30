@@ -44,7 +44,7 @@ async function fixture(databasePath = ':memory:', customUrl = endpoint) {
 
 async function household() {
   const data = await fixture();
-  const { admin, member, institutions, adminAccountId } = await setupLedger(data.app);
+  const { admin, member, institutions, adminAccountId, memberAccountId, memberUser } = await setupLedger(data.app);
   async function create(extra: object = {}) {
     const res = await admin.post('/api/holdings', {
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-06',
@@ -55,7 +55,7 @@ async function household() {
     return res.json().holding.id as string;
   }
   const detail = async (id: string) => (await admin.get('/api/holdings/' + id)).json();
-  return { ...data, admin, member, create, detail };
+  return { ...data, admin, member, create, detail, memberAccountId, memberUser };
 }
 
 afterEach(async () => {
@@ -64,6 +64,16 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('restricts manual portfolio refresh to the selected owner', async () => {
+    const { admin, create, calls, memberAccountId, memberUser } = await household();
+    await create();
+    const id = await create({ ownerUserId: memberUser.id, defaultAccountId: memberAccountId, symbol: 'OTHER' });
+    expect((await save(admin, enabled)).statusCode).toBe(200);
+    const result = await admin.post(sync, { memberId: memberUser.id });
+    expect(result.json().items).toMatchObject([{ holdingId: id, status: 'updated' }]);
+    expect(calls).toHaveLength(1);
+  });
+
   it('exposes only the provider selection and automatic sync preference to signed-in family members', async () => {
     const { app, admin, member, calls } = await household();
     expect((await createSessionClient(app).get(capabilities)).statusCode).toBe(401);

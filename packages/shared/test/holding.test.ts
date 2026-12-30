@@ -74,6 +74,7 @@ describe('holding calculation engine and rules (Section 5.4–5.6 & TF10–TF12)
       }),
     );
     const step2 = computeHoldingSummary(baseHolding, events, '2026-03-31');
+    expect(step2.hasBuyMore).toBe(false);
     expect(formatMoney(step2.currentMarketCents)).toBe('¥10,050.00');
     expect(formatSignedProfit(step2.cumulativeGainCents)).toBe('+¥50.00');
 
@@ -87,6 +88,11 @@ describe('holding calculation engine and rules (Section 5.4–5.6 & TF10–TF12)
       }),
     );
     const step3 = computeHoldingSummary(baseHolding, events, '2026-04-02');
+    expect(step3.hasBuyMore).toBe(true);
+    const deletedPurchase = events.map(event => event.type === 'buy_more'
+      ? { ...event, deletedAt: '2026-04-02T10:00:00Z' }
+      : event);
+    expect(computeHoldingSummary(baseHolding, deletedPurchase, '2026-04-02').hasBuyMore).toBe(false);
     expect(formatMoney(step3.currentMarketCents)).toBe('¥11,050.00');
     expect(formatMoney(step3.totalBoughtCents)).toBe('¥11,000.00');
     expect(formatSignedProfit(step3.cumulativeGainCents)).toBe('+¥50.00');
@@ -101,6 +107,7 @@ describe('holding calculation engine and rules (Section 5.4–5.6 & TF10–TF12)
       }),
     );
     const step4 = computeHoldingSummary(baseHolding, events, '2026-04-10');
+    expect(step4.hasBuyMore).toBe(true);
     expect(formatMoney(step4.currentMarketCents)).toBe('¥6,050.00');
     expect(formatMoney(step4.totalRedeemedCents)).toBe('¥5,000.00');
     expect(formatSignedProfit(step4.cumulativeGainCents)).toBe('+¥50.00');

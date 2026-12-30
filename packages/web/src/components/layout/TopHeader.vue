@@ -31,7 +31,7 @@ function openReport(delta: number) {
 function showReminders() {
   const section = document.getElementById('reminders');
   if (section) section.scrollIntoView({ block: 'start' });
-  else void router.push('/holdings');
+  else void router.push({ path: '/holdings', query: { memberId: route.query.memberId ?? route.query.owner } });
 }
 const displayNickname = computed(() => demoAwareLabel(auth.user?.nickname, ''));
 const userInitial = computed(() => displayNickname.value.trim()?.[0]?.toUpperCase() ?? 'F');
