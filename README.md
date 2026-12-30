@@ -97,6 +97,10 @@ Existing holdings keep their history and can still use a total market value.
 
 Open the portfolio from the market value, cumulative gain, purchases or alerts card. Combine owner, product type, institution and status filters. **Active** includes positions with additional purchases. **Topped up** shows only active positions with at least one additional purchase still on record. Fully redeemed positions appear under **Redeemed**. Use **Alerts only** to narrow active positions to those with maturity or stale valuation alerts.
 
+The list shows the first purchase date. Select the daily or cumulative gain heading to sort by amount. Select it again to reverse the order. When sorting by daily gain, positions with missing values appear last in both directions.
+
+Open a holding’s **Gain history** to switch between daily, weekly, monthly, yearly and total gains. Weeks start on Monday. If a gap in valuations spans two periods, the chart keeps the gain in the total and leaves it out of both period bars.
+
 Choose **Enter gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
 
 **Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
@@ -139,20 +143,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.5.3 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.5.4 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.5.3`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.3). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.5.4`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.4). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.3-linux-amd64.tar.gz
+docker load -i family-finance-1.5.4-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -217,7 +221,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.5.2 to v1.5.3 requires no schema changes. The new purchase defaults apply only to new entries. Upgrades from v1.0 through v1.5.1 preserve amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.5.2 or v1.5.3 to v1.5.4 requires no schema changes. Upgrades from v1.0 through v1.5.1 preserve amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

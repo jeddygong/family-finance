@@ -2,6 +2,24 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.4 — 2026-12-30
+
+### Holding gain charts, fund NAV previews and price refreshes
+
+- See the first purchase date in the holdings list. Sort daily or cumulative gains by amount in either direction. Sorting by daily gain keeps missing values at the end.
+- Open **Gain history** in a holding to review daily, weekly, monthly, yearly or cumulative gains. Daily bars require consecutive closing values. When a gain spans a period boundary and cannot be split, it still counts toward the total.
+- In a CNY household with China market data enabled, enter a six-digit mainland fund code to preview the fund name, latest confirmed net asset value (NAV) and its date. Enter your confirmed units to use the NAV. A price from before the first purchase is shown for reference only.
+- Each holding shows whether you can update its price, retry a delayed or failed lookup, add missing units or enter a gain manually. Refreshing a linked holding updates its gain and chart. A failed lookup preserves the last valuation.
+- Select **Refresh prices** beside the owner filter to refresh linked positions you can edit for one owner or all members. Administrators can open **Market Data** next to **Institutions**. The public demo uses sample data and keeps live lookups disabled.
+
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.5.4/README.md#back-up) before upgrading. No schema migration is required from v1.5.3. Existing holdings and market data settings are preserved.
+
+**API** — Signed-in members can call `POST /api/market/fund-preview` with a six-digit `symbol` and optional `exchange` (blank or `CN`). A successful preview returns `symbol`, `name`, `unitPrice` and `date` without creating a holding. When creating a fund with `POST /api/holdings`, pass `initialValuationOn` with `initialUnitPrice` to record the NAV on its actual date. The date must fall between the first purchase and today, inclusive.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.4` supports Linux AMD64 and ARM64. For offline installation, verify the archive for your architecture against `SHA256SUMS` before loading it.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.4/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.4/README.zh-CN.md)
+
 ## v1.5.3 — 2026-12-30
 
 ### Portfolio filters, daily gain entry and safer purchase recording

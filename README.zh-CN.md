@@ -97,6 +97,10 @@
 
 从「理财持仓」的市值、累计收益、累计买入或提醒卡片进入「持仓产品明细清单」。可同时筛选持有人、产品类型、所属机构和持仓状态。「持有中」包含已加仓的产品。「已加仓」只显示仍在持有且有有效加仓记录的产品。全部赎回后，产品归入「已赎回」。勾选「仅看待处理提醒」可进一步筛选到期或估值过期的持仓。
 
+清单显示首次买入日期。点击「当日收益」或「累计收益」列标题可按金额排序，再次点击可切换升降序。按当日收益排序时，缺少该数据的持仓始终排在最后。
+
+打开产品详情中的「收益走势」，可按日、周、月、年查看收益，也可选择「总收益」查看累计变化。每周从周一开始。因估值缺失而无法跨期拆分的收益只计入总收益，不分摊到各期。
+
 选择「手动录入收益」填写当天的全部盈亏，亏损填负数。系统会根据资金变动反推当日市值，保存时不改变资金账户余额。缺少昨日估值时，需要一并录入昨日收盘市值。再次保存同一天的收益会替换原结果。美元理财按美元填写盈亏，清单按人民币展示含汇率变化的收益。
 
 **当日收益**是相邻两个自然日的累计收益之差。首次买入日作为基准，后续估值或全部赎回确认当天市值。当日收益率 = 当日收益 ÷（前一日市值 + 当日含手续费的买入成本），赎回按日末发生处理。上述收益率均未年化。
@@ -139,20 +143,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.5.3 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.5.4 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.3`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.3) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.4`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.4) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.3-linux-amd64.tar.gz
+docker load -i family-finance-1.5.4-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -213,7 +217,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.5.2 升级至 v1.5.3 无需变更数据库结构，新的买入默认选项仅对新增记录生效。从 v1.0 至 v1.5.1 升级时，保留原有金额、账户、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.5.2 或 v1.5.3 升级至 v1.5.4 无需变更数据库结构。从 v1.0 至 v1.5.1 升级时，保留原有金额、账户、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。
