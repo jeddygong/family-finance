@@ -2,6 +2,24 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.3 — 2026-12-30
+
+### Portfolio filters, daily gain entry and safer purchase recording
+
+- Adding an investment now defaults to **Existing holding**. Choose a default account for future transactions without deducting the original purchase again. For new purchases and top-ups, review the cost including fees and confirm if the payment would make the balance negative.
+- Open the holdings list from the market value, cumulative gain, purchases or alerts card. The list shows owners and institutions in separate columns. Combine owner, product type, institution and status filters. **Topped up** includes active positions with an additional purchase still on record.
+- Enter the full day's gain or loss to update a holding’s market value. Supply yesterday’s closing value if missing. Saving again replaces the day's result and leaves cash balances unchanged. Enter USD gains in dollars and review the CNY return including exchange rate changes.
+- Select a member at the top of the overview, holdings or daily ledger. Assets, returns, alerts and manual quote refreshes follow the owner. Income, expenses and ledger CSV exports follow the person who recorded the entry.
+- Press **Esc** to close the topmost dialog or dropdown. Unsaved ledger entries still require confirmation.
+
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.5.3/README.md#back-up) before upgrading. No schema migration is required from v1.5.2. The new purchase defaults apply to new entries only. Existing transactions and account links stay unchanged.
+
+**API** — Use `PUT /api/holdings/:id/daily-gain` with `version`, `today` and a signed decimal string in `gain`. Provide `previousValue` when yesterday’s close is missing. USD holdings also need `usdCnyRate` and, when supplying yesterday’s close, `previousRate`. Holding summaries include `hasBuyMore`. The holdings overview, performance and ledger CSV endpoints accept a `memberId` query parameter. Manual market sync accepts `memberId` in the request body.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.3` supports Linux AMD64 and ARM64. For offline installation, verify the archive for your architecture against `SHA256SUMS` before loading it.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.3/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.3/README.zh-CN.md)
+
 ## v1.5.2 — 2026-12-29
 
 ### Bank wealth products, USD investments, gold and exchange selection

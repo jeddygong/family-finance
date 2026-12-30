@@ -62,9 +62,11 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 Select a member at the top of the overview, holdings or daily ledger. Accounts and holdings are filtered by owner. Income, expenses and ledger CSV exports are filtered by the person who recorded each entry. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
 
+Press **Esc** to close the topmost dropdown or dialog. If a ledger entry has unsaved changes, confirm before discarding it.
+
 Use **Export report** for a summary of the selected member or household. The original ledger CSV format is unchanged. A full SQLite backup preserves balances, transfers and account links.
 
-## Bank wealth products, USD investments, gold and exchanges in v1.5.2
+## Bank wealth products, USD investments, gold and exchanges
 
 - Choose **Bank Wealth Product** and use **Update** to enter the total value, or record the units and unit price manually. The optional product code is for your records. Neither built-in nor custom price feeds receive it.
 - The holdings list shows **Daily gain** and the daily return when today’s and yesterday’s values are available. The first purchase sets the baseline. A dash means the daily gain is unavailable. Changes across multiple days still count toward cumulative gain.
@@ -135,20 +137,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.5.2 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.2/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.5.3 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.2/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.3/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.5.2`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.2). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.5.3`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.3). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.2-linux-amd64.tar.gz
+docker load -i family-finance-1.5.3-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -213,7 +215,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading to v1.5.2 from v1.0 through v1.5.1 preserves amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. Upgrading from v1.5.2 to v1.5.3 requires no schema changes. The new purchase defaults apply only to new entries. Upgrades from v1.0 through v1.5.1 preserve amounts, accounts, institutions, household currency, holding history and previously recorded units. Households created in v1.0.0 retain CNY. Existing [market data settings](#daily-market-data) are preserved.
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**
