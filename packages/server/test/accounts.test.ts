@@ -129,9 +129,10 @@ describe('household accounts', () => {
     const bank = await create('Bank', 'bank', '1,200');
     await create('Car', 'asset', '600');
     await create('Card', 'credit', '200', memberUser.id);
+    const wallet = await create('Wallet', 'wallet', '0', memberUser.id);
     const holding = await admin.post('/api/holdings', {
       name: 'Fund', type: 'fund', institutionId: institutions[0]!.id, funding: 'historical', initialAmount: '100',
-      firstBoughtOn: '2026-03-16', ownerUserId: memberUser.id,
+      firstBoughtOn: '2026-03-16', ownerUserId: memberUser.id, defaultAccountId: wallet.id,
     });
     expect(holding.statusCode).toBe(201);
     const product = '/api/holdings/' + holding.json().holding.id;
@@ -155,7 +156,10 @@ describe('household accounts', () => {
     expect((await wealth(adminUser.id)).current.netWorthCents).toBe(179_999);
     const memberOnly = await wealth(memberUser.id);
     expect(memberOnly.current.netWorthCents).toBe(-7_500);
-    expect(memberOnly.accounts).toMatchObject([{ name: 'Card', ownerUserId: memberUser.id }]);
+    expect(memberOnly.accounts).toMatchObject([
+      { name: 'Card', ownerUserId: memberUser.id },
+      { name: 'Wallet', ownerUserId: memberUser.id, balanceCents: 0 },
+    ]);
 
     expect((await admin.delete(product)).statusCode).toBe(200);
     expect((await wealth()).current.holdingsCents).toBe(0);

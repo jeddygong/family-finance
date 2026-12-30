@@ -126,13 +126,15 @@ describe('auth & family modules', () => {
 
   it('saves gain colors per member without overwriting their recent choices', async () => {
     const app = await makeApp();
-    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const { admin, member, institutions, memberAccountId } = await setupLedger(app);
     const route = '/api/me/preferences';
     const choice = { gainColor: 'green-up' };
     expect((await createSessionClient(app).patch(route, choice)).statusCode).toBe(401);
     expect((await member.patch(route, { gainColor: 'other' })).statusCode).toBe(400);
     const institutionId = institutions[0]!.id;
-    await member.post('/api/holdings', { name: 'Cash', institutionId, funding: 'historical', initialAmount: '5' });
+    await member.post('/api/holdings', {
+      name: 'Cash', institutionId, funding: 'historical', defaultAccountId: memberAccountId, initialAmount: '5',
+    });
     const saved = await member.patch(route, choice);
     expect(saved.json().preferences).toMatchObject({ ...choice, lastInstitutionId: institutionId });
     expect((await member.get('/api/bootstrap')).json().preferences.gainColor).toBe('green-up');

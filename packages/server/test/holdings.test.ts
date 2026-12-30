@@ -36,17 +36,21 @@ describe('holdings, institutions & backup modules', () => {
 
   it('allows an empty preset, custom institution names and all asset types', async () => {
     const admin = createSessionClient(await makeApp());
-    await admin.post('/api/setup', {
+    const setup = await admin.post('/api/setup', {
       familyName: 'Home', nickname: 'Alex', email: 'alex@example.com', password: 'Password123!',
       currency: 'GBP', institutionPreset: 'none',
     });
+    await admin.post('/api/accounts', {
+      name: 'Bank', type: 'bank', ownerUserId: setup.json().user.id, openingAmount: '0', openedOn: setup.json().today,
+    });
+    const defaultAccountId = (await admin.get('/api/accounts/options')).json().items[0].id;
     expect((await admin.get('/api/institutions')).json().items).toEqual([]);
     const created = await admin.post('/api/institutions', { name: 'My Favourite Investment Bank' });
     const institutionId = created.json().institution.id;
     const draft = {
       name: 'Investment product with a longer name',
       institutionId,
-      funding: 'historical', initialAmount: '12.34',
+      funding: 'historical', defaultAccountId, initialAmount: '12.34',
     };
     for (const type of HOLDING_TYPES) {
       const result = await admin.post('/api/holdings', { ...draft, type, maturityOn: '2027-01-01' });
@@ -65,10 +69,10 @@ describe('holdings, institutions & backup modules', () => {
   });
 
   it('records a bank wealth product using a manual total or a unit price without requiring a market or maturity', async () => {
-    const { admin, institutions } = await setupLedger(await makeApp());
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp());
     const draft = {
       type: 'bank_wealth', institutionId: institutions[0]!.id, firstBoughtOn: '2026-03-01',
-      funding: 'historical', initialAmount: '1000',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '1000',
     };
     const total = await admin.post('/api/holdings', {
       ...draft, name: 'Bank plan', initialValuation: '1025.50',
@@ -182,7 +186,7 @@ describe('holdings, institutions & backup modules', () => {
       name: '余额宝',
       institutionId: alipay.id,
       type: 'demand',
-      funding: 'historical', initialAmount: '10000.00',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '10000.00',
       firstBoughtOn: '2026-03-01',
     });
     expect(step1.statusCode).toBe(201);
@@ -347,7 +351,7 @@ describe('holdings, institutions & backup modules', () => {
   it('TF12: 30-day maturity & stale valuation attention banners, member 403 permissions, buy_initial date sync, and institution lifecycle', async () => {
     const nowRef = { current: new Date('2026-05-10T04:00:00.000Z') };
     const app = await makeApp(nowRef);
-    const { admin, member, adminUser, memberUser, institutions } = await setupAdminAndMember(app);
+    const { admin, member, adminUser, memberUser, institutions, adminAccountId, memberAccountId } = await setupLedger(app);
 
     const cmb = institutions.find((i) => i.name === '招商银行')!;
 
@@ -357,7 +361,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'fixed',
       ownerUserId: adminUser.id,
-      funding: 'historical', initialAmount: '50000.00',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '50000.00',
       firstBoughtOn: '2026-05-01',
       maturityOn: '2026-05-30',
     });
@@ -371,7 +375,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'fund',
       ownerUserId: adminUser.id,
-      funding: 'historical', initialAmount: '20000.00',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '20000.00',
       firstBoughtOn: '2026-04-01',
     });
     expect(staleRes.statusCode).toBe(201);
@@ -426,7 +430,7 @@ describe('holdings, institutions & backup modules', () => {
       institutionId: cmb.id,
       type: 'demand',
       ownerUserId: memberUser.id,
-      funding: 'historical', initialAmount: '3000.00',
+      funding: 'historical', defaultAccountId: memberAccountId, initialAmount: '3000.00',
       firstBoughtOn: '2026-05-05',
       initialValuation: '3012.34',
     });
@@ -472,7 +476,7 @@ describe('holdings, institutions & backup modules', () => {
       name: '临时基金',
       institutionId: newInstId,
       type: 'fund',
-      funding: 'historical', initialAmount: '100.00',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '100.00',
       firstBoughtOn: '2026-05-10',
     });
     expect((await admin.delete(`/api/institutions/${newInstId}`)).statusCode).toBe(400);
@@ -484,11 +488,11 @@ describe('holdings, institutions & backup modules', () => {
 
   it('persists precise prices and dividends and reports daily returns independently of the cash ledger', async () => {
     const app = await makeApp();
-    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const { admin, member, institutions, adminAccountId } = await setupLedger(app);
     const draft = {
       name: 'Sample fund', type: 'fund', symbol: ' EX1 ', exchange: ' XNYS ',
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-09',
-      funding: 'historical', initialAmount: '1000', initialQuantity: '10', initialUnitPrice: '101.25000001',
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '1000', initialQuantity: '10', initialUnitPrice: '101.25000001',
     };
     for (const invalid of [
       { symbol: 'A'.repeat(33) }, { exchange: 'A\nB' }, { initialValuation: '1013' },
@@ -534,9 +538,9 @@ describe('holdings, institutions & backup modules', () => {
   });
 
   it('revalues later prices after backdated changes, including delete and undo, and protects affected versions', async () => {
-    const { admin, institutions } = await setupAdminAndMember(await makeApp());
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp());
     const created = await admin.post('/api/holdings', {
-      institutionId: institutions[0]!.id, name: 'Legacy', funding: 'historical', initialAmount: '25',
+      institutionId: institutions[0]!.id, name: 'Legacy', funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '25',
       firstBoughtOn: '2026-05-01',
     });
     const path = '/api/holdings/' + created.json().holding.id;
@@ -575,12 +579,12 @@ describe('holdings, institutions & backup modules', () => {
 
   it('rolls back an entire batch on unauthorized, stale, duplicate or invalid rows and applies both valuation modes', async () => {
     const app = await makeApp();
-    const { admin, member, institutions } = await setupAdminAndMember(app);
+    const { admin, member, institutions, adminAccountId, memberAccountId } = await setupLedger(app);
     const base = {
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-08', funding: 'historical', initialAmount: '100',
     };
-    const a = (await member.post('/api/holdings', { ...base, name: 'Cash' })).json().holding;
-    const b = (await admin.post('/api/holdings', { ...base, name: 'ETF', initialQuantity: '2' })).json().holding;
+    const a = (await member.post('/api/holdings', { ...base, name: 'Cash', defaultAccountId: memberAccountId })).json().holding;
+    const b = (await admin.post('/api/holdings', { ...base, name: 'ETF', initialQuantity: '2', defaultAccountId: adminAccountId })).json().holding;
     const route = '/api/holdings/valuations';
     const occurredOn = '2026-05-10';
     const first = { holdingId: a.id, version: a.version, amount: '0' };
@@ -620,11 +624,11 @@ describe('holdings, institutions & backup modules', () => {
   });
 
   it('keeps fractional NAV for JPY and rounds only the final holding value', async () => {
-    const { admin, institutions } = await setupAdminAndMember(await makeApp(), {
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp(), {
       currency: 'JPY', institutionPreset: 'US',
     });
     const created = await admin.post('/api/holdings', {
-      name: 'Unit trust', funding: 'historical', initialAmount: '90', initialQuantity: '10.50',
+      name: 'Unit trust', funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '90', initialQuantity: '10.50',
       initialUnitPrice: '11.125', institutionId: institutions[0]!.id,
     });
     expect(created.statusCode).toBe(201);
@@ -638,10 +642,10 @@ describe('holdings, institutions & backup modules', () => {
   });
 
   it('checks historical dates and replays the current share history on valuation undo', async () => {
-    const { admin, institutions } = await setupAdminAndMember(await makeApp());
+    const { admin, institutions, adminAccountId } = await setupLedger(await makeApp());
     const { holding, events } = (await admin.post('/api/holdings', {
       name: 'Backfill', institutionId: institutions[0]!.id,
-      firstBoughtOn: '2026-05-01', funding: 'historical', initialAmount: '50', initialQuantity: '5',
+      firstBoughtOn: '2026-05-01', funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '50', initialQuantity: '5',
     })).json();
     const path = '/api/holdings/' + holding.id;
     const eventPath = path + '/events';

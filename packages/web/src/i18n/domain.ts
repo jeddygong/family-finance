@@ -133,6 +133,7 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.amountWholeMax]: 'Amount cannot exceed 99,999,999',
   [MESSAGES.categoryRequired]: 'Please select a category',
   [MESSAGES.accountRequired]: 'Please select an account',
+  [MESSAGES.defaultAccountRequired]: 'Please select a default account',
   [MESSAGES.categoryNameRequired]: 'Please enter a category name',
   [MESSAGES.categoryNameLength]: 'Category name must be 1–8 characters',
   [MESSAGES.categoryDuplicated]: 'This category already exists',

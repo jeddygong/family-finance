@@ -240,6 +240,7 @@ async function handleSubmit() {
               :key="member.id"
               :label="demoAwareLabel(member.nickname)"
               :value="member.id"
+              :disabled="!auth.isAdmin && member.id !== auth.user?.id"
             />
           </el-select>
         </el-form-item>

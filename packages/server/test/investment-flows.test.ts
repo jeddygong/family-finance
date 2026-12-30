@@ -48,6 +48,24 @@ describe('holding cash flows', () => {
     return { ...family, bank, draft, list, detail, wealth, open, create };
   }
 
+  it('requires a default account when creating an existing holding, without posting cash', async () => {
+    const { admin, draft, bank, detail, create } = await setup();
+    const entry = { ...draft, accountId: null, funding: 'historical' };
+    const before = await detail(bank);
+    for (const defaultAccountId of [undefined, null, '', '  ']) {
+      const rejected = await admin.post(holdings, { ...entry, defaultAccountId });
+      expect(rejected.statusCode).toBe(400);
+      expect(rejected.json().fieldErrors).toContainEqual({
+        field: 'defaultAccountId', message: '请选择默认资金账户',
+      });
+    }
+    expect(await detail(bank)).toEqual(before);
+    const { events, append } = await create({ ...entry, defaultAccountId: bank });
+    expect(events[0].accountId).toBeNull();
+    await append({ type: 'buy_more', funding: 'historical', amount: '5' });
+    expect(await detail(bank)).toMatchObject({ account: before.account, items: [] });
+  });
+
   it('links a backfilled holding independently of payments and moves or clears the link without moving money', async () => {
     const { admin, bank, draft, open, detail, create, wealth } = await setup();
     const wallet = await open('Wallet', 'wallet', '0');
@@ -97,7 +115,8 @@ describe('holding cash flows', () => {
       ...backfill, ownerUserId: adminUser.id, defaultAccountId: bank,
     })).statusCode).toBe(403);
     expect((await admin.post(holdings, { ...backfill, defaultAccountId: cash })).statusCode).toBe(400);
-    const { path } = await create({ ...backfill, ownerUserId: memberUser.id });
+    const wallet = await open('Wallet', 'wallet', '0', memberUser.id);
+    const { path } = await create({ ...backfill, ownerUserId: memberUser.id, defaultAccountId: wallet });
     const credit = await open('Card', 'credit', '0', memberUser.id);
     expect((await member.patch(path, { version: 1, defaultAccountId: credit })).statusCode).toBe(400);
     expect((await member.patch(path, { version: 1, defaultAccountId: cash })).statusCode).toBe(200);
@@ -286,7 +305,7 @@ describe('holding cash flows', () => {
   it('preserves historical entries until explicitly linked and recalculates old and new accounts across months', async () => {
     const { admin, bank, draft, create, detail, open, wealth } = await setup();
     const cash = await open('Cash', 'cash', '500');
-    const { events, changes } = await create({ ...draft, funding: 'historical', accountId: null });
+    const { events, changes } = await create({ ...draft, funding: 'historical', accountId: null, defaultAccountId: bank });
     const initial = changes + '/' + events[0].id;
     expect((await admin.patch(initial, { version: 1, amount: '250' })).statusCode).toBe(200);
     expect((await detail(bank)).items).toEqual([]);
@@ -350,13 +369,14 @@ describe('holding cash flows', () => {
   });
 
   it('lets a recorder maintain another member’s historical holding without control over their cash', async () => {
-    const { admin, adminUser, member, memberUser, draft, bank, detail } = await setup();
+    const { admin, adminUser, member, memberUser, draft, bank, detail, open } = await setup();
+    const cash = await open('Cash', 'cash', '0', memberUser.id);
     const response = await member.post(holdings, {
-      ...draft, ownerUserId: adminUser.id, accountId: null, funding: 'historical',
+      ...draft, ownerUserId: memberUser.id, accountId: null, funding: 'historical', defaultAccountId: cash,
     });
     expect(response.statusCode).toBe(201);
     const path = holdings + '/' + draft.id;
-    expect((await admin.patch(path, { version: 1, defaultAccountId: bank })).statusCode).toBe(200);
+    expect((await admin.patch(path, { version: 1, ownerUserId: adminUser.id, defaultAccountId: bank })).statusCode).toBe(200);
     expect((await member.patch(path, { version: 2, defaultAccountId: null })).statusCode).toBe(403);
     expect((await member.patch(path, { version: 2, ownerUserId: memberUser.id })).statusCode).toBe(403);
     const edit = await member.patch(path, { version: 2, note: 'Reviewed' });

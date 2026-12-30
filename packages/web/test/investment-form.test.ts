@@ -3,7 +3,7 @@ import { MESSAGES, type AccountOption } from '@family-finance/shared';
 import type { EnrichedHoldingEvent } from '../src/api/holdings';
 import {
   accountReversals, cashAccounts, fundingAccountId, fundingPayload, fundingPreview, initialFundingMode,
-  openingAfterDate,
+  openingAfterDate, purchaseBalance,
 } from '../src/views/holdings/investmentForm';
 
 const event: EnrichedHoldingEvent = {
@@ -27,17 +27,76 @@ describe('investment funding forms', () => {
     expect(fundingPreview('buy_initial', '100', '', 'CNY').cents).toBe(10000);
   });
 
-  it('defaults to real purchases but keeps historical entries unlinked when edited', () => {
-    expect(initialFundingMode()).toBe('account');
-    expect(initialFundingMode(event)).toBe('historical');
-    expect(initialFundingMode({ ...event, accountId: 'bank' })).toBe('account');
-    expect(initialFundingMode({ ...event, type: 'dividend', reinvest: true })).toBe('reinvest');
+  it('defaults only new positions to existing holdings and preserves the original mode on edit', () => {
+    expect(initialFundingMode('buy_initial')).toBe('historical');
+    for (const type of ['buy_more', 'dividend', 'redeem_part', 'redeem_all'] as const) {
+      expect(initialFundingMode(type)).toBe('account');
+    }
+    expect(initialFundingMode('buy_initial', event)).toBe('historical');
+    expect(initialFundingMode('buy_initial', { ...event, accountId: 'bank' })).toBe('account');
+    expect(initialFundingMode('dividend', { ...event, type: 'dividend', reinvest: true })).toBe('reinvest');
     expect(fundingPayload('historical', 'bank', '0.20')).toEqual({
       funding: 'historical', accountId: null, fee: '0.20', reinvest: false,
     });
     expect(fundingPayload('reinvest', 'bank', '')).toEqual({ accountId: null, reinvest: true, fee: '0' });
     expect(fundingPayload('account', 'bank', '')).toEqual({
       funding: 'account', accountId: 'bank', fee: '0', reinvest: false,
+    });
+  });
+
+  it('warns only below zero, including fees and converted payments', () => {
+    const detail = {
+      today: '2026-04-03', account: { ...bank, openingCents: 0, balanceCents: 10000 }, items: [],
+    };
+    const paid = fundingPreview('buy_initial', '100', '0.01', 'CNY').cents!;
+    expect(purchaseBalance(detail, detail.today, paid, 'CNY')).toEqual({
+      beforeCents: 10000, afterCents: -1, currentCents: -1, insufficient: true,
+    });
+    expect(purchaseBalance(detail, detail.today, 10000, 'CNY').insufficient).toBe(false);
+    const converted = fundingPreview('buy_more', '15', '', 'CNY', '7').cents!;
+    expect(purchaseBalance(detail, detail.today, converted, 'CNY').afterCents).toBe(-500);
+  });
+
+  it('checks both the purchase date and today for backdated debits', () => {
+    const detail = {
+      today: '2026-04-03', account: { ...bank, openingCents: 0, balanceCents: 20000 },
+      items: [
+        { id: 'expense', occurredOn: '2026-04-03', beforeCents: 30000, afterCents: 20000 },
+        { id: 'income', occurredOn: '2026-04-02', beforeCents: 0, afterCents: 30000 },
+      ],
+    };
+    expect(purchaseBalance(detail, '2026-04-01', 10000, 'CNY')).toEqual({
+      beforeCents: 0, afterCents: -10000, currentCents: 10000, insufficient: true,
+    });
+    expect(purchaseBalance(detail, '2026-04-02', 25000, 'CNY')).toEqual({
+      beforeCents: 30000, afterCents: 5000, currentCents: -5000, insufficient: true,
+    });
+  });
+
+  it('reverses an edited debit only where and when it was already included', () => {
+    const detail = {
+      today: '2026-04-03', account: { ...bank, openingCents: 10025, balanceCents: 0 },
+      items: [{ id: event.id, holdingId: event.holdingId, occurredOn: event.occurredOn, beforeCents: 10025, afterCents: 0 }],
+    };
+    const edit = { ...event, accountId: bank.id };
+    for (const day of ['2026-03-31', event.occurredOn, detail.today]) {
+      expect(purchaseBalance(detail, day, 10025, 'CNY', edit)).toEqual({
+        beforeCents: 10025, afterCents: 0, currentCents: 0, insufficient: false,
+      });
+    }
+    expect(purchaseBalance(detail, detail.today, 10025, 'CNY', { ...edit, accountId: wallet.id }).afterCents).toBe(-10025);
+  });
+
+  it('does not use later deposits to cover an earlier purchase edited on the same date', () => {
+    const detail = {
+      today: event.occurredOn, account: { ...bank, openingCents: 10025, balanceCents: 20000 },
+      items: [
+        { id: 'income', occurredOn: event.occurredOn, beforeCents: 0, afterCents: 20000 },
+        { id: event.id, holdingId: event.holdingId, occurredOn: event.occurredOn, beforeCents: 10025, afterCents: 0 },
+      ],
+    };
+    expect(purchaseBalance(detail, detail.today, 11025, 'CNY', { ...event, accountId: bank.id })).toEqual({
+      beforeCents: 10025, afterCents: -1000, currentCents: 19000, insufficient: true,
     });
   });
 

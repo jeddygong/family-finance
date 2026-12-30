@@ -131,7 +131,8 @@ describe('USD wealth products in a CNY ledger', () => {
       { type: 'buy_initial', usdCnyRate: '7.1', amountCents: 71000 },
     ]);
     const local = (await create({
-      name: 'Local', type: 'bank_wealth', initialAmount: '200', funding: 'historical', institutionId: draft.institutionId,
+      name: 'Local', type: 'bank_wealth', initialAmount: '200', funding: 'historical', defaultAccountId: accountId,
+      institutionId: draft.institutionId,
     })).holding;
     const cny = { holdingId: local.id, version: local.version, amount: '230' };
     const usd = { holdingId: holding.id, version: holding.version, amount: '110' };

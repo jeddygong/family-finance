@@ -152,6 +152,20 @@ describe('validation rules', () => {
     expect(validateTransactionDraft(draft, { ...context, mode: 'edit' })).toEqual([]);
   });
 
+  it('requires the default account only when adding an existing holding', () => {
+    const draft = {
+      type: 'fund', name: 'Test', ownerUserId: 'user', institutionId: 'inst',
+      initialAmount: '20', firstBoughtOn: '2026-04-10', maturityOn: '', initialValuation: '', note: '',
+    } as const;
+    const context = { today: '2026-04-12' };
+    for (const defaultAccountId of [undefined, null, '', '  ']) {
+      expect(validateHoldingDraft({ ...draft, funding: 'historical', defaultAccountId }, context))
+        .toEqual([{ field: 'defaultAccountId', message: MESSAGES.defaultAccountRequired }]);
+    }
+    expect(validateHoldingDraft({ ...draft, funding: 'historical', defaultAccountId: 'bank' }, context)).toEqual([]);
+    expect(validateHoldingDraft({ ...draft, funding: 'account', accountId: 'bank' }, context)).toEqual([]);
+  });
+
   it('validates holding creation drafts and family initialization schema', () => {
     const errors = validateHoldingDraft(
       {

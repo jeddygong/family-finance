@@ -83,7 +83,7 @@ const fundingFields = {
 
 const createHoldingSchema = zod.object({
   valuationUsdCnyRate: rateSchema,
-  defaultAccountId: fundingFields.accountId,
+  defaultAccountId: zod.string().trim().min(1, MESSAGES.defaultAccountRequired).nullable().optional(),
   ...fundingFields,
   id: zod.string().uuid({ message: '记录编号格式不正确' }).optional(),
   name: zod.string().optional().default(''),
@@ -664,6 +664,8 @@ export function createHolding(
     );
 
     const draft = {
+      funding: parsed.funding,
+      defaultAccountId: parsed.defaultAccountId,
       fee: parsed.fee,
       usdCnyRate: parsed.usdCnyRate,
       valuationUsdCnyRate: parsed.valuationUsdCnyRate,

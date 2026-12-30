@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { marketSettings } from '../src/db/schema';
 import { createTestApp } from './helpers/create-test-app';
-import { createSessionClient, setupAdminAndMember, type SessionClient } from './helpers/api-client';
+import { createSessionClient, setupLedger, type SessionClient } from './helpers/api-client';
 
 const settings = '/api/market/settings';
 const capabilities = '/api/market/capabilities';
@@ -44,12 +44,12 @@ async function fixture(databasePath = ':memory:', customUrl = endpoint) {
 
 async function household() {
   const data = await fixture();
-  const { admin, member, institutions } = await setupAdminAndMember(data.app);
+  const { admin, member, institutions, adminAccountId } = await setupLedger(data.app);
   async function create(extra: object = {}) {
     const res = await admin.post('/api/holdings', {
       institutionId: institutions[0]!.id, firstBoughtOn: '2026-05-06',
       type: 'stock', name: 'Private name', symbol: 'TEST', initialQuantity: '100',
-      funding: 'historical', initialAmount: '1000', note: 'Private note', ...extra,
+      funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '1000', note: 'Private note', ...extra,
     });
     expect(res.statusCode).toBe(201);
     return res.json().holding.id as string;
@@ -402,9 +402,9 @@ describe('confirmed market valuations', () => {
     dirs.push(dir);
     const path = join(dir, 'local.db');
     const { app } = await fixture(path);
-    const { admin, institutions } = await setupAdminAndMember(app);
+    const { admin, institutions, adminAccountId } = await setupLedger(app);
     const holding = await admin.post('/api/holdings', {
-      name: 'Sample', institutionId: institutions[0]!.id, funding: 'historical', initialAmount: '100',
+      name: 'Sample', institutionId: institutions[0]!.id, funding: 'historical', defaultAccountId: adminAccountId, initialAmount: '100',
       symbol: 'ABC', initialQuantity: '10', type: 'stock', firstBoughtOn: '2026-05-01',
     });
     await save(admin, { ...enabled, keys: { custom: 'test-secret' } });

@@ -21,13 +21,19 @@ const choice = defineModel<string | null>({ required: true });
 const emit = defineEmits<{ backfill: [] }>();
 const { t } = useI18n();
 const auth = useAuthStore();
-const optional = computed(() => props.purpose === 'default');
+const isDefault = computed(() => props.purpose === 'default');
+const optional = computed(() => isDefault.value && !props.newHolding);
+const label = computed(() => {
+  if (isDefault.value) return t(optional.value ? 'investment.optionalDefault' : 'investment.default');
+  return t(props.purpose === 'payment' ? 'investment.paidFrom' : 'investment.receiveIn');
+});
 const canLink = computed(() => auth.isAdmin || auth.user?.id === props.ownerUserId);
 const accounts = ref<AccountOption[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 const options = computed(() => cashAccounts(accounts.value, props.ownerUserId));
-const date = computed(() => optional.value ? '' : props.date ?? '');
+// A default account never posts cash, even when required for a new holding.
+const date = computed(() => isDefault.value ? '' : props.date ?? '');
 const tooEarly = computed(() => openingAfterDate(options.value, date.value));
 const accountId = computed(() => fundingAccountId(choice.value, options.value, date.value, props.holding));
 const selected = computed(() => options.value.find(item => item.id === accountId.value));
@@ -38,7 +44,7 @@ const missingLabel = computed(() => {
 });
 const hint = computed(() => {
   if (optional.value) return '';
-  if (selected.value && date.value < selected.value.openedOn) {
+  if (!isDefault.value && selected.value && date.value < selected.value.openedOn) {
     return t('accounts.availableFrom', { date: selected.value.openedOn });
   }
   if (accountId.value && !selected.value) return t('accounts.unavailable');
@@ -70,7 +76,7 @@ defineExpose({ accountId, canSave });
 
 <template>
   <el-form-item
-    :label="t(optional ? 'investment.optionalDefault' : purpose === 'payment' ? 'investment.paidFrom' : 'investment.receiveIn')"
+    :label="label"
     :required="!optional"
     class="account-field"
   >
@@ -99,20 +105,20 @@ defineExpose({ accountId, canSave });
           :key="item.id"
           :value="item.id"
           :label="demoAwareLabel(item.name)"
-          :disabled="!optional && date < item.openedOn"
+          :disabled="!isDefault && date < item.openedOn"
         >
           {{ demoAwareLabel(item.name) }}
-          <template v-if="!optional && date < item.openedOn"> · {{ item.openedOn }}</template>
+          <template v-if="!isDefault && date < item.openedOn"> · {{ item.openedOn }}</template>
         </el-option>
       </el-select>
       <span v-if="hint" class="field-error-text">{{ hint }}</span>
-      <span v-else-if="!optional && holding?.defaultAccountId && !accountId" class="field-hint">
+      <span v-else-if="!isDefault && holding?.defaultAccountId && !accountId" class="field-hint">
         {{ t(holding.defaultAccountArchived ? 'investment.archivedDefault' : 'investment.unavailableDefault') }}
       </span>
-      <span v-else-if="!optional && newHolding && options.length" class="field-hint">
+      <span v-else-if="!isDefault && newHolding && options.length" class="field-hint">
         {{ t('investment.paymentDefault') }}
       </span>
-      <span v-else-if="optional && !newHolding && (options.length || accountId)" class="field-hint">
+      <span v-else-if="optional && (options.length || accountId)" class="field-hint">
         {{ t('investment.defaultHint') }}
       </span>
       <template v-if="!options.length">

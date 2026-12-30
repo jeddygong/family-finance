@@ -234,6 +234,10 @@ export function validateHoldingDraft(
     errors.push({ field: 'owner', message: '请选择持有人' });
   }
 
+  if (draft.funding === 'historical' && !draft.defaultAccountId?.trim()) {
+    errors.push({ field: 'defaultAccountId', message: MESSAGES.defaultAccountRequired });
+  }
+
   const amountError = validateAmount(draft.initialAmount, context.currency);
   if (amountError) {
     errors.push({ field: 'initial-amount', message: amountError });

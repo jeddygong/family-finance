@@ -7,18 +7,22 @@ import {
   usdToCnyCents,
   validateAmount,
   validateInvestmentFee,
+  type AccountHistoryItem,
   type AccountOption,
+  type AccountView,
   type CurrencyCode,
   type HoldingEventType,
   type HoldingFundingDraft,
 } from '@family-finance/shared';
 import type { EnrichedHolding, EnrichedHoldingEvent } from '../../api/holdings';
+import { closingBalance } from '../accounts/accountForm';
 
 export type FundingMode = 'account' | 'historical' | 'reinvest';
 
-export function initialFundingMode(event?: EnrichedHoldingEvent | null): FundingMode {
-  if (event?.reinvest) return 'reinvest';
-  return event && !event.accountId ? 'historical' : 'account';
+export function initialFundingMode(type: HoldingEventType, event?: EnrichedHoldingEvent | null): FundingMode {
+  if (!event) return type === 'buy_initial' ? 'historical' : 'account';
+  if (event.reinvest) return 'reinvest';
+  return event.accountId ? 'account' : 'historical';
 }
 
 export function fundingPayload(
@@ -68,6 +72,33 @@ export function fundingPreview(type: HoldingEventType, amount: string, fee: stri
     return { feeError: MESSAGES.feeExceedsProceeds, cents: null };
   }
   return { feeError, cents: Math.abs(net) };
+}
+
+/** Remove the old posting before previewing a replacement, even if its date changes. */
+export function purchaseBalance(
+  detail: {
+    today: string;
+    account: Pick<AccountView, 'id' | 'openingCents' | 'balanceCents' | 'type'>;
+    items: readonly Pick<AccountHistoryItem, 'id' | 'holdingId' | 'occurredOn' | 'beforeCents' | 'afterCents'>[];
+  },
+  date: string,
+  paymentCents: number,
+  currency: CurrencyCode,
+  editing?: EnrichedHoldingEvent | null,
+) {
+  const { account, items, today } = detail;
+  const previous = editing?.accountId === account.id && editing.occurredOn <= today
+    ? investmentCashDelta(editing) : 0;
+  // A same-date edit keeps its sequence. Later deposits can't fund that earlier purchase.
+  const original = editing?.accountId === account.id && editing.occurredOn === date
+    ? items.find(row => row.id === editing.id && row.holdingId === editing.holdingId) : undefined;
+  const beforeCents = original?.beforeCents ?? (
+    closingBalance(account, items, date, today, currency).balanceCents
+    - (editing && editing.occurredOn <= date ? previous : 0)
+  );
+  const afterCents = beforeCents - paymentCents;
+  const currentCents = account.balanceCents - previous - paymentCents;
+  return { beforeCents, afterCents, currentCents, insufficient: afterCents < 0 || currentCents < 0 };
 }
 
 export function accountReversals(events: EnrichedHoldingEvent[]) {
