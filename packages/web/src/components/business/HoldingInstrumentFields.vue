@@ -2,16 +2,18 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { Info } from 'lucide-vue-next';
 import {
-  MESSAGES, supportsBuiltInPrices, supportsMarketQuotes, validInstrumentField, type HoldingType, type MarketCapabilities,
+  MESSAGES, marketRoute, supportsBuiltInPrices, supportsMarketQuotes, validInstrumentField, type HoldingType, type MarketCapabilities,
 } from '@family-finance/shared';
 import { fetchMarketCapabilities } from '../../api/market';
+import { isDemo } from '../../demo-mode';
+import FundPreviewPanel from './FundPreviewPanel.vue';
 import { useI18n } from '../../i18n';
 import { localizeMessage } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import { instrumentHint } from '../../views/holdings/instrumentForm';
 import ExchangePicker from './ExchangePicker.vue';
 
-const props = defineProps<{ type: HoldingType; hasUnits: boolean; settled?: boolean }>();
+const props = defineProps<{ type: HoldingType; hasUnits: boolean; settled?: boolean; lookupFund?: boolean }>();
 const symbol = defineModel<string>('symbol', { required: true });
 const exchange = defineModel<string>('exchange', { required: true });
 const { t } = useI18n();
@@ -40,7 +42,6 @@ watch(() => props.type, (next, previous) => {
 });
 
 onMounted(async () => {
-  // Read only household capabilities. Typing never sends a symbol or requests a price.
   try {
     source.value = await fetchMarketCapabilities();
   } catch {
@@ -48,13 +49,25 @@ onMounted(async () => {
   }
 });
 const error = computed(() => validInstrumentField(exchange.value) ? '' : localizeMessage(MESSAGES.invalidExchange));
+const instrument = computed(() => ({ type: props.type, symbol: symbol.value.trim(), exchange: exchange.value.trim() }));
+const panel = ref<InstanceType<typeof FundPreviewPanel>>();
+const canPreview = computed(() => !isDemo && props.lookupFund && props.type === 'fund' &&
+  currencyCode.value === 'CNY' && source.value?.chinaEnabled);
+const lookup = computed(() => canPreview.value && source.value &&
+  marketRoute(source.value, instrument.value, currencyCode.value).provider === 'eastmoney');
 const hint = computed(() => {
   if (props.settled || source.value === undefined || error.value) return null;
-  const instrument = { type: props.type, symbol: symbol.value.trim(), exchange: exchange.value.trim() };
-  return instrumentHint(instrument, currencyCode.value, source.value, props.hasUnits);
+  if (canPreview.value && /^\d{0,5}$/.test(instrument.value.symbol) && !instrument.value.exchange) {
+    return { text: t('quotes.lookupHint'), suggestUnits: false };
+  }
+  return instrumentHint(instrument.value, currencyCode.value, source.value, props.hasUnits);
 });
 const suggestUnits = computed(() => hint.value?.suggestUnits ?? false);
-defineExpose({ suggestUnits });
+defineExpose({
+  suggestUnits, canPreview,
+  fund: computed(() => lookup.value && panel.value?.quote?.symbol === instrument.value.symbol ? panel.value?.quote : undefined),
+  pending: computed(() => !!lookup.value && !!panel.value?.pending),
+});
 </script>
 
 <template>
@@ -71,7 +84,8 @@ defineExpose({ suggestUnits });
       <el-input v-else v-model="exchange" clearable :placeholder="t('position.customPlaceholder')" />
     </el-form-item>
   </div>
-  <div v-if="hint?.text" class="field-hint quote-hint" role="status">
+  <FundPreviewPanel v-if="lookup" ref="panel" :symbol="instrument.symbol" :exchange="instrument.exchange" />
+  <div v-else-if="hint?.text" class="field-hint quote-hint" role="status">
     <Info :size="15" aria-hidden="true" />
     <span>{{ hint.text }}<template v-if="legacyMarket"> {{ t('quotes.preserved') }}</template></span>
   </div>

@@ -1,5 +1,7 @@
 import {
   addDays,
+  countChars,
+  MAX_HOLDING_NAME_LENGTH,
   alphaInstrument,
   exchangeCode as market,
   usExchanges,
@@ -144,12 +146,14 @@ async function eastmoney(input: ProviderInput): Promise<MarketQuote[]> {
   const trend = /\bvar\s+Data_netWorthTrend\s*=\s*(\[[^;]*\])\s*;/.exec(data)?.[1];
   check(code && name && trend, 'no_data');
   check(code === symbol, 'invalid_symbol');
+  const fundName = name.trim();
+  check(fundName && countChars(fundName) <= MAX_HOLDING_NAME_LENGTH && !/[\u0000-\u001f<>]/.test(fundName));
   check(!/美元|美金|欧元|英镑|澳元|港币|港元|日元|加元|USD|EUR|HKD|JPY|GBP|AUD|CAD/i.test(name), 'currency');
   const rows = z.array(z.object({ x: z.number().int(), y: z.number().nullable() })).parse(JSON.parse(trend));
   const cutoff = Date.parse(input.request.date + 'T23:59:59.999+08:00');
   return rows.filter(({ x }) => x <= cutoff && x <= input.now.getTime()).slice(-5).flatMap(({ x, y }) => {
     const date = todayInTimeZone('Asia/Shanghai', new Date(x));
-    return y !== null ? [quote(input, date, y, 'nav')] : [];
+    return y !== null ? [{ ...quote(input, date, y, 'nav'), fundName }] : [];
   });
 }
 

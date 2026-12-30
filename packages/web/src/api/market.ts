@@ -1,4 +1,5 @@
 import type {
+  FundPreview,
   MarketCapabilities,
   MarketSettings,
   MarketSettingsInput,
@@ -22,6 +23,10 @@ export function saveMarketSettings(input: MarketSettingsInput): Promise<MarketSe
 
 export function testMarketProvider(input: MarketTestInput): Promise<MarketTestResult> {
   return apiRequest('/api/market/test', { method: 'POST', body: input });
+}
+
+export function previewFund(symbol: string, exchange: string): Promise<FundPreview> {
+  return apiRequest('/api/market/fund-preview', { method: 'POST', body: { symbol, exchange } });
 }
 
 export function syncMarket(scope: { holdingId?: string; memberId?: string }): Promise<MarketSyncResult> {

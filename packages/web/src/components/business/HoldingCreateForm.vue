@@ -68,7 +68,25 @@ const valuationRate = ref('');
 const separateRate = computed(() => usd.value && form.firstBoughtOn < auth.today && !!form.initialValuation.trim());
 const ratesValid = computed(() => !usd.value || (isUsdCnyRate(usdCnyRate.value) &&
   (!separateRate.value || !valuationRate.value || isUsdCnyRate(valuationRate.value))));
-const canSave = computed(() => ratesValid.value && funding.value?.canSave);
+const canSave = computed(() => ratesValid.value && funding.value?.canSave && !instrument.value?.pending);
+const fund = computed(() => instrument.value?.fund);
+const priceEdited = ref(false);
+const methodEdited = ref(false);
+watch(fund, (next, previous) => {
+  if (!form.name.trim() || form.name === previous?.name) form.name = next?.name ?? '';
+  if (next && !methodEdited.value && !form.initialValuation.trim()) unitsMode.value = true;
+});
+// Keep a published NAV separate from a manually entered price. The latter
+// always uses the household's current date, even when a preview is available.
+const published = computed(() => {
+  const quote = fund.value;
+  return quote && !priceEdited.value && !form.initialUnitPrice && quote.date >= form.firstBoughtOn
+    && quote.date <= auth.today ? quote : undefined;
+});
+const unitPrice = computed({
+  get: () => published.value?.unitPrice ?? form.initialUnitPrice,
+  set: (value: string) => { priceEdited.value = true; form.initialUnitPrice = value; },
+});
 // Never reinterpret an amount already typed in a different currency.
 let alternateAmount = '';
 let alternateValue = '';
@@ -78,7 +96,7 @@ watch(usd, () => {
   resetErrors();
 });
 const marketValue = computed(() =>
-  unitValueCents(form.initialQuantity.trim(), form.initialUnitPrice.trim(), currencyCode.value),
+  unitValueCents(form.initialQuantity.trim(), unitPrice.value.trim(), currencyCode.value),
 );
 const ownerName = computed(() => dict.activeMembers.find(member => member.id === form.ownerUserId)?.nickname ?? '');
 
@@ -121,7 +139,7 @@ onMounted(async () => {
 });
 
 async function handleSubmit() {
-  if (submitting.value || loading.value || !funding.value?.canSave || !ratesValid.value) return;
+  if (submitting.value || loading.value || !canSave.value || !funding.value) return;
   resetErrors();
   const byUnit = !usd.value && unitsMode.value;
   const draft = {
@@ -132,7 +150,8 @@ async function handleSubmit() {
     exchange: form.exchange.trim(),
     initialValuation: byUnit ? '' : form.initialValuation.trim(),
     initialQuantity: byUnit ? form.initialQuantity.trim() : '',
-    initialUnitPrice: byUnit ? form.initialUnitPrice.trim() : '',
+    initialUnitPrice: byUnit ? unitPrice.value.trim() : '',
+    initialValuationOn: byUnit ? published.value?.date : undefined,
     usdCnyRate: usd.value ? usdCnyRate.value.trim() : undefined,
     valuationUsdCnyRate: separateRate.value ? valuationRate.value.trim() || undefined : undefined,
     note: form.note.trim(),
@@ -204,7 +223,7 @@ async function handleSubmit() {
         <el-input
           v-model="form.name"
           :maxlength="MAX_HOLDING_NAME_LENGTH"
-          :placeholder="t(usd ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
+          :placeholder="t(instrument?.canPreview ? 'quotes.autoName' : usd ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
           show-word-limit
           clearable
         />
@@ -212,6 +231,7 @@ async function handleSubmit() {
 
       <HoldingInstrumentFields
         ref="instrument"
+        lookup-fund
         v-model:symbol="form.symbol"
         v-model:exchange="form.exchange"
         :type="form.type"
@@ -295,7 +315,7 @@ async function handleSubmit() {
             <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
           </el-input>
         </el-form-item>
-        <ValuationMethod v-model="unitsMode" :type="form.type" />
+        <ValuationMethod v-model="unitsMode" :type="form.type" @update:model-value="methodEdited = true" />
       </div>
 
       <el-button
@@ -310,7 +330,7 @@ async function handleSubmit() {
       <template v-if="!usd && unitsMode">
         <div class="form-grid form-grid-2">
           <el-form-item
-            :label="unitLabel(form.type, 'firstQuantity')"
+            :label="unitLabel(form.type, fund ? 'quantity' : 'firstQuantity')"
             required
             :error="fieldError('initial-quantity')"
           >
@@ -326,7 +346,7 @@ async function handleSubmit() {
             :error="fieldError('initial-unit-price')"
           >
             <el-input
-              v-model="form.initialUnitPrice"
+              v-model="unitPrice"
               inputmode="decimal"
               :placeholder="t('position.precision')"
               class="mono"
@@ -336,7 +356,8 @@ async function handleSubmit() {
           </el-form-item>
         </div>
         <div class="row-between price-preview" aria-live="polite">
-          <span class="field-hint">{{ t('position.initialNote', { date: auth.today }) }}</span>
+          <span v-if="fund && fund.date < form.firstBoughtOn && !unitPrice" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
+          <span v-else class="field-hint">{{ t('position.initialNote', { date: published?.date ?? auth.today }) }}</span>
           <strong v-if="marketValue !== null" class="mono">
             {{ t('position.preview') }} {{ formatMoney(marketValue) }}
           </strong>

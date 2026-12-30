@@ -30,6 +30,10 @@ export async function marketRoutes(app: FastifyInstance) {
     const family = getFamilyOrThrow(app.dbClient.db, requireAdmin(request).user.familyId);
     return app.market.quotes.test(family, request.body, app.now());
   });
+  app.post('/api/market/fund-preview', { preHandler: requireAuthPreHandler }, async (request) => {
+    const family = getFamilyOrThrow(app.dbClient.db, requireAuth(request).user.familyId);
+    return app.market.quotes.previewFund(family, request.body, app.now());
+  });
   app.post('/api/market/sync', { preHandler: requireAuthPreHandler }, async (request) => {
     const { user } = requireAuth(request);
     const family = getFamilyOrThrow(app.dbClient.db, user.familyId);

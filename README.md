@@ -97,7 +97,7 @@ Existing holdings keep their history and can still use a total market value.
 
 Open the portfolio from the market value, cumulative gain, purchases or alerts card. Combine owner, product type, institution and status filters. **Active** includes positions with additional purchases. **Topped up** shows only active positions with at least one additional purchase still on record. Fully redeemed positions appear under **Redeemed**. Use **Alerts only** to narrow active positions to those with maturity or stale valuation alerts.
 
-Choose **Update daily gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
+Choose **Enter gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
 
 **Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
 
@@ -111,6 +111,8 @@ All providers start off, including after an upgrade. Setup needs no API key. The
 2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. Market data providers must quote in the household currency.
 3. Administrators can also open **Market Data** next to **Institutions** in Holdings. Open a linked position and select **Update gain** next to the daily gain to fetch its latest available price. Members can refresh positions they can edit. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
 
+With China market data enabled in a CNY ledger, select **Fund** and enter a six-digit mainland fund code. Leave the market blank or choose CN. The form looks up the fund name, latest confirmed NAV and NAV date before saving. Enter your confirmed units from the fund statement. A NAV that predates the first purchase is shown for reference only. For an existing position, choose **Add units** to record the units and price together.
+
 | Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
 |---|---|---|
 | [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 200 |
@@ -121,7 +123,7 @@ All providers start off, including after an upgrade. Setup needs no API key. The
 
 China and global settings are independent. The China switch controls matching fund codes. Global providers cover supported stocks, ETFs and funds. A custom provider can also quote other coded assets such as gold. Bank wealth products and USD investments always use manual valuations. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
 
-The server reuses successful requests for 15 minutes and counts failures toward the quota. It can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
+Successful lookups are cached for 15 minutes. **Check again** on a delayed or failed quote requests a fresh price. Failed requests also count toward the quota. It can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
 
 **Keys and backups** — Use HTTPS outside localhost. The server encrypts saved keys with a separate file next to SQLite, normally `/data/family-finance.db.market.key`. The online SQLite backup excludes this file. Store it separately with restricted access or replace the API keys in Settings after restoring. Back up and verify your ledger before upgrading.
 

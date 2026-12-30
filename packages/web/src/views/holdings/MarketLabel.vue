@@ -1,32 +1,32 @@
 <script setup lang="ts">
-import { supportsMarketQuotes, type HoldingMarketStatus, type HoldingType } from '@family-finance/shared';
+import { computed } from 'vue';
+import type { HoldingMarketStatus, HoldingType } from '@family-finance/shared';
+import { useAuthStore } from '../../stores/auth';
 import { useI18n } from '../../i18n';
-import { marketLabel } from './marketDisplay';
+import { marketLabel, marketPresentation } from './marketDisplay';
 
-defineProps<{ market: HoldingMarketStatus; type: HoldingType; valuationDate: string | null }>();
+const props = defineProps<{ market: HoldingMarketStatus; type: HoldingType; valuationDate?: string | null; detail?: boolean }>();
 const { t } = useI18n();
+const auth = useAuthStore();
+const state = computed(() => marketPresentation(props.market, props.type, auth.today, auth.isAdmin));
 </script>
 
 <template>
-  <span v-if="supportsMarketQuotes(type)" class="quote" :class="{ muted: market.mode !== 'ready' }">
-    {{ marketLabel(market, type) }}
-    <template v-if="market.mode === 'ready'">
-      <span v-if="market.quoteDate && market.quoteDate !== valuationDate">
-        · {{ t('quotes.priceDate', { date: market.quoteDate }) }}
-      </span>
-      <span v-if="!market.quoteDate && !market.error"> · {{ t('quotes.pending') }}</span>
-      <span v-if="market.error" class="issue">{{ t(`market.error.${market.error}`) }}</span>
+  <span class="quote" :class="state.tone" :title="marketLabel(market, type)">
+    {{ state.label }}
+    <template v-if="!detail && market.mode === 'ready'">
+      <span v-if="market.quoteDate && market.quoteDate !== valuationDate"> · {{ market.quoteDate }}</span>
+      <span v-if="state.tone === 'failed' && market.error" class="issue">{{ t(`market.error.${market.error}`) }}</span>
     </template>
   </span>
 </template>
 
 <style scoped>
-.quote {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--color-accent);
-  overflow-wrap: anywhere;
-}
-.quote.muted { color: var(--color-muted); }
-.issue { display: block; color: var(--color-amber); }
+.quote { color: var(--color-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.quote::before { content: ''; display: inline-block; width: 0.5em; height: 0.5em; margin-right: 0.4em; vertical-align: 0.12em; background: currentColor; border-radius: 50%; }
+.ready { color: var(--color-emerald); }
+.warning { color: var(--color-amber); }
+.pending { color: var(--color-accent); }
+.failed { color: var(--el-color-danger); }
+.issue { display: block; }
 </style>

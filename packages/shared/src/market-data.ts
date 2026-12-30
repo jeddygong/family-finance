@@ -13,6 +13,8 @@ export interface QuoteRequest {
 }
 
 export interface MarketQuote extends QuoteRequest {
+  /** Confirmed mainland fund name, when supplied alongside the NAV. */
+  fundName?: string;
   unitPrice: string;
   kind: 'close' | 'nav' | 'estimate';
   provider: string;
@@ -43,6 +45,9 @@ export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
 export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney'> | 'off';
 export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'no_data' | 'currency'
   | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict';
+export type FundPreview =
+  | { ok: true; symbol: string; name: string; unitPrice: string; date: string }
+  | { ok: false; error: MarketFailure | 'disabled' };
 export type MarketKeyProvider = 'twelve' | 'alpha' | 'custom';
 export interface MarketQuota {
   used: number;

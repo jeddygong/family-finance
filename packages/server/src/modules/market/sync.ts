@@ -203,7 +203,7 @@ export class MarketSync {
     const worker = async () => {
       for (const group of queue) {
         if (this.stopped) break;
-        items.push(...await this.refreshGroup(group, family, config, actor, today));
+        items.push(...await this.refreshGroup(group, family, config, actor, today, !!holdingId && !automatic));
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -214,8 +214,8 @@ export class MarketSync {
     return { items };
   }
 
-  private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string) {
-    const { holding, provider } = group[0]!;
+  private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, single: boolean) {
+    const { holding, provider, previous } = group[0]!;
     const request = { ...quoteIdentity(provider, holding), currency: family.currency, date: today };
     const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
     const current = (db: DbExecutor, target: Target) => {
@@ -228,7 +228,10 @@ export class MarketSync {
     let failure: MarketSyncItem['error'];
     try {
       if (group.some((target) => current(this.client.db, target))) {
-        data = await this.quotes.get(family, config, provider, request, this.clock());
+        // An explicit retry after a lagging close or error should check the source
+        // again. Keep the shared request budget and in-flight deduplication.
+        const retry = single && !!(previous?.error || (previous?.quoteDate && previous.quoteDate < today));
+        data = await this.quotes.get(family, config, provider, request, this.clock(), retry);
       }
     } catch (e) {
       failure = e instanceof ProviderError ? e.code : 'unavailable';

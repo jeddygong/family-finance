@@ -15,6 +15,9 @@ import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue
 import HoldingGain from './HoldingGain.vue';
 import DailyGainDialog from './DailyGainDialog.vue';
 import MarketLabel from './MarketLabel.vue';
+import MarketAction from './MarketAction.vue';
+import { marketPresentation } from './marketDisplay';
+import { useMarketSync } from './useMarketSync';
 import { useHoldingsOverview } from './useHoldingsOverview';
 import { filterPositions, productTypes } from './holdingFilters';
 
@@ -26,7 +29,11 @@ const { t, isZh } = useI18n();
 const { currencyCode, formatUsd } = useMoney();
 const dailyTarget = ref<EnrichedHolding | null>(null);
 const { allHoldings, activeItems, loading, loadError, hideAmounts, loadOverview } =
-  useHoldingsOverview(() => eventModalOpen.value || !!dailyTarget.value);
+  useHoldingsOverview(() => eventModalOpen.value || !!dailyTarget.value || !!syncing.value);
+const { syncing, refreshPrice } = useMarketSync(loadOverview);
+function offerManual(item: EnrichedHolding) {
+  return item.market && marketPresentation(item.market, item.type, auth.today, auth.isAdmin).action !== 'manual';
+}
 
 function filterParam(key: string, fallback = '') {
   return computed({
@@ -88,10 +95,12 @@ function openValuation() {
 
 type QuickEvent = Exclude<HoldingEventType, 'buy_initial'>;
 const eventModalOpen = ref(false);
+const initialUnits = ref(false);
 const eventTarget = ref<EnrichedHolding | null>(null);
 const eventType = ref<QuickEvent>('valuation');
 
-function openQuickEvent(item: EnrichedHolding, type: QuickEvent) {
+function openQuickEvent(item: EnrichedHolding, type: QuickEvent, addUnits = false) {
+  initialUnits.value = addUnits;
   eventTarget.value = item;
   eventType.value = type;
   eventModalOpen.value = true;
@@ -316,8 +325,12 @@ const dailyHint = computed(() =>
             <template #default="{ row }">
               <div class="table-actions">
                 <template v-if="!isDemo && row.canEdit && row.summary.status === 'active'">
-                  <el-button size="small" link type="primary" class="daily-btn" @click="dailyTarget = row as EnrichedHolding">
-                    {{ t('positions.update') }}
+                  <MarketAction
+                    compact :holding="row as EnrichedHolding" :busy="syncing" :disabled="loading"
+                    @sync="refreshPrice" @manual="dailyTarget = row as EnrichedHolding" @units="openQuickEvent(row as EnrichedHolding, 'valuation', true)"
+                  />
+                  <el-button v-if="offerManual(row as EnrichedHolding)" size="small" link class="daily-btn" @click="dailyTarget = row as EnrichedHolding">
+                    {{ t('quotes.manualUpdate') }}
                   </el-button>
                   <el-button
                     size="small"
@@ -443,8 +456,12 @@ const dailyHint = computed(() =>
               </span>
               <div class="row-wrap h5-actions">
                 <template v-if="!isDemo && item.canEdit && item.summary.status === 'active'">
-                  <el-button size="small" plain type="primary" @click="dailyTarget = item">
-                    {{ t('positions.update') }}
+                  <MarketAction
+                    :holding="item" :busy="syncing" :disabled="loading"
+                    @sync="refreshPrice" @manual="dailyTarget = item" @units="openQuickEvent(item, 'valuation', true)"
+                  />
+                  <el-button v-if="offerManual(item)" size="small" plain @click="dailyTarget = item">
+                    {{ t('quotes.manualUpdate') }}
                   </el-button>
                   <el-button size="small" plain @click="openQuickEvent(item, 'valuation')">
                     {{ t('positions.valuation') }}
@@ -486,6 +503,7 @@ const dailyHint = computed(() =>
       v-model="eventModalOpen"
       :holding="eventTarget"
       :initial-type="eventType"
+      :initial-units="initialUnits"
       quick
       @saved="loadOverview"
       @refresh="loadOverview"
@@ -502,7 +520,7 @@ const dailyHint = computed(() =>
 .positions .page-header { align-items: center; }
 .portfolio-table :deep(.el-card__body) { padding: 0.5rem; }
 .table-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.1rem; justify-items: center; }
-.daily-btn, .detail-link:only-child { grid-column: 1 / -1; font-weight: 600; }
+.table-actions :deep(.market-action), .daily-btn, .detail-link:only-child { grid-column: 1 / -1; font-weight: 600; }
 .table-actions .el-button, .h5-actions .el-button { margin: 0; }
 .table-name-link, .h5-holding-card { overflow-wrap: anywhere; }
 .h5-holding-card .row-between { flex-wrap: wrap; }

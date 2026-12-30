@@ -1,5 +1,5 @@
 import {
-  MARKET_PROVIDERS, daysBetween, quoteToValuation, todayInTimeZone, type MarketProviderId,
+  MARKET_PROVIDERS, daysBetween, marketRoute, quoteToValuation, todayInTimeZone, type FundPreview, type MarketProviderId,
   type MarketQuote, type MarketTestResult, type QuoteRequest,
 } from '@family-finance/shared';
 import { eq, lt } from 'drizzle-orm';
@@ -17,6 +17,10 @@ const testSchema = z.object({
   yahooAuthorized: z.boolean().optional(),
 }).strict();
 const CACHE_MS = 15 * 60_000;
+const fundInput = z.object({
+  symbol: z.string().trim().regex(/^\d{6}$/),
+  exchange: z.string().trim().regex(/^(CN|EASTMONEY)?$/i).default(''),
+}).strict();
 
 export class QuoteClient {
   private readonly pending = new Map<string, Promise<MarketQuote[]>>();
@@ -80,15 +84,34 @@ export class QuoteClient {
     }
   }
 
-  async get(family: FamilyRow, config: Config, provider: MarketProviderId, request: QuoteRequest, now: Date) {
+  async previewFund(family: FamilyRow, raw: unknown, now: Date): Promise<FundPreview> {
+    const input = parseOrThrow(fundInput, raw);
+    const config = readConfig(this.client.db, family.id);
+    const route = marketRoute(config, { ...input, type: 'fund' }, family.currency);
+    if (route.provider !== 'eastmoney') return { ok: false, error: 'disabled' };
+    try {
+      const { quotes } = await this.get(family, config, route.provider, {
+        ...input, currency: family.currency, date: todayInTimeZone(family.timezone, now),
+      }, now);
+      const latest = quotes.at(-1);
+      if (!latest?.fundName || latest.kind !== 'nav') return { ok: false, error: 'no_data' };
+      const { symbol, fundName: name, date, unitPrice } = latest;
+      return { ok: true, symbol, name, date, unitPrice };
+    } catch (error) {
+      return { ok: false, error: error instanceof ProviderError ? error.code : 'unavailable' };
+    }
+  }
+
+  async get(family: FamilyRow, config: Config, provider: MarketProviderId, request: QuoteRequest, now: Date, retry = false) {
     const apiKey = this.credential(config, provider);
     const key = instrument(provider, request, family) + (provider === 'custom' ? this.settings.customUrl : '');
     const id = JSON.stringify([key, config.version, request.date]);
     const { db } = this.client;
     const row = db.select().from(marketCache).where(eq(marketCache.instrument, key)).get();
-    if (row && now.getTime() >= row.fetchedAt && now.getTime() - row.fetchedAt < CACHE_MS &&
+    if (!retry && row && now.getTime() >= row.fetchedAt && now.getTime() - row.fetchedAt < CACHE_MS &&
         todayInTimeZone(family.timezone, new Date(row.fetchedAt)) === request.date &&
         row.quotes.length && row.quotes.every((q) => q.provider === provider &&
+          (provider !== 'eastmoney' || q.kind !== 'nav' || q.fundName) &&
           q.date <= request.date && quoteToValuation({ ...request, date: q.date }, q))) {
       return { quotes: row.quotes, cached: true };
     }

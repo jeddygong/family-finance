@@ -11,6 +11,14 @@ const settings = '/api/market/settings';
 const capabilities = '/api/market/capabilities';
 const probe = '/api/market/test';
 const sync = '/api/market/sync';
+const preview = '/api/market/fund-preview';
+const china = { version: 0, globalProvider: 'off', chinaEnabled: true, autoSync: false };
+const fund = { symbol: '018737', exchange: '' };
+function navFeed(day: string, price: number) {
+  const x = Date.parse(day + 'T00:00:00+08:00');
+  return new Response('var fS_code="018737";var fS_name="测试债券C";' +
+    'var Data_netWorthTrend=' + JSON.stringify([{ x, y: price }]) + ';');
+}
 const endpoint = 'https://example.org/quotes';
 const enabled = { version: 0, globalProvider: 'custom', chinaEnabled: false, autoSync: true };
 const apps: FastifyInstance[] = [];
@@ -55,7 +63,7 @@ async function household() {
     return res.json().holding.id as string;
   }
   const detail = async (id: string) => (await admin.get('/api/holdings/' + id)).json();
-  return { ...data, admin, member, create, detail, memberAccountId, memberUser };
+  return { ...data, admin, member, create, detail, institutions, adminAccountId, memberAccountId, memberUser };
 }
 
 afterEach(async () => {
@@ -64,6 +72,65 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('only previews opted-in six-digit mainland funds, without needing units or creating a holding', async () => {
+    const { app, admin, member, calls, scenario } = await household();
+    expect((await createSessionClient(app).post(preview, fund)).statusCode).toBe(401);
+    expect((await member.post(preview, fund)).json()).toEqual({ ok: false, error: 'disabled' });
+    await save(admin, china);
+    for (const invalid of [{ symbol: '18737' }, { ...fund, exchange: 'SH' }, { ...fund, quantity: '1' }]) {
+      expect((await member.post(preview, invalid)).statusCode).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+    scenario.respond = async () => navFeed('2026-05-07', 1.1234);
+    const res = await member.post(preview, fund);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toEqual({
+      ok: true, symbol: '018737', name: '测试债券C', unitPrice: '1.1234', date: '2026-05-07',
+    });
+    expect((await admin.post(preview, fund)).json()).toEqual(res.json());
+    expect(calls.map(call => call.url.href)).toEqual(['https://fund.eastmoney.com/pingzhongdata/018737.js']);
+    expect((await admin.get('/api/holdings')).json().groups).toEqual([]);
+  });
+
+  it('rejects stale and invalid data, and does not reuse a preview after disabling the source', async () => {
+    const { admin, calls, scenario } = await household();
+    await save(admin, china);
+    scenario.respond = async () => navFeed('2026-04-20', 1.12);
+    expect((await admin.post(preview, fund)).json()).toEqual({ ok: false, error: 'stale' });
+    scenario.respond = async () => new Response('no confirmed NAV');
+    expect((await admin.post(preview, fund)).json()).toEqual({ ok: false, error: 'no_data' });
+    scenario.respond = async () => navFeed('2026-05-08', 1.12);
+    expect((await admin.post(preview, fund)).json().ok).toBe(true);
+    await save(admin, { ...china, version: 1, chinaEnabled: false });
+    expect((await admin.post(preview, fund)).json().error).toBe('disabled');
+    expect(calls).toHaveLength(3);
+  });
+
+  it('saves the NAV on its actual date, validates dates on create and retry, and rechecks an older close', async () => {
+    const { admin, scenario, calls, detail, institutions, adminAccountId } = await household();
+    await save(admin, china);
+    scenario.respond = async () => navFeed('2026-05-07', 1.1);
+    const nav = (await admin.post(preview, fund)).json();
+    const draft = {
+      ...fund, id: crypto.randomUUID(), type: 'fund', name: nav.name, firstBoughtOn: '2026-05-06',
+      institutionId: institutions[0]!.id, funding: 'historical', defaultAccountId: adminAccountId,
+      initialAmount: '100', initialQuantity: '100', initialUnitPrice: nav.unitPrice, initialValuationOn: nav.date,
+    };
+    const add = (initialValuationOn: string) => admin.post('/api/holdings', { ...draft, initialValuationOn });
+    for (const date of ['2026-05-05', '2026-05-09', 'not-a-date']) expect((await add(date)).statusCode).toBe(400);
+    const res = await add(nav.date);
+    expect(res.statusCode).toBe(201);
+    expect(res.json().summary).toMatchObject({ lastValuationOn: nav.date, currentMarketCents: 11000, dailyGainCents: null });
+    expect((await add(nav.date)).statusCode).toBe(200);
+    expect((await add('2026-05-08')).statusCode).toBe(409);
+    const scope = { holdingId: draft.id };
+    expect((await admin.post(sync, scope)).json().items[0]).toMatchObject({ cached: true, status: 'manual' });
+    scenario.respond = async () => navFeed('2026-05-08', 1.13);
+    expect((await admin.post(sync, scope)).json().items[0].status).toBe('updated');
+    expect((await detail(draft.id)).summary).toMatchObject({ currentMarketCents: 11300, dailyGainCents: 300 });
+    expect(calls).toHaveLength(2);
+  });
+
   it('restricts manual portfolio refresh to the selected owner', async () => {
     const { admin, create, calls, memberAccountId, memberUser } = await household();
     await create();

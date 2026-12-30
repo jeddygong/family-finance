@@ -156,6 +156,7 @@ export interface HoldingDraft extends HoldingFundingDraft {
   exchange?: string;
   initialQuantity?: string;
   initialUnitPrice?: string;
+  initialValuationOn?: string;
   name: string;
   institutionId: string;
   type: HoldingType;

@@ -207,6 +207,13 @@ export function validateHoldingDraft(
   }
   const units = draft.initialQuantity?.trim();
   const price = draft.initialUnitPrice?.trim();
+  if (draft.initialValuationOn !== undefined) {
+    const date = draft.initialValuationOn;
+    const message = !price || draft.type !== 'fund' || !isIsoDate(date) ? MESSAGES.valuationConflict
+      : date < draft.firstBoughtOn ? MESSAGES.holdingEventDateBeforeInitial
+      : date > context.today ? MESSAGES.holdingEventDateFuture : '';
+    if (message) errors.push({ field: 'initial-unit-price', message });
+  }
   if (units && !decimalUnits(units)) {
     errors.push({ field: 'initial-quantity', message: MESSAGES.invalidQuantity });
   }

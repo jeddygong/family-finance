@@ -1,10 +1,33 @@
 import { afterEach, expect, it } from 'vitest';
 import type { HoldingMarketStatus } from '@family-finance/shared';
 import { setLocale, t } from '../src/i18n';
-import { marketLabel, syncFeedback } from '../src/views/holdings/marketDisplay';
+import { marketLabel, marketPresentation, syncFeedback } from '../src/views/holdings/marketDisplay';
 import { instrumentHint } from '../src/views/holdings/instrumentForm';
 
 afterEach(() => setLocale('en'));
+
+it('pairs each price status with the permitted action and distinguishes pending NAVs from failures', () => {
+  setLocale('zh-CN');
+  const status: HoldingMarketStatus = {
+    mode: 'ready', provider: 'eastmoney', autoSync: false, error: null,
+    quoteDate: null, lastAttemptAt: null, lastSuccessAt: null,
+  };
+  const show = (patch: Partial<HoldingMarketStatus>, admin = true) =>
+    marketPresentation({ ...status, ...patch }, 'fund', '2026-05-08', admin);
+  expect(show({})).toMatchObject({ label: '已关联行情', button: '更新收益', action: 'sync' });
+  expect(show({ mode: 'missing_units' })).toMatchObject({ button: '补充份额', action: 'units' });
+  expect(show({ mode: 'off' })).toMatchObject({ button: '行情设置', action: 'settings' });
+  expect(show({ mode: 'off' }, false)).toMatchObject({ action: 'manual' });
+  expect(show({ mode: 'unsupported' })).toMatchObject({ action: 'manual' });
+  expect(show({ mode: 'settled' })).toMatchObject({ action: 'none' });
+  expect(show({ quoteDate: '2026-05-07' })).toMatchObject({ label: '等待净值公布', button: '重新获取' });
+  expect(show({ error: 'no_data' })).toMatchObject({ tone: 'pending', action: 'sync' });
+  expect(show({ quoteDate: '2026-05-07', error: 'unavailable' })).toMatchObject({ tone: 'failed', button: '重新获取' });
+  expect(show({ quoteDate: '2026-05-08' })).toMatchObject({ tone: 'ready', button: '更新收益' });
+  expect(marketPresentation({ ...status, mode: 'manual' }, 'bank_wealth', '2026-05-08', true))
+    .toMatchObject({ label: '手动估值', button: '手动录入收益' });
+  expect(syncFeedback([{ holdingId: 'abc', status: 'failed', error: 'no_data' }]).variant).toBe('info');
+});
 
 it('shows a source only for linked holdings and localizes missing setup steps', () => {
   const status: HoldingMarketStatus = {

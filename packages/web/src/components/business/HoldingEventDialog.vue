@@ -14,6 +14,8 @@ import {
   type HoldingEventType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
+import { isDemo } from '../../demo-mode';
+import FundPreviewPanel from './FundPreviewPanel.vue';
 import {
   createHoldingEvent,
   fetchHoldingDetail,
@@ -37,6 +39,7 @@ const open = defineModel<boolean>({ required: true });
 const props = defineProps<{
   holding: EnrichedHolding;
   initialType: NewEventType;
+  initialUnits?: boolean;
   quick?: boolean;
   events?: EnrichedHoldingEvent[];
   editing?: EnrichedHoldingEvent | null;
@@ -72,7 +75,22 @@ const quantity = ref(props.editing?.quantity ?? '');
 const unitPrice = ref(props.editing?.unitPrice ?? '');
 const unitsMode = ref(props.editing
   ? props.editing.unitPrice != null
-  : props.holding.summary.quantity != null);
+  : props.holding.summary.quantity != null || !!props.initialUnits);
+const panel = ref<InstanceType<typeof FundPreviewPanel>>();
+const appliedDate = ref('');
+function applyNav() {
+  const quote = panel.value?.quote;
+  if (!quote || quote.date < latestHolding.value.firstBoughtOn || quote.date > auth.today) return;
+  date.value = quote.date;
+  appliedDate.value = quote.date;
+  unitPrice.value = quote.unitPrice;
+}
+watch(date, (next) => {
+  if (appliedDate.value && next !== appliedDate.value) {
+    appliedDate.value = '';
+    unitPrice.value = '';
+  }
+});
 const byUnit = computed(() => type.value === 'valuation' && unitsMode.value);
 const records = computed(() => history.value.map((event) => ({ ...event, deletedAt: null })));
 
@@ -129,7 +147,7 @@ async function loadHistory() {
     latestHolding.value = detail.holding;
     auth.setToday(detail.today);
     date.value = detail.today;
-    unitsMode.value = detail.summary.quantity != null;
+    unitsMode.value = detail.summary.quantity != null || !!props.initialUnits;
   } catch (error) {
     loadFailed.value = true;
     errorMessage.value = error instanceof ApiError ? error.message : t('holdingDetail.loadError');
@@ -146,7 +164,8 @@ watch(selected, () => {
   amount.value = '';
   unitPrice.value = '';
   quantity.value = '';
-  unitsMode.value = priorQuantity.value != null;
+  appliedDate.value = '';
+  unitsMode.value = priorQuantity.value != null || !!props.initialUnits;
   errorMessage.value = '';
 });
 
@@ -275,6 +294,14 @@ async function save() {
 
         <UsdRateField v-if="usd" v-model="usdCnyRate" :saved="!!editing" :past="date < auth.today" />
         <ValuationMethod v-else-if="type === 'valuation'" v-model="unitsMode" :type="latestHolding.type" />
+        <template v-if="!isDemo && !editing && startTracking && latestHolding.type === 'fund' &&
+          latestHolding.market?.mode === 'missing_units' && latestHolding.market.provider === 'eastmoney'">
+          <FundPreviewPanel ref="panel" :symbol="latestHolding.symbol" :exchange="latestHolding.exchange" />
+          <div v-if="panel?.quote" class="nav-action">
+            <span v-if="panel.quote.date < latestHolding.firstBoughtOn" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
+            <el-button v-else size="small" type="primary" plain @click="applyNav">{{ t('quotes.applyNav') }}</el-button>
+          </div>
+        </template>
 
         <div v-if="priorQuantity != null && type !== 'dividend'" class="row-between unit-summary">
           <span class="field-hint">{{ unitLabel(latestHolding.type, 'available') }}</span>
@@ -288,7 +315,7 @@ async function save() {
 
         <template v-if="byUnit">
           <el-form-item :label="unitLabel(latestHolding.type, 'unitPrice')" required>
-            <el-input v-model="unitPrice" inputmode="decimal" class="mono" :placeholder="t('position.precision')">
+            <el-input v-model="unitPrice" inputmode="decimal" class="mono" :placeholder="t('position.precision')" @input="appliedDate = ''">
               <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
             </el-input>
           </el-form-item>
@@ -374,6 +401,7 @@ async function save() {
 </template>
 
 <style scoped>
+.nav-action { margin: -0.4rem 0 1rem; }
 .event-title {
   overflow-wrap: anywhere;
 }

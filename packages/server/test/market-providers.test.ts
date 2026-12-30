@@ -26,7 +26,7 @@ describe('market providers', () => {
   `;
   it('reads only confirmed Eastmoney NAVs using the Shanghai calendar and the actual fund code', async () => {
     const { quotes, fetcher } = run('eastmoney', navFeed, { request: eastRequest });
-    expect(await quotes).toEqual([{ ...eastRequest, provider: 'eastmoney', unitPrice: '1.0123', kind: 'nav' }]);
+    expect(await quotes).toEqual([{ ...eastRequest, provider: 'eastmoney', fundName: '示例基金', unitPrice: '1.0123', kind: 'nav' }]);
     expect(fetcher).toHaveBeenCalledOnce();
     expect(String(fetcher.mock.calls[0]![0])).toBe('https://fund.eastmoney.com/pingzhongdata/000001.js');
     await expect(run('eastmoney', navFeed.replace('000001', '000002'), { request: eastRequest }).quotes)

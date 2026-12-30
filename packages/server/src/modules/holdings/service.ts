@@ -97,6 +97,7 @@ const createHoldingSchema = zod.object({
   initialAmount: amountInputSchema.optional().default(''),
   initialQuantity: decimalInputSchema,
   initialUnitPrice: decimalInputSchema,
+  initialValuationOn: zod.string().refine(isIsoDate).optional(),
   firstBoughtOn: zod.string().trim().optional(),
   maturityOn: zod.string().trim().nullable().optional(),
   initialValuation: amountInputSchema.nullable().optional(),
@@ -635,6 +636,7 @@ function assertHoldingRetry(
   if (input.initialUnitPrice || input.initialValuation?.trim()) {
     assertEventRetry(valuation, {
       type: 'valuation', amount: input.initialValuation ?? '', unitPrice: input.initialUnitPrice,
+      occurredOn: input.initialValuationOn,
       usdCnyRate: input.valuationUsdCnyRate ?? input.usdCnyRate,
     }, family);
   } else if (valuation) {
@@ -693,6 +695,7 @@ export function createHolding(
       initialAmount: parsed.initialAmount,
       initialQuantity: parsed.initialQuantity ?? '',
       initialUnitPrice: parsed.initialUnitPrice ?? '',
+      initialValuationOn: parsed.initialValuationOn,
       firstBoughtOn:
         parsed.firstBoughtOn && parsed.firstBoughtOn.length > 0 ? parsed.firstBoughtOn : today,
       maturityOn: parsed.maturityOn ?? '',
@@ -767,7 +770,7 @@ export function createHolding(
             amount: draft.initialValuation,
             usdCnyRate: draft.valuationUsdCnyRate ?? draft.usdCnyRate,
             unitPrice: draft.initialUnitPrice || null,
-            occurredOn: today,
+            occurredOn: draft.initialValuationOn ?? today,
           },
           currency: family.currency,
           today,

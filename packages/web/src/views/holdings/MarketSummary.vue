@@ -1,29 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { supportsBuiltInPrices, supportsMarketQuotes, type HoldingMarketStatus, type HoldingType } from '@family-finance/shared';
-import { ChartNoAxesCombined } from 'lucide-vue-next';
 import { useI18n } from '../../i18n';
 import { useAuthStore } from '../../stores/auth';
 import { marketLabel } from './marketDisplay';
+import MarketLabel from './MarketLabel.vue';
 
-const props = defineProps<{ market: HoldingMarketStatus; type: HoldingType; symbol: string; canEdit: boolean }>();
+const props = defineProps<{ market: HoldingMarketStatus; type: HoldingType }>();
 const auth = useAuthStore();
 const { t, locale } = useI18n();
-const visible = computed(() => supportsMarketQuotes(props.type) &&
-  (props.symbol || (props.canEdit && supportsBuiltInPrices(props.type))));
-const manualType = computed(() => props.market.mode === 'unsupported' && !supportsBuiltInPrices(props.type));
-const title = computed(() => {
-  const provider = marketLabel(props.market, props.type);
-  return props.market.mode === 'ready' ? t('quotes.linked', { provider }) : provider;
-});
+const manualType = computed(() => !supportsMarketQuotes(props.type) ||
+  (!supportsBuiltInPrices(props.type) && ['manual', 'unsupported'].includes(props.market.mode)));
 const hint = computed(() => {
   const { market, type } = props;
+  if (!supportsMarketQuotes(type)) return t('quotes.manualHint');
   if (manualType.value) return t(type === 'gold' ? 'gold.manual' : 'quotes.manualOnly');
   if (market.mode === 'missing_units') return t(type === 'gold' ? 'gold.addUnits' : 'quotes.addUnits');
   if (market.mode === 'off') return t('quotes.enable');
   if (market.mode === 'manual') return t('quotes.addCode');
   if (market.mode !== 'ready') return t('quotes.noMatch');
   const parts = [
+    marketLabel(market, type),
     t(market.autoSync ? 'market.daily' : 'quotes.onDemand'),
     market.quoteDate ? t('quotes.priceDate', { date: market.quoteDate }) : t('quotes.pending'),
   ];
@@ -38,32 +35,26 @@ const hint = computed(() => {
 </script>
 
 <template>
-  <section v-if="visible" class="market-strip" :aria-label="t('quotes.market')">
+  <section class="market-strip" :aria-label="t('quotes.market')">
     <div class="market-copy">
-      <h2>
-        <ChartNoAxesCombined :size="16" aria-hidden="true" />
-        {{ title }}
-      </h2>
+      <MarketLabel :market="market" :type="type" detail />
       <span class="field-hint">{{ hint }}</span>
-      <span v-if="market.mode === 'ready' && market.error" class="warning" role="status">
+      <span v-if="market.mode === 'ready' && market.error && market.error !== 'no_data'" class="warning" role="status">
         {{ t(`market.error.${market.error}`) }}
         {{ t('quotes.retained') }}
       </span>
     </div>
-    <RouterLink v-if="auth.isAdmin && !manualType" to="/settings#market-data">
+    <RouterLink v-if="auth.isAdmin && !manualType && market.mode !== 'off'" to="/settings#market-data">
       {{ t('market.title') }}
     </RouterLink>
   </section>
 </template>
 
 <style scoped>
-.market-strip, .market-copy h2 {
+.market-strip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-}
-
-.market-strip {
   gap: 0.65rem 1rem;
   padding: 0.8rem 1rem;
   border: 1px solid var(--color-border);
@@ -82,12 +73,6 @@ const hint = computed(() => {
   overflow-wrap: anywhere;
 }
 
-.market-copy h2 {
-  gap: 0.4rem;
-  font-size: 14px;
-  margin: 0;
-}
-
-.market-copy svg { color: var(--color-accent); }
+.market-copy .quote { font-size: 14px; font-weight: 600; }
 .warning { flex-basis: 100%; color: var(--color-amber); }
 </style>

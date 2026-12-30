@@ -136,7 +136,7 @@ export function eligibility(config: Config, holding: HoldingRow, family: FamilyR
   summary?: Pick<HoldingComputedSummary, 'status' | 'quantity'>): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
   if (summary?.status === 'settled') return { mode: 'settled', provider: null };
   const route = marketRoute(config, holding, family.currency);
-  if (route.mode === 'ready' && summary && !summary.quantity) return { mode: 'missing_units', provider: null };
+  if (route.mode === 'ready' && summary && !summary.quantity) return { mode: 'missing_units', provider: route.provider };
   return route;
 }
 
@@ -146,7 +146,7 @@ export function statusReader(db: DbExecutor, family: FamilyRow) {
   return (holding: HoldingRow, summary: HoldingComputedSummary): HoldingMarketStatus => {
     const { provider, mode } = eligibility(config, holding, family, summary);
     const row = statuses.get(holding.id);
-    const state = row && provider && row.instrument === instrument(provider, quoteIdentity(provider, holding), family)
+    const state = row && mode === 'ready' && provider && row.instrument === instrument(provider, quoteIdentity(provider, holding), family)
       ? row : null;
     return {
       provider, mode, autoSync: mode === 'ready' && config.autoSync,

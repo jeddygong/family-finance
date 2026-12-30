@@ -14,12 +14,13 @@ import {
   type HoldingType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
-import { syncMarket } from '../../api/market';
 import { isDemo } from '../../demo-mode';
 import DailyGainDialog from './DailyGainDialog.vue';
 import HoldingTrend from './HoldingTrend.vue';
 import MarketSummary from './MarketSummary.vue';
-import { syncFeedback } from './marketDisplay';
+import MarketAction from './MarketAction.vue';
+import { useMarketSync } from './useMarketSync';
+import { marketPresentation } from './marketDisplay';
 import { useHoldingRefresh } from './useHoldingRefresh';
 import { accountReversals } from './investmentForm';
 import {
@@ -82,9 +83,11 @@ const ownerLocked = computed(() => hasLinkedAccounts.value || (
 
 const blockedCashEntry = computed(() => events.value.some(event => event.accountId && !event.canEdit));
 const eventModalOpen = ref(false);
+const initialUnits = ref(false);
 const dailyOpen = ref(false);
-const syncing = ref(false);
-const linked = computed(() => holding.value?.market?.mode === 'ready');
+const { syncing, refreshPrice } = useMarketSync(loadDetail);
+const offerManual = computed(() => holding.value?.market &&
+  marketPresentation(holding.value.market, holding.value.type, auth.today, auth.isAdmin).action !== 'manual');
 const editingEvent = ref<EnrichedHoldingEvent | null>(null);
 const eventType = ref<Exclude<HoldingEventType, 'buy_initial'>>('buy_more');
 const points = computed(() => computeHoldingReturns(
@@ -141,7 +144,7 @@ function resetDefaultForOwner(ownerId: string) {
 
 let request = 0;
 const refresh = useHoldingRefresh(
-  () => loading.value || syncing.value || dailyOpen.value || infoModalOpen.value || eventModalOpen.value,
+  () => loading.value || !!syncing.value || dailyOpen.value || infoModalOpen.value || eventModalOpen.value,
   () => holding.value?.market?.autoSync,
   () => loadDetail(true),
 );
@@ -169,28 +172,9 @@ async function loadDetail(background = false) {
   }
 }
 
-async function updateGain() {
-  if (isDemo || !holding.value?.canEdit || summary.value?.status !== 'active' || loading.value || syncing.value) return;
-  if (!linked.value) {
-    dailyOpen.value = true;
-    return;
-  }
-  syncing.value = true;
-  try {
-    const { items } = await syncMarket({ holdingId });
-    const { message, variant } = syncFeedback(items);
-    ui.showToast(message, variant, 4200);
-    await loadDetail();
-  } catch (error) {
-    const limited = error instanceof ApiError && error.status === 429;
-    ui.showToast(t(limited ? 'market.error.quota' : 'quotes.unconfirmed'), 'error', 5000);
-  } finally {
-    syncing.value = false;
-  }
-}
-
-function openCreateEventModal(type: Exclude<HoldingEventType, 'buy_initial'>) {
+function openCreateEventModal(type: Exclude<HoldingEventType, 'buy_initial'>, addUnits = false) {
   dailyOpen.value = false;
+  initialUnits.value = addUnits;
   editingEvent.value = null;
   eventType.value = type;
   eventModalOpen.value = true;
@@ -399,14 +383,10 @@ onMounted(() => {
         <div class="metric-card">
           <div class="metric-top gain-head">
             <span class="metric-label">{{ gainLabel }}</span>
-            <el-button
-              v-if="!isDemo && holding.canEdit && summary.status === 'active'"
-              size="small" type="primary" plain :icon="linked ? RefreshCw : Pencil"
-              :loading="syncing" :disabled="loading" :aria-label="syncing ? t('quotes.refreshing') : undefined"
-              @click="updateGain"
-            >
-              {{ t(linked ? 'quotes.refreshOne' : 'quotes.manualUpdate') }}
-            </el-button>
+            <MarketAction
+              :holding="holding" :busy="syncing" :disabled="loading"
+              @sync="refreshPrice" @units="openCreateEventModal('valuation', true)" @manual="dailyOpen = true"
+            />
           </div>
           <template v-if="gainPoint?.gainCents != null">
             <AmountText :cents="gainPoint.gainCents" mode="holding-gain" class="metric-value" />
@@ -445,7 +425,7 @@ onMounted(() => {
 
       <MarketSummary
         v-if="!isDemo && summary.status === 'active' && holding.market"
-        :market="holding.market" :type="holding.type" :symbol="holding.symbol" :can-edit="holding.canEdit"
+        :market="holding.market" :type="holding.type"
       />
 
       <!-- Quick Action Bar -->
@@ -457,6 +437,9 @@ onMounted(() => {
           </el-button>
           <el-button plain type="primary" @click="openCreateEventModal('valuation')">
             {{ holdingEventLabel('valuation') }}
+          </el-button>
+          <el-button v-if="!isDemo && offerManual" plain @click="dailyOpen = true">
+            {{ t('quotes.manualUpdate') }}
           </el-button>
           <el-button plain @click="openCreateEventModal('dividend')">
             {{ holdingEventLabel('dividend') }}
@@ -671,6 +654,7 @@ onMounted(() => {
       v-model="eventModalOpen"
       :holding="holding"
       :initial-type="eventType"
+      :initial-units="initialUnits"
       :events="events"
       :editing="editingEvent"
       @saved="loadDetail"
