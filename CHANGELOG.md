@@ -2,7 +2,7 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
-## Unreleased — v1.6.0
+## v1.6.0 — 2026-12-30
 
 ### Market data and exchange rates in one workspace package
 
@@ -10,7 +10,11 @@
 - Market Data settings group mainland and global sources separately. Administrators can sync linked holdings directly from settings, pause daily sync and check the scheduled time and last attempt in the household time zone. Controls, quotas and connection results adapt to narrow screens in English and Simplified Chinese.
 - CNY households can optionally link a bank product by registration and share class, preview its unit NAV and sync by publication date. ChinaWealth requires a private server signing key and permission for automated access. Existing bank products remain manual until explicitly linked.
 
-**Development builds** — [Back up and verify the database](./README.md#back-up) before upgrading. Startup adds a blank registration code and a disabled ChinaWealth switch. To use the new source, update the Compose file and configure `MARKET_CHINAWEALTH_SIGN_KEY` on the server. Keep your data volume and existing market key file. Holdings, price history, provider settings and cached quotes are preserved.
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.6.0/README.md#back-up) before upgrading. Startup adds a blank registration code and a disabled ChinaWealth switch. To use the new source, update the Compose file and configure `MARKET_CHINAWEALTH_SIGN_KEY` on the server. Keep your data volume and existing market key file. Holdings, price history, provider settings and cached quotes are preserved.
+
+**Installation** — The attached Compose file uses `ghcr.io/jeddygong/family-finance:1.6.0` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.6.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.6.0/README.zh-CN.md)
 
 ## v1.5.5 — 2026-12-30
 

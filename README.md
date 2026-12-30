@@ -19,8 +19,6 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 **[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
-> The public demo follows the development branch for v1.6.0. For self-hosting, [v1.5.5](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5) is the current stable release. ChinaWealth support is under development and requires a server.
-
 [Docker Quick Start](#docker-quick-start) · [Backups & Recovery](#backups-and-recovery) · [Development](#development) · [Contributing](./CONTRIBUTING.md) · [MIT License](./LICENSE)
 
 ## Features
@@ -155,20 +153,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.5.5 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.6.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.5.5`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.6.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.6.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.5-linux-amd64.tar.gz
+docker load -i family-finance-1.6.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -233,7 +231,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. At startup, the v1.6.0 development build adds a blank registration code to existing holdings and a disabled ChinaWealth switch. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
+[Back up](#back-up) and verify the database before upgrading. At startup, v1.6.0 adds a blank registration code to existing holdings and a disabled ChinaWealth switch. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

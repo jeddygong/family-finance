@@ -19,8 +19,6 @@
 
 **[试记一笔](https://jeddygong.github.io/family-finance/#/ledger)**，然后到[月报](https://jeddygong.github.io/family-finance/#/month)查看支出占比。演示和截图均使用虚构数据。试玩修改仅保留在当前页面，刷新后重置，请勿输入真实账单或密码。
 
-> 公开 Demo 跟随 v1.6.0 开发进度更新。家庭自托管请下载 [v1.5.5 正式版](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5)。中国理财网接入功能仍在开发中，需要服务端支持。
-
 [Docker 快速开始](#docker-快速开始) · [备份与恢复](#备份更新与恢复) · [本地开发](#本地开发) · [参与贡献](./CONTRIBUTING.md) · [MIT 许可](./LICENSE)
 
 ## 可以做什么
@@ -155,20 +153,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.5.5 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.6.0 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.5`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.6.0`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.6.0) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.5-linux-amd64.tar.gz
+docker load -i family-finance-1.6.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -229,7 +227,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请完成并核验备份。v1.6.0 开发版启动时自动新增登记编码和中国理财网开关两列。旧持仓的登记编码留空，新开关默认关闭。更早的版本会在启动时自动完成已有迁移，其中美元理财使用 USD，其他旧持仓使用原家庭币种。保留原数据卷和密钥文件即可继续使用原有持仓、历史估值和[每日行情](#每日行情)设置。
+2. **更新**。升级前请完成并核验备份。v1.6.0 启动时自动新增登记编码和中国理财网开关两列。旧持仓的登记编码留空，新开关默认关闭。更早的版本会在启动时自动完成已有迁移，其中美元理财使用 USD，其他旧持仓使用原家庭币种。保留原数据卷和密钥文件即可继续使用原有持仓、历史估值和[每日行情](#每日行情)设置。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。
