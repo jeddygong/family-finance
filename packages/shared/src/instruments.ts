@@ -6,6 +6,7 @@ export interface HoldingInstrument {
   type: HoldingType;
   symbol: string;
   exchange: string;
+  currency?: CurrencyCode;
 }
 
 // Manual holdings can carry a reference code without sending it to any feed.
@@ -59,7 +60,9 @@ export function marketRoute(
   currency: CurrencyCode,
 ): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
   const { type, symbol, exchange } = holding;
-  if (!symbol.trim() || !supportsMarketQuotes(type)) return { mode: 'manual', provider: null };
+  if (!symbol.trim() || !supportsMarketQuotes(type) || (holding.currency && holding.currency !== currency)) {
+    return { mode: 'manual', provider: null };
+  }
   const china = currency === 'CNY' && (!!mainlandListing(holding) ||
     (type === 'fund' && /^\d{6}$/.test(symbol) && ['', 'CN', 'EASTMONEY'].includes(exchange.toUpperCase())));
   if (china && config.chinaEnabled) return { mode: 'ready', provider: 'eastmoney' };

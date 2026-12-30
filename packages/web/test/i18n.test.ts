@@ -16,11 +16,14 @@ describe('household currency and interface language', () => {
   it('labels gold in grams and keeps the household currency and ordinary fund units', () => {
     useAuthStore().setFamily({ id: '1', name: 'Home', timezone: 'America/New_York', currency: 'USD' });
     expect(unitLabel('gold', 'unitPrice')).toBe('Gold price (USD/g)');
+    expect(unitLabel('gold', 'unitPrice', 'EUR')).toBe('Gold price (EUR/g)');
+    expect(unitLabel('fund', 'unitPrice', 'HKD')).toBe('Unit price / NAV (HKD)');
     expect(unitLabel('gold', 'firstQuantity')).toBe('Initial weight (g)');
     expect(localizeMessage(MESSAGES.invalidQuantity, 'gold')).toContain('grams');
     expect(unitLabel('etf', 'firstQuantity')).toBe('Initial units');
     setLocale('zh-CN');
     expect(unitLabel('gold', 'unitPrice')).toBe('每克金价（USD/克）');
+    expect(unitLabel('fund', 'unitPrice', 'USD')).toBe('单价 / 单位净值（USD）');
     expect(unitLabel('gold', 'unitMode')).toBe('克重 × 金价');
     expect(localizeMessage(MESSAGES.quantityExceeded, 'gold')).toContain('克重');
     expect(localizeMessage(MESSAGES.quantityExceeded, 'fund')).toBe(MESSAGES.quantityExceeded);
@@ -30,6 +33,9 @@ describe('household currency and interface language', () => {
     const money = useMoney();
     useAuthStore().setFamily({ id: '1', name: 'Home', timezone: 'Asia/Tokyo', currency: 'USD' });
     expect(money.formatMoney(12345)).toBe('$123.45');
+    expect(money.formatCurrency(12345, 'EUR')).toBe('€123.45');
+    expect(money.amountPlaceholderFor('JPY')).toBe('0');
+    expect(money.amountInputModeFor('JPY')).toBe('numeric');
     expect(t('common.amountWithCurrency')).toBe('Amount (USD)');
     expect(money.amountInputMode.value).toBe('decimal');
     setLocale('zh-CN');

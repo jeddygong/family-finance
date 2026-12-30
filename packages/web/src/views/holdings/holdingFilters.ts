@@ -4,7 +4,7 @@ import type { EnrichedHolding } from '../../api/holdings';
 export function productTypes(currency: CurrencyCode, editing?: HoldingType) {
   return HOLDING_TYPES.filter(key => editing
     ? (editing === 'usd_wealth') === (key === 'usd_wealth')
-    : key !== 'usd_wealth' || currency === 'CNY');
+    : key !== 'usd_wealth' || currency !== 'USD');
 }
 
 type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type'> & {

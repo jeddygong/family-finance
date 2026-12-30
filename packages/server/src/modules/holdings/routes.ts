@@ -1,6 +1,8 @@
-import { MESSAGES } from '@family-finance/shared';
+import { currencySchema, MESSAGES } from '@family-finance/shared';
 import type { FastifyInstance } from 'fastify';
+import { z as zod } from 'zod';
 import { AppError, ValidationError } from '../../http/errors';
+import { parseOrThrow } from '../../http/parse';
 import {
   requireAdmin,
   requireAdminPreHandler,
@@ -9,7 +11,7 @@ import {
 } from '../../security/auth-hook';
 import { getFamilyOrThrow } from '../common';
 import * as holdingsService from './service';
-import { createUsdRateLookup } from './usd-rate';
+import { createFxRateLookup } from './usd-rate';
 
 export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/institutions', { preHandler: requireAuthPreHandler }, async (request) => {
@@ -66,12 +68,25 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
     return holdingsService.getHoldingsPerformance(app.dbClient, auth, app.now(), request.query);
   });
 
-  const latestUsdRate = createUsdRateLookup();
+  const fxRateQuerySchema = zod.object({ from: currencySchema });
+  const latestFxRate = createFxRateLookup();
   app.get('/api/holdings/usd-cny-rate', { preHandler: requireAuthPreHandler }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     const family = getFamilyOrThrow(app.dbClient.db, requireAuth(request).user.familyId);
     if (family.currency !== 'CNY') throw new ValidationError(MESSAGES.usdCnyOnly);
-    const quote = await latestUsdRate(app.now());
+    const quote = await latestFxRate('USD', 'CNY', app.now());
+    if (!quote) {
+      throw new AppError({ statusCode: 503, code: 'INTERNAL_ERROR', message: '暂时无法获取参考汇率，请手动填写汇率' });
+    }
+    return { rate: quote.rate, date: quote.date, source: quote.source };
+  });
+
+  app.get('/api/holdings/fx-rate', { preHandler: requireAuthPreHandler }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { from } = parseOrThrow(fxRateQuerySchema, request.query);
+    const family = getFamilyOrThrow(app.dbClient.db, requireAuth(request).user.familyId);
+    if (from === family.currency) throw new ValidationError(MESSAGES.usdRateUnexpected);
+    const quote = await latestFxRate(from, family.currency, app.now());
     if (!quote) {
       throw new AppError({ statusCode: 503, code: 'INTERNAL_ERROR', message: '暂时无法获取参考汇率，请手动填写汇率' });
     }

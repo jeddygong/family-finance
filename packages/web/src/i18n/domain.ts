@@ -6,6 +6,7 @@ import {
   dayTitle as zhDayTitle,
   describeDay as zhDescribeDay,
   describeMonth as zhDescribeMonth,
+  type CurrencyCode,
   type HoldingEventType,
   type HoldingType,
   type TransactionType,
@@ -106,12 +107,13 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   [MESSAGES.invalidSymbol]: 'Enter a product code of up to 32 characters without control characters',
   [MESSAGES.invalidExchange]: 'Enter a market of up to 32 characters without control characters',
   [MESSAGES.invalidQuantity]: 'Enter positive units with up to 12 whole digits and 8 decimal places',
-  [MESSAGES.usdRateInvalid]: 'Enter a positive USD to CNY rate with up to 8 decimal places.',
-  [MESSAGES.usdCnyOnly]: 'USD investments are available in CNY households.',
-  [MESSAGES.usdTotalOnly]: 'Enter the USD amount without units or a unit price.',
-  [MESSAGES.usdRateUnexpected]: 'Only USD investments accept a USD to CNY rate.',
-  [MESSAGES.usdConversionRange]: 'The converted CNY value is out of range. Check the amount and rate.',
+  [MESSAGES.usdRateInvalid]: 'Enter a positive exchange rate with up to 8 decimal places.',
+  [MESSAGES.usdCnyOnly]: 'USD investments are only available in non-USD households.',
+  [MESSAGES.usdTotalOnly]: 'Choose a valid valuation method for this foreign-currency holding.',
+  [MESSAGES.usdRateUnexpected]: 'Only foreign-currency amounts accept an exchange rate.',
+  [MESSAGES.usdConversionRange]: 'The converted amount is out of range. Check the original amount and rate.',
   [MESSAGES.usdTypeLocked]: 'The currency of a saved holding cannot be changed.',
+  [MESSAGES.initialCurrencyInvalid]: 'Initial investment must use either the household currency or the holding currency.',
   [MESSAGES.invalidUnitPrice]: 'Enter a nonnegative unit price with up to 12 whole digits and 8 decimal places',
   [MESSAGES.quantityRequired]: 'Enter the number of units for this transaction',
   [MESSAGES.trackingRequired]: 'Set units on the initial purchase or the first unit price valuation',
@@ -124,6 +126,8 @@ const SHARED_MESSAGES_EN: Record<string, string> = {
   '已结清的产品不能再录入变动': 'You cannot add events to a closed holding',
   '已结清的产品不能重复录入全部赎回': 'This holding is already fully redeemed',
   '找不到这条变动记录': 'Holding event not found',
+  '只能在这里编辑加仓或起始份额记录': 'Only top-up events and the starting units valuation can be edited here.',
+  '不能重复编辑同一条变动记录': 'Each holding event can only be edited once per request.',
   [MESSAGES.amountRequired]: 'Please enter an amount',
   [MESSAGES.amountPositive]: 'Amount must be greater than 0',
   [MESSAGES.amountScale]: 'Amount can have at most 2 decimal places',
@@ -258,9 +262,9 @@ export function holdingTypeLabel(type: HoldingType): string {
 type UnitField = 'unitMode' | 'quantity' | 'firstQuantity' | 'unitsAdded' | 'unitsSold' | 'units' |
   'historyUnits' | 'unitPrice' | 'price' | 'available' | 'setUnits' | 'fullRedemption' | 'changes';
 
-export function unitLabel(type: HoldingType, field: UnitField): string {
+export function unitLabel(type: HoldingType, field: UnitField, currency?: CurrencyCode): string {
   const { t } = useI18n();
-  return t(type === 'gold' ? `gold.${field}` : `position.${field}`);
+  return t(type === 'gold' ? `gold.${field}` : `position.${field}`, currency ? { currency } : undefined);
 }
 
 export function holdingEventLabel(type: HoldingEventType): string {

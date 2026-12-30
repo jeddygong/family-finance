@@ -137,7 +137,7 @@ describe('database layer & schema constraints', () => {
   });
 
   const releases = [
-    '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview',
+    '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview', '1.5.4',
   ];
   it.each(releases)('upgrades a v%s file without losing financial records or user preferences', (version) => {
     const migration = releases.indexOf(version);
@@ -236,7 +236,12 @@ describe('database layer & schema constraints', () => {
       }
       if (migration >= 8) {
         legacy.sqlite.exec("UPDATE holdings SET type='gold' WHERE id='a'");
+      }
+      if (migration === 8) {
         expect(() => legacy.sqlite.exec("UPDATE holdings SET type='usd_wealth' WHERE id='a'")).toThrow();
+      }
+      if (migration >= 9) {
+        legacy.sqlite.exec("UPDATE holdings SET type='usd_wealth' WHERE id='a'");
       }
       before = records(legacy);
     } finally {
@@ -247,6 +252,7 @@ describe('database layer & schema constraints', () => {
     try {
       expect(records(upgraded)).toEqual({
         holdings: before.holdings.map((row) => ({
+          currency: migration >= 1 ? 'USD' : 'CNY',
           symbol: '', exchange: '', default_account_id: migration >= 5 && row.id === 'a' ? 'bank' : null, ...row,
         })),
         events: before.events.map((row) => ({
@@ -287,6 +293,43 @@ describe('database layer & schema constraints', () => {
       expect(eventIndexes).toEqual(expect.arrayContaining(['holding_events_holding_date_seq_idx', 'holding_events_account_id_idx']));
       expect(() => upgraded.sqlite.exec("UPDATE holding_events SET type='invalid'")).toThrow();
       upgraded.sqlite.exec("UPDATE holding_events SET type='dividend' WHERE id='ev'");
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it('backfills holding currency to USD for usd_wealth and family currency for others on upgrade', () => {
+    const dir = makeTempDir('family-finance-currency-upgrade-');
+    const databasePath = path.join(dir, 'ledger.db');
+    const migrations = resolveMigrationsFolder();
+    const journal = JSON.parse(fs.readFileSync(path.join(migrations, 'meta/_journal.json'), 'utf8'));
+    const entries = journal.entries.slice(0, 10);
+    fs.mkdirSync(path.join(dir, 'meta'));
+    fs.writeFileSync(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries }));
+    for (const { tag } of entries) {
+      fs.copyFileSync(path.join(migrations, `${tag}.sql`), path.join(dir, `${tag}.sql`));
+    }
+    const legacy = createDatabase({ databasePath, migrationsFolder: dir });
+    try {
+      legacy.sqlite.exec(`
+        INSERT INTO families (id,singleton_key,name,timezone,currency,created_at,updated_at)
+          VALUES ('f', 1, 'Family', 'Asia/Shanghai', 'CNY', '2026-01-01', '2026-01-01');
+        INSERT INTO users VALUES ('u', 'f', 'test@example.org', 'hash', 'Admin', 'admin', 'active', '2026-01-01', NULL);
+        INSERT INTO institutions VALUES ('i', 'f', 'Bank', 0, 1);
+        INSERT INTO holdings (id,family_id,name,institution_id,type,owner_user_id,first_bought_on,maturity_on,note,created_by,updated_by,version,deleted_at,created_at,updated_at) VALUES
+          ('u1', 'f', 'USD Plan', 'i', 'usd_wealth', 'u', '2026-01-01', NULL, '', 'u', 'u', 1, NULL, '2026-01-01', '2026-01-01'),
+          ('c1', 'f', 'CNY Fund', 'i', 'fund', 'u', '2026-01-01', NULL, '', 'u', 'u', 1, NULL, '2026-01-01', '2026-01-01');
+      `);
+    } finally {
+      legacy.close();
+    }
+    const upgraded = createDatabase({ databasePath });
+    try {
+      expect(upgraded.db.select({ id: holdings.id, currency: holdings.currency }).from(holdings).all())
+        .toEqual([
+          { id: 'u1', currency: 'USD' },
+          { id: 'c1', currency: 'CNY' },
+        ]);
     } finally {
       upgraded.close();
     }

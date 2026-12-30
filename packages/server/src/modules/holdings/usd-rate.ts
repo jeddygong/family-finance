@@ -1,9 +1,10 @@
-import { addDays, decimalUnits, isIsoDate, todayInTimeZone } from '@family-finance/shared';
+import { addDays, decimalUnits, isIsoDate, todayInTimeZone, type CurrencyCode } from '@family-finance/shared';
 
 const DAILY_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 const MAX_BYTES = 64 * 1024;
 const CACHE_MS = 15 * 60_000;
 const RETRY_MS = 60_000;
+const EUR_UNIT = 100_000_000n;
 
 interface UsdRate {
   rate: string;
@@ -11,9 +12,19 @@ interface UsdRate {
   source: 'ECB';
 }
 
+export interface FxRate extends UsdRate {
+  from: CurrencyCode;
+  to: CurrencyCode;
+}
+
+interface RateTable {
+  date: string;
+  rates: Map<string, bigint>;
+}
+
 // Only read one dated set of ECB daily observations. Never combine different
 // days or evaluate XML entities. Allow for weekends and TARGET holidays.
-function parseDaily(xml: string, now: Date): UsdRate | null {
+function parseDailyTable(xml: string, now: Date): RateTable | null {
   if (xml.includes('<!') || xml.match(/<Cube\s+time=/g)?.length !== 1) return null;
   const observation = /<Cube\s+time=['"]([\d-]+)['"]\s*>([\s\S]*?)<\/Cube>/.exec(xml);
   const date = observation?.[1];
@@ -22,24 +33,30 @@ function parseDaily(xml: string, now: Date): UsdRate | null {
   if (!rows || !isIsoDate(date) || date > today || date < addDays(today, -7)) return null;
 
   const rates = new Map<string, bigint>();
-  for (const match of rows.matchAll(/<Cube\s+currency=['"](USD|CNY)['"]\s+rate=['"]([^'"]+)['"]\s*\/>/g)) {
+  for (const match of rows.matchAll(/<Cube\s+currency=['"]([A-Z]{3})['"]\s+rate=['"]([^'"]+)['"]\s*\/>/g)) {
     const currency = match[1]!;
     const value = decimalUnits(match[2]!);
-    if (!value || rates.has(currency)) return null;
+    if (!value || currency === 'EUR' || rates.has(currency)) return null;
     rates.set(currency, value);
   }
-  const usd = rates.get('USD');
-  const cny = rates.get('CNY');
-  if (!usd || !cny) return null;
-
-  // Both prices are per EUR. Divide once, rounding the CNY per USD to six places.
-  const scaled = (cny * 1_000_000n + usd / 2n) / usd;
-  if (!scaled) return null;
-  const digits = scaled.toString().padStart(7, '0');
-  return { rate: digits.slice(0, -6) + '.' + digits.slice(-6), date, source: 'ECB' };
+  if (rates.size === 0) return null;
+  rates.set('EUR', EUR_UNIT);
+  return { date, rates };
 }
 
-async function download(now: Date): Promise<UsdRate | null> {
+function crossRate(table: RateTable, from: CurrencyCode, to: CurrencyCode): FxRate | null {
+  if (from === to) return null;
+  const fromPerEur = table.rates.get(from);
+  const toPerEur = table.rates.get(to);
+  if (!fromPerEur || !toPerEur) return null;
+  // Both prices are per EUR. Divide once, rounding target per source to six places.
+  const scaled = (toPerEur * 1_000_000n + fromPerEur / 2n) / fromPerEur;
+  if (!scaled) return null;
+  const digits = scaled.toString().padStart(7, '0');
+  return { from, to, rate: digits.slice(0, -6) + '.' + digits.slice(-6), date: table.date, source: 'ECB' };
+}
+
+async function download(now: Date): Promise<RateTable | null> {
   const response = await fetch(DAILY_RATES, {
     redirect: 'error',
     credentials: 'omit',
@@ -57,21 +74,34 @@ async function download(now: Date): Promise<UsdRate | null> {
     if (size > MAX_BYTES) return null;
     chunks.push(chunk);
   }
-  return parseDaily(Buffer.concat(chunks, size).toString('utf8'), now);
+  return parseDailyTable(Buffer.concat(chunks, size).toString('utf8'), now);
 }
 
 // One lazy cache per server instance. A failed refresh must not quietly return
 // an expired quote for a new purchase.
-export function createUsdRateLookup() {
-  let cached: { expires: number; quote: UsdRate | null } | undefined;
-  let pending: Promise<UsdRate | null> | undefined;
-  return async (now: Date) => {
-    if (cached && now.getTime() < cached.expires) return cached.quote;
-    pending ??= download(now).catch(() => null).then((quote) => {
-      cached = { quote, expires: now.getTime() + (quote ? CACHE_MS : RETRY_MS) };
+export function createFxRateLookup() {
+  let cached: { expires: number; table: RateTable | null } | undefined;
+  let pending: Promise<RateTable | null> | undefined;
+  const loadTable = async (now: Date): Promise<RateTable | null> => {
+    if (cached && now.getTime() < cached.expires) return cached.table;
+    pending ??= download(now).catch(() => null).then((table) => {
+      cached = { table, expires: now.getTime() + (table ? CACHE_MS : RETRY_MS) };
       pending = undefined;
-      return quote;
+      return table;
     });
     return pending;
+  };
+  return async (from: CurrencyCode, to: CurrencyCode, now: Date): Promise<FxRate | null> => {
+    if (from === to) return null;
+    const table = await loadTable(now);
+    return table ? crossRate(table, from, to) : null;
+  };
+}
+
+export function createUsdRateLookup() {
+  const lookup = createFxRateLookup();
+  return async (now: Date): Promise<UsdRate | null> => {
+    const quote = await lookup('USD', 'CNY', now);
+    return quote ? { rate: quote.rate, date: quote.date, source: quote.source } : null;
   };
 }

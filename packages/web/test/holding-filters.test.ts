@@ -22,6 +22,7 @@ const rows = [
 describe('portfolio list', () => {
   it('uses the creation type choices even when no product of that type is held', () => {
     expect(productTypes('CNY')).toEqual(HOLDING_TYPES);
+    expect(productTypes('EUR')).toEqual(HOLDING_TYPES);
     expect(productTypes('USD')).toEqual(HOLDING_TYPES.filter(type => type !== 'usd_wealth'));
   });
   it('combines all three dimensions, separates settled rows and shows each alert once', () => {

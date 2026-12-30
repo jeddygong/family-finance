@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
-import { centsToDecimalString, investmentCashDelta, type HoldingEventType } from '@family-finance/shared';
+import {
+  centsToDecimalString,
+  investmentCashDelta,
+  type CurrencyCode,
+  type HoldingEventType,
+} from '@family-finance/shared';
 import { fetchAccount } from '../../api/accounts';
 import type { EnrichedHoldingEvent } from '../../api/holdings';
 import { useI18n } from '../../i18n';
@@ -16,6 +21,7 @@ const props = defineProps<{
   type: HoldingEventType;
   amount: string;
   usdCnyRate?: string;
+  inputCurrency?: CurrencyCode;
   date: string;
   ownerUserId: string;
   ownerName: string;
@@ -26,11 +32,16 @@ const props = defineProps<{
 const { t } = useI18n();
 const { amountInputMode, amountPlaceholder, currencyCode, currencySymbol, formatMoney, formatSignedProfit } = useMoney();
 const mode = ref(initialFundingMode(props.type, props.editing));
+const entryCurrency = computed<CurrencyCode>(() =>
+  props.inputCurrency ?? (props.usdCnyRate !== undefined ? 'USD' : currencyCode.value),
+);
 const originalFee = props.editing?.usdFeeCents ?? props.editing?.feeCents;
-const fee = ref(originalFee ? centsToDecimalString(originalFee, currencyCode.value) : '');
-let alternateFee = '';
-watch(() => props.usdCnyRate !== undefined, () => {
-  [fee.value, alternateFee] = [alternateFee, fee.value];
+const fee = ref(originalFee ? centsToDecimalString(originalFee, entryCurrency.value) : '');
+const feeDrafts = new Map<CurrencyCode, string>();
+watch(entryCurrency, (next, prev) => {
+  if (next === prev) return;
+  feeDrafts.set(prev, fee.value);
+  fee.value = feeDrafts.get(next) ?? '';
 });
 const initial = computed(() => props.type === 'buy_initial');
 const newHolding = computed(() => initial.value && !props.editing);
@@ -64,7 +75,9 @@ watch(() => props.ownerUserId, () => {
   defaultAccountId.value = null;
 });
 
-const preview = computed(() => fundingPreview(props.type, props.amount, fee.value, currencyCode.value, props.usdCnyRate));
+const preview = computed(() =>
+  fundingPreview(props.type, props.amount, fee.value, currencyCode.value, props.usdCnyRate, entryCurrency.value),
+);
 const feeError = computed(() => localizeMessage(preview.value.feeError));
 const payload = computed(() => fundingPayload(
   mode.value, picker.value?.accountId ?? null, fee.value, newHolding.value ? defaultAccountId.value : null,
@@ -137,8 +150,9 @@ defineExpose({ canSave, payload, reinvest });
       <UsdAmountField
         v-if="usdCnyRate !== undefined"
         v-model="fee"
+        :currency="entryCurrency"
         :rate="usdCnyRate"
-        :label="t('investment.fee', { currency: 'USD' })"
+        :label="t('investment.fee', { currency: entryCurrency })"
         :error="feeError || undefined"
       />
       <el-form-item v-else :label="t('investment.fee')" :error="feeError || undefined">

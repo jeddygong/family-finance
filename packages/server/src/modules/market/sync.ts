@@ -72,7 +72,7 @@ function applyQuotes(
   const marks = history.filter((row) => row.type === 'valuation');
   const protectedDates = new Set(marks.filter((row) => !row.provider || row.deletedAt).map((row) => row.occurredOn));
   const automatic = new Map(marks.filter((row) => row.provider && !row.deletedAt).map((row) => [row.occurredOn, row]));
-  const points = replayHoldingEvents(activeEvents, family.currency).points;
+  const points = replayHoldingEvents(activeEvents, family.currency, holding.currency).points;
   const firstUnits = points.find((point) => point.quantity !== null)?.date;
   if (!firstUnits || latest.date < firstUnits) throw new ProviderError('no_data');
   let updated = false;
@@ -88,7 +88,7 @@ function applyQuotes(
       // A corrected symbol or revised close may change an automatic mark. Reprice
       // in its original sequence, with the units held at that point in time.
       existing.unitPrice = valuation.unitPrice;
-      const replay = replayHoldingEvents(activeEvents, family.currency);
+      const replay = replayHoldingEvents(activeEvents, family.currency, holding.currency);
       const adjusted = replay.events.find((row) => row.id === existing.id);
       if (!adjusted || replay.errors.length) throw new ProviderError('invalid_data');
       existing.amountCents = adjusted.amountCents;

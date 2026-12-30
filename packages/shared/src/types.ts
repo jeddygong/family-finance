@@ -1,4 +1,4 @@
-import type { HOLDING_TYPES } from './constants';
+import type { CurrencyCode, HOLDING_TYPES } from './constants';
 
 export type TransactionType = 'expense' | 'income';
 export type MemberRole = 'admin' | 'member';
@@ -97,6 +97,8 @@ export interface InstitutionRecord {
 export interface HoldingRecord {
   /** Suggested settlement account. Only events with accountId move cash. */
   defaultAccountId?: string | null;
+  /** Holding quote currency. Defaults to household currency (or USD for usd_wealth). */
+  currency?: CurrencyCode;
   symbol?: string;
   exchange?: string;
   id: string;
@@ -117,7 +119,7 @@ export interface HoldingRecord {
 }
 
 export interface HoldingEventRecord {
-  /** Original USD values. amountCents and feeCents always use the household currency. */
+  /** Original foreign-currency values. amountCents and feeCents always use the household currency. */
   usdAmountCents?: number | null;
   usdFeeCents?: number | null;
   usdCnyRate?: string | null;
@@ -141,7 +143,7 @@ export interface HoldingEventRecord {
 }
 
 export interface HoldingFundingDraft {
-  /** For USD holdings only, amount and fee inputs are USD. */
+  /** For foreign-currency entries, rate converts holding currency into household currency. */
   usdCnyRate?: string;
   accountId?: string | null;
   funding?: 'account' | 'historical';
@@ -150,6 +152,9 @@ export interface HoldingFundingDraft {
 }
 
 export interface HoldingDraft extends HoldingFundingDraft {
+  currency?: CurrencyCode;
+  /** Currency used to enter initialAmount and fee; defaults to holding currency. */
+  initialAmountCurrency?: CurrencyCode;
   valuationUsdCnyRate?: string;
   defaultAccountId?: string | null;
   symbol?: string;

@@ -188,6 +188,27 @@ describe('validation rules', () => {
       { field: 'initial-valuation', message: MESSAGES.holdingValuationRange },
     ]);
 
+    const nonFixedDraft = {
+      name: 'Short-term Wealth Plan',
+      institutionId: 'inst-cmb',
+      type: 'bank_wealth' as const,
+      ownerUserId: 'user-1',
+      funding: 'historical' as const,
+      defaultAccountId: 'bank-1',
+      initialAmount: '10000',
+      firstBoughtOn: '2026-05-10',
+      initialValuation: '',
+      note: '',
+    };
+    expect(validateHoldingDraft({ ...nonFixedDraft, maturityOn: '' }, { today: '2026-10-28' })).toEqual([]);
+    expect(validateHoldingDraft({ ...nonFixedDraft, maturityOn: '2026-08-10' }, { today: '2026-10-28' })).toEqual([]);
+    expect(validateHoldingDraft({ ...nonFixedDraft, maturityOn: '2026-05-10' }, { today: '2026-10-28' })).toEqual([
+      { field: 'maturity-on', message: MESSAGES.holdingMaturityOrder },
+    ]);
+    expect(
+      validateHoldingDraft({ ...nonFixedDraft, type: 'fixed', maturityOn: '' }, { today: '2026-10-28' }),
+    ).toEqual([{ field: 'maturity-on', message: MESSAGES.holdingMaturityRequired }]);
+
     const parsedInit = familyInitInputSchema.safeParse({
       familyName: '我们的家',
       timezone: 'Asia/Shanghai',

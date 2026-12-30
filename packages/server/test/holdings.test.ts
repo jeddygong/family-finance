@@ -61,7 +61,7 @@ describe('holdings, institutions & backup modules', () => {
       expect(result.statusCode).toBe(201);
       expect(result.json().holding).toMatchObject({
         type,
-        maturityOn: type === 'fixed' ? '2027-01-01' : null,
+        maturityOn: '2027-01-01',
         summary: { currentMarketCents: 1234 },
       });
     }
@@ -670,6 +670,255 @@ describe('holdings, institutions & backup modules', () => {
     expect(after.summary).toMatchObject({ quantity: '6.5', currentMarketCents: 7150 });
     expect((await admin.post(pricePath + '/restore')).statusCode).toBe(200);
     expect((await admin.get(path)).json()).toEqual(after);
+  });
+
+  it('edits first purchase date, optional maturity date, buy-more dates, and units atomically via PATCH /api/holdings/:id', async () => {
+    const nowRef = { current: new Date('2026-05-20T04:00:00.000Z') };
+    const app = await makeApp(nowRef);
+    const { admin, adminUser, institutions, adminAccountId } = await setupLedger(app);
+    const bankId = institutions[0]!.id;
+
+    const accRes = await admin.post('/api/accounts', {
+      name: 'Wealth Bank',
+      type: 'bank',
+      ownerUserId: adminUser.id,
+      openingAmount: '15015',
+      openedOn: '2026-04-05',
+    });
+    expect(accRes.statusCode).toBe(201);
+    const bankAccountId = (await admin.get('/api/accounts')).json().items.find(
+      (item: { name: string }) => item.name === 'Wealth Bank',
+    ).id as string;
+
+    const created = await admin.post('/api/holdings', {
+      name: 'Sample Bond Fund',
+      institutionId: bankId,
+      type: 'fund',
+      ownerUserId: adminUser.id,
+      accountId: bankAccountId,
+      initialAmount: '10000',
+      fee: '10',
+      initialQuantity: '10000',
+      firstBoughtOn: '2026-04-10',
+    });
+    expect(created.statusCode).toBe(201);
+    const holdingId = created.json().holding.id as string;
+    const path = `/api/holdings/${holdingId}`;
+
+    const buyMore1 = await admin.post(`${path}/events`, {
+      type: 'buy_more',
+      occurredOn: '2026-04-15',
+      amount: '5000',
+      fee: '5',
+      quantity: '5000',
+      accountId: bankAccountId,
+    });
+    expect(buyMore1.statusCode).toBe(201);
+    const buyMore1Id = buyMore1.json().event.id as string;
+
+    const buyMore2 = await admin.post(`${path}/events`, {
+      type: 'buy_more',
+      occurredOn: '2026-04-20',
+      amount: '2000',
+      quantity: '2000',
+      funding: 'historical',
+    });
+    expect(buyMore2.statusCode).toBe(201);
+    const buyMore2Id = buyMore2.json().event.id as string;
+
+    const valRes = await admin.post(`${path}/events`, {
+      type: 'valuation',
+      occurredOn: '2026-05-01',
+      unitPrice: '1.1000',
+    });
+    expect(valRes.statusCode).toBe(201);
+    expect(valRes.json().summary).toMatchObject({ quantity: '17000', currentMarketCents: 1870000 });
+
+    let detail = (await admin.get(path)).json();
+    const currentVersion = detail.holding.version as number;
+
+    const patched = await admin.patch(path, {
+      version: currentVersion,
+      firstBoughtOn: '2026-04-08',
+      maturityOn: '2026-06-05',
+      initialQuantity: '9800',
+      eventEdits: [
+        { id: buyMore1Id, occurredOn: '2026-04-14', quantity: '4900' },
+        { id: buyMore2Id, occurredOn: '2026-04-22', quantity: '2300' },
+      ],
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().holding).toMatchObject({
+      firstBoughtOn: '2026-04-08',
+      maturityOn: '2026-06-05',
+      summary: {
+        quantity: '17000',
+        currentMarketCents: 1870000,
+        daysUntilMaturity: 16,
+        isMaturingSoonOrOverdue: true,
+      },
+    });
+
+    detail = (await admin.get(path)).json();
+    const initialRow = detail.events.find((e: { type: string }) => e.type === 'buy_initial');
+    const bm1Row = detail.events.find((e: { id: string }) => e.id === buyMore1Id);
+    const bm2Row = detail.events.find((e: { id: string }) => e.id === buyMore2Id);
+    expect(initialRow).toMatchObject({ occurredOn: '2026-04-08', quantity: '9800', accountId: bankAccountId, feeCents: 1000 });
+    expect(bm1Row).toMatchObject({ occurredOn: '2026-04-14', quantity: '4900', accountId: bankAccountId, feeCents: 500 });
+    expect(bm2Row).toMatchObject({ occurredOn: '2026-04-22', quantity: '2300', accountId: null });
+
+    const repriced = await admin.patch(path, {
+      version: detail.holding.version,
+      maturityOn: null,
+      initialQuantity: '10000',
+      eventEdits: [
+        { id: buyMore1Id, quantity: '5500' },
+        { id: buyMore2Id, quantity: '2500' },
+      ],
+    });
+    expect(repriced.statusCode).toBe(200);
+    expect(repriced.json().holding).toMatchObject({
+      maturityOn: null,
+      summary: {
+        quantity: '18000',
+        currentMarketCents: 1980000,
+        daysUntilMaturity: null,
+        isMaturingSoonOrOverdue: false,
+      },
+    });
+
+    const latestVersion = repriced.json().holding.version as number;
+
+    expect(
+      (await admin.patch(path, { version: latestVersion, firstBoughtOn: '2026-04-04' })).statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.patch(path, { version: latestVersion, firstBoughtOn: '2026-04-16' })).statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.patch(path, { version: latestVersion, maturityOn: '2026-04-08' })).statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.patch(path, {
+        version: latestVersion,
+        eventEdits: [
+          { id: buyMore1Id, occurredOn: '2026-04-14' },
+          { id: buyMore1Id, occurredOn: '2026-04-15' },
+        ],
+      })).statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.patch(path, {
+        version: latestVersion,
+        eventEdits: [{ id: initialRow.id, occurredOn: '2026-04-09' }],
+      })).statusCode,
+    ).toBe(400);
+    expect(
+      (await admin.patch(path, { version: latestVersion - 1, note: 'stale' })).statusCode,
+    ).toBe(409);
+
+    const accDetail = (await admin.get(`/api/accounts/${bankAccountId}`)).json().account;
+    expect(
+      (await admin.patch(`/api/accounts/${bankAccountId}`, { version: accDetail.version, archived: true })).statusCode,
+    ).toBe(200);
+    expect(
+      (await admin.patch(path, { version: latestVersion, firstBoughtOn: '2026-04-09' })).statusCode,
+    ).toBe(400);
+    const qtyOnlyOnArchived = await admin.patch(path, {
+      version: latestVersion,
+      initialQuantity: '10500',
+    });
+    expect(qtyOnlyOnArchived.statusCode).toBe(200);
+    expect(qtyOnlyOnArchived.json().summary).toMatchObject({
+      quantity: '18500',
+      currentMarketCents: 2035000,
+    });
+
+    const legacy = await admin.post('/api/holdings', {
+      name: 'Legacy Index Fund',
+      institutionId: bankId,
+      type: 'fund',
+      ownerUserId: adminUser.id,
+      funding: 'historical',
+      defaultAccountId: adminAccountId,
+      initialAmount: '10000',
+      firstBoughtOn: '2026-04-01',
+    });
+    expect(legacy.statusCode).toBe(201);
+    const legacyId = legacy.json().holding.id as string;
+    const legacyPath = `/api/holdings/${legacyId}`;
+
+    const anchorVal = await admin.post(`${legacyPath}/events`, {
+      type: 'valuation',
+      occurredOn: '2026-04-15',
+      quantity: '1000',
+      unitPrice: '1.2000',
+    });
+    expect(anchorVal.statusCode).toBe(201);
+    const anchorId = anchorVal.json().event.id as string;
+
+    const postAnchorBuy = await admin.post(`${legacyPath}/events`, {
+      type: 'buy_more',
+      occurredOn: '2026-04-20',
+      amount: '1250',
+      quantity: '250',
+      funding: 'historical',
+    });
+    expect(postAnchorBuy.statusCode).toBe(201);
+    const postAnchorBuyId = postAnchorBuy.json().event.id as string;
+
+    const laterNav = await admin.post(`${legacyPath}/events`, {
+      type: 'valuation',
+      occurredOn: '2026-05-01',
+      unitPrice: '1.4000',
+    });
+    expect(laterNav.statusCode).toBe(201);
+    expect(laterNav.json().summary).toMatchObject({ quantity: '1250', currentMarketCents: 175000 });
+
+    const legacyDetail = (await admin.get(legacyPath)).json();
+    const anchorEdited = await admin.patch(legacyPath, {
+      version: legacyDetail.holding.version,
+      eventEdits: [
+        { id: anchorId, quantity: '1100' },
+        { id: postAnchorBuyId, occurredOn: '2026-04-10', quantity: null },
+      ],
+    });
+    expect(anchorEdited.statusCode).toBe(200);
+    expect(anchorEdited.json().summary).toMatchObject({ quantity: '1100', currentMarketCents: 154000 });
+
+    expect(
+      (await admin.patch(legacyPath, {
+        version: anchorEdited.json().holding.version,
+        eventEdits: [{ id: anchorId, occurredOn: '2026-04-16', quantity: '1100' }],
+      })).statusCode,
+    ).toBe(400);
+
+    const redeemFund = await admin.post('/api/holdings', {
+      name: 'Partial Sale Fund',
+      institutionId: bankId,
+      type: 'fund',
+      ownerUserId: adminUser.id,
+      funding: 'historical',
+      defaultAccountId: adminAccountId,
+      initialAmount: '1000',
+      initialQuantity: '100',
+      firstBoughtOn: '2026-04-01',
+    });
+    const redeemFundId = redeemFund.json().holding.id as string;
+    await admin.post(`/api/holdings/${redeemFundId}/events`, {
+      type: 'redeem_part',
+      occurredOn: '2026-04-10',
+      amount: '400',
+      quantity: '40',
+      funding: 'historical',
+    });
+    const redeemDetail = (await admin.get(`/api/holdings/${redeemFundId}`)).json();
+    expect(
+      (await admin.patch(`/api/holdings/${redeemFundId}`, {
+        version: redeemDetail.holding.version,
+        initialQuantity: '30',
+      })).statusCode,
+    ).toBe(400);
   });
 
   it('backup script creates consistent VACUUM INTO snapshot and prunes backups older than 30 days', async () => {

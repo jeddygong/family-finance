@@ -2,13 +2,16 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { CheckCircle2 } from 'lucide-vue-next';
 import {
+  CURRENCY_CODES,
   MAX_HOLDING_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   MESSAGES,
+  convertForeignCents,
   isUsdCnyRate,
   formatISODate,
   unitValueCents,
   validateHoldingDraft,
+  type CurrencyCode,
   type FieldError,
   type HoldingType,
 } from '@family-finance/shared';
@@ -17,6 +20,7 @@ import { createHolding } from '../../api/holdings';
 import { useI18n } from '../../i18n';
 import { demoAwareLabel, institutionLabel, localizeMessage, unitLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
+import { currencyLabel } from '../../i18n/preferences';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
@@ -34,8 +38,16 @@ const emit = defineEmits<{ saved: [id: string]; cancel: [] }>();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const ui = useUiStore();
-const { t } = useI18n();
-const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode, formatMoney } = useMoney();
+const { t, locale } = useI18n();
+const {
+  currencyCode,
+  currencySymbol,
+  currencySymbolFor,
+  amountPlaceholder,
+  amountInputMode,
+  formatMoney,
+  formatCurrency,
+} = useMoney();
 
 const loading = ref(true);
 const submitting = ref(false);
@@ -53,22 +65,44 @@ const form = reactive({
   exchange: '',
   institutionId: '',
   type: 'demand' as HoldingType,
+  currency: currencyCode.value as CurrencyCode,
   ownerUserId: '',
   initialAmount: '',
   initialQuantity: '',
   initialUnitPrice: '',
   firstBoughtOn: auth.today,
-  maturityOn: '',
+  maturityOn: '' as string | null,
   initialValuation: '',
   note: '',
 });
-const usd = computed(() => form.type === 'usd_wealth');
+const isForeign = computed(() => form.currency !== currencyCode.value);
+const currencyLocked = computed(() => form.type === 'usd_wealth');
+const currencyOptions = computed(() =>
+  CURRENCY_CODES.map((code) => ({ value: code, label: currencyLabel(code, locale.value) })),
+);
+const principalInBase = ref(false);
+const principalCurrencyOptions = computed(() => [
+  { label: t('usd.principalBaseOption', { currency: currencyCode.value }), value: true },
+  { label: t('usd.principalForeignOption', { currency: form.currency }), value: false },
+]);
+const initialAmountCurrency = computed<CurrencyCode>(() =>
+  !isForeign.value || principalInBase.value ? currencyCode.value : form.currency,
+);
+const principalUsesFx = computed(() => isForeign.value && !principalInBase.value);
 const usdCnyRate = ref('');
 const valuationRate = ref('');
-const separateRate = computed(() => usd.value && form.firstBoughtOn < auth.today && !!form.initialValuation.trim());
-const ratesValid = computed(() => !usd.value || (isUsdCnyRate(usdCnyRate.value) &&
-  (!separateRate.value || !valuationRate.value || isUsdCnyRate(valuationRate.value))));
-const canSave = computed(() => ratesValid.value && funding.value?.canSave && !instrument.value?.pending);
+let lastCustomCurrency: CurrencyCode = currencyCode.value;
+watch(() => form.type, (next, prev) => {
+  if (next === 'usd_wealth') {
+    if (prev !== 'usd_wealth') lastCustomCurrency = form.currency;
+    form.currency = 'USD';
+  } else if (prev === 'usd_wealth') {
+    form.currency = lastCustomCurrency;
+  }
+});
+watch(() => form.currency, (next) => {
+  if (form.type !== 'usd_wealth') lastCustomCurrency = next;
+});
 const fund = computed(() => instrument.value?.fund);
 const priceEdited = ref(false);
 const methodEdited = ref(false);
@@ -87,17 +121,54 @@ const unitPrice = computed({
   get: () => published.value?.unitPrice ?? form.initialUnitPrice,
   set: (value: string) => { priceEdited.value = true; form.initialUnitPrice = value; },
 });
+const hasInitialValuation = computed(() =>
+  unitsMode.value ? !!unitPrice.value.trim() : !!form.initialValuation.trim(),
+);
+const separateRate = computed(() =>
+  principalUsesFx.value && form.firstBoughtOn < auth.today && hasInitialValuation.value,
+);
+const effectiveValuationRate = computed(() => {
+  if (!isForeign.value) return '';
+  if (principalInBase.value) return valuationRate.value;
+  return separateRate.value && valuationRate.value ? valuationRate.value : usdCnyRate.value;
+});
+const ratesValid = computed(() => {
+  if (!isForeign.value) return true;
+  if (principalInBase.value) return !hasInitialValuation.value || isUsdCnyRate(valuationRate.value);
+  return isUsdCnyRate(usdCnyRate.value) &&
+    (!separateRate.value || !valuationRate.value || isUsdCnyRate(valuationRate.value));
+});
+const canSave = computed(() => ratesValid.value && funding.value?.canSave && !instrument.value?.pending);
 // Never reinterpret an amount already typed in a different currency.
-let alternateAmount = '';
-let alternateValue = '';
-watch(usd, () => {
-  [form.initialAmount, alternateAmount] = [alternateAmount, form.initialAmount];
-  [form.initialValuation, alternateValue] = [alternateValue, form.initialValuation];
+const amountDrafts = new Map<CurrencyCode, string>();
+watch(initialAmountCurrency, (next, prev) => {
+  if (next === prev) return;
+  amountDrafts.set(prev, form.initialAmount);
+  form.initialAmount = amountDrafts.get(next) ?? '';
   resetErrors();
 });
-const marketValue = computed(() =>
-  unitValueCents(form.initialQuantity.trim(), unitPrice.value.trim(), currencyCode.value),
+const valuationDrafts = new Map<CurrencyCode, string>();
+const priceDrafts = new Map<CurrencyCode, string>();
+watch(() => form.currency, (next, prev) => {
+  if (next === prev) return;
+  valuationDrafts.set(prev, form.initialValuation);
+  priceDrafts.set(prev, form.initialUnitPrice);
+  form.initialValuation = valuationDrafts.get(next) ?? '';
+  form.initialUnitPrice = priceDrafts.get(next) ?? '';
+  if (next === currencyCode.value) {
+    usdCnyRate.value = '';
+    valuationRate.value = '';
+  }
+  resetErrors();
+});
+const foreignMarketValue = computed(() =>
+  unitValueCents(form.initialQuantity.trim(), unitPrice.value.trim(), form.currency),
 );
+const convertedMarketValue = computed(() => {
+  if (foreignMarketValue.value === null) return null;
+  if (!isForeign.value) return foreignMarketValue.value;
+  return convertForeignCents(foreignMarketValue.value, effectiveValuationRate.value, currencyCode.value);
+});
 const ownerName = computed(() => dict.activeMembers.find(member => member.id === form.ownerUserId)?.nickname ?? '');
 
 function fieldError(key: string) {
@@ -141,19 +212,24 @@ onMounted(async () => {
 async function handleSubmit() {
   if (submitting.value || loading.value || !canSave.value || !funding.value) return;
   resetErrors();
-  const byUnit = !usd.value && unitsMode.value;
+  const byUnit = unitsMode.value;
   const draft = {
     ...form,
     ...funding.value.payload,
     name: form.name.trim(),
     symbol: form.symbol.trim(),
     exchange: form.exchange.trim(),
+    currency: form.currency,
+    initialAmountCurrency: isForeign.value ? initialAmountCurrency.value : undefined,
+    maturityOn: (form.maturityOn ?? '').trim(),
     initialValuation: byUnit ? '' : form.initialValuation.trim(),
     initialQuantity: byUnit ? form.initialQuantity.trim() : '',
     initialUnitPrice: byUnit ? unitPrice.value.trim() : '',
-    initialValuationOn: byUnit ? published.value?.date : undefined,
-    usdCnyRate: usd.value ? usdCnyRate.value.trim() : undefined,
-    valuationUsdCnyRate: separateRate.value ? valuationRate.value.trim() || undefined : undefined,
+    initialValuationOn: !isForeign.value && byUnit ? published.value?.date : undefined,
+    usdCnyRate: principalUsesFx.value ? usdCnyRate.value.trim() : undefined,
+    valuationUsdCnyRate: isForeign.value && hasInitialValuation.value
+      ? (principalInBase.value ? valuationRate.value.trim() : (separateRate.value ? valuationRate.value.trim() || undefined : undefined))
+      : undefined,
     note: form.note.trim(),
   };
   errors.value = validateHoldingDraft(draft, {
@@ -172,7 +248,7 @@ async function handleSubmit() {
     const result = await createHolding({
       ...draft,
       id: mutationId,
-      maturityOn: form.type === 'fixed' ? form.maturityOn : undefined,
+      maturityOn: draft.maturityOn || undefined,
       initialValuation: draft.initialValuation || undefined,
       initialQuantity: draft.initialQuantity || undefined,
       initialUnitPrice: draft.initialUnitPrice || undefined,
@@ -207,6 +283,27 @@ async function handleSubmit() {
         <el-form-item :label="t('holdingCreate.typeLabel')">
           <HoldingTypeSelect v-model="form.type" />
         </el-form-item>
+        <el-form-item :label="t('usd.currencyLabel')" :error="fieldError('currency')">
+          <el-select
+            v-model="form.currency"
+            filterable
+            :disabled="currencyLocked"
+            :aria-label="t('usd.currencyLabel')"
+          >
+            <el-option
+              v-for="item in currencyOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <span v-if="currencyLocked || isForeign" class="field-hint">
+            {{ currencyLocked ? t('usd.currencyLockedHint') : t('usd.currencyHint') }}
+          </span>
+        </el-form-item>
+      </div>
+
+      <div class="form-grid form-grid-2">
         <el-form-item :label="t('holdingCreate.instLabel')" required :error="fieldError('institution')">
           <el-select v-model="form.institutionId" :placeholder="t('holdingCreate.instPlaceholder')">
             <el-option
@@ -217,13 +314,24 @@ async function handleSubmit() {
             />
           </el-select>
         </el-form-item>
+        <el-form-item :label="t('holdingCreate.ownerLabel')" required :error="fieldError('owner')">
+          <el-select v-model="form.ownerUserId" :placeholder="t('holdingCreate.ownerPlaceholder')">
+            <el-option
+              v-for="member in dict.activeMembers"
+              :key="member.id"
+              :label="demoAwareLabel(member.nickname)"
+              :value="member.id"
+              :disabled="!auth.isAdmin && member.id !== auth.user?.id"
+            />
+          </el-select>
+        </el-form-item>
       </div>
 
       <el-form-item :label="t('holdingCreate.nameLabel')" required :error="fieldError('name')">
         <el-input
           v-model="form.name"
           :maxlength="MAX_HOLDING_NAME_LENGTH"
-          :placeholder="t(instrument?.canPreview ? 'quotes.autoName' : usd ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
+          :placeholder="t(instrument?.canPreview ? 'quotes.autoName' : form.type === 'usd_wealth' ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
           show-word-limit
           clearable
         />
@@ -235,6 +343,7 @@ async function handleSubmit() {
         v-model:symbol="form.symbol"
         v-model:exchange="form.exchange"
         :type="form.type"
+        :currency="form.currency"
         :has-units="unitsMode && !!form.initialQuantity.trim()"
       />
 
@@ -254,51 +363,66 @@ async function handleSubmit() {
           />
         </el-form-item>
 
-        <el-form-item :label="t('holdingCreate.ownerLabel')" required :error="fieldError('owner')">
-          <el-select v-model="form.ownerUserId" :placeholder="t('holdingCreate.ownerPlaceholder')">
-            <el-option
-              v-for="member in dict.activeMembers"
-              :key="member.id"
-              :label="demoAwareLabel(member.nickname)"
-              :value="member.id"
-              :disabled="!auth.isAdmin && member.id !== auth.user?.id"
-            />
-          </el-select>
+        <el-form-item
+          :label="t(form.type === 'fixed' ? 'holdingCreate.maturityLabel' : 'holdingDetail.optionalMaturityDate')"
+          :required="form.type === 'fixed'"
+          :error="fieldError('maturity-on')"
+        >
+          <el-date-picker
+            v-model="form.maturityOn"
+            type="date"
+            value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD"
+            :clearable="form.type !== 'fixed'"
+            :placeholder="t('holdingCreate.maturityPlaceholder')"
+          />
         </el-form-item>
       </div>
 
-      <el-form-item
-        v-if="form.type === 'fixed'"
-        :label="t('holdingCreate.maturityLabel')"
-        required
-        :error="fieldError('maturity-on')"
-      >
-        <el-date-picker
-          v-model="form.maturityOn"
-          type="date"
-          value-format="YYYY-MM-DD"
-          format="YYYY-MM-DD"
-          :placeholder="t('holdingCreate.maturityPlaceholder')"
+      <template v-if="isForeign">
+        <el-form-item :label="t('usd.principalCurrency')">
+          <el-segmented
+            v-model="principalInBase"
+            :options="principalCurrencyOptions"
+            :aria-label="t('usd.principalCurrency')"
+            style="width: 100%"
+            block
+          />
+          <span class="field-hint">
+            {{ t(principalInBase ? 'usd.principalBaseHint' : 'usd.principalForeignHint', { base: currencyCode }) }}
+          </span>
+        </el-form-item>
+        <UsdRateField
+          v-if="principalUsesFx"
+          v-model="usdCnyRate"
+          :from-currency="form.currency"
+          :past="form.firstBoughtOn < auth.today"
         />
-      </el-form-item>
-
-      <template v-if="usd">
-        <UsdRateField v-model="usdCnyRate" :past="form.firstBoughtOn < auth.today" />
         <UsdAmountField
+          v-if="principalUsesFx"
           v-model="form.initialAmount"
+          :currency="form.currency"
           :rate="usdCnyRate"
-          :label="t('holdingCreate.initialAmountLabel', { currency: 'USD' })"
+          :label="t('holdingCreate.initialAmountLabel', { currency: form.currency })"
           :error="fieldError('initial-amount')"
           required
         />
-        <UsdAmountField
-          v-model="form.initialValuation"
-          :rate="separateRate && valuationRate ? valuationRate : usdCnyRate"
-          :label="t('usd.amount')"
-          :placeholder="t('usd.amountHint')"
-          :error="fieldError('initial-valuation')"
-        />
-        <UsdRateField v-if="separateRate" v-model="valuationRate" optional />
+        <el-form-item
+          v-else
+          :label="t('holdingCreate.initialAmountLabel', { currency: currencyCode })"
+          required
+          :error="fieldError('initial-amount')"
+        >
+          <el-input
+            v-model="form.initialAmount"
+            :inputmode="amountInputMode"
+            :placeholder="amountPlaceholder"
+            class="mono"
+          >
+            <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
+          </el-input>
+        </el-form-item>
+        <ValuationMethod v-model="unitsMode" :type="form.type" @update:model-value="methodEdited = true" />
       </template>
       <div v-else class="form-grid form-grid-2">
         <el-form-item
@@ -327,7 +451,7 @@ async function handleSubmit() {
       >
         {{ t(form.type === 'gold' ? 'gold.unitPrompt' : 'quotes.unitPrompt') }}
       </el-button>
-      <template v-if="!usd && unitsMode">
+      <template v-if="unitsMode">
         <div class="form-grid form-grid-2">
           <el-form-item
             :label="unitLabel(form.type, fund ? 'quantity' : 'firstQuantity')"
@@ -342,7 +466,7 @@ async function handleSubmit() {
             />
           </el-form-item>
           <el-form-item
-            :label="unitLabel(form.type, 'unitPrice')"
+            :label="unitLabel(form.type, 'unitPrice', form.currency)"
             :error="fieldError('initial-unit-price')"
           >
             <el-input
@@ -351,20 +475,39 @@ async function handleSubmit() {
               :placeholder="t('position.precision')"
               class="mono"
             >
-              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
+              <template #prefix><span class="mono">{{ currencySymbolFor(form.currency) }}</span></template>
             </el-input>
           </el-form-item>
         </div>
         <div class="row-between price-preview" aria-live="polite">
           <span v-if="fund && fund.date < form.firstBoughtOn && !unitPrice" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
           <span v-else class="field-hint">{{ t('position.initialNote', { date: published?.date ?? auth.today }) }}</span>
-          <strong v-if="marketValue !== null" class="mono">
-            {{ t('position.preview') }} {{ formatMoney(marketValue) }}
+          <div v-if="isForeign && foreignMarketValue !== null" class="row-wrap foreign-unit-preview">
+            <span class="field-hint">
+              {{ t('usd.foreignUnitPreview', { currency: form.currency }) }}
+              <strong class="mono">{{ formatCurrency(foreignMarketValue, form.currency) }}</strong>
+            </span>
+            <span class="field-hint">
+              · {{ t('usd.baseConvertedPreview', { to: currencyCode }) }}
+              <strong class="mono">{{ convertedMarketValue == null ? '—' : formatMoney(convertedMarketValue) }}</strong>
+            </span>
+          </div>
+          <strong v-else-if="foreignMarketValue !== null" class="mono">
+            {{ t('position.preview') }} {{ formatMoney(foreignMarketValue) }}
           </strong>
         </div>
       </template>
+      <UsdAmountField
+        v-else-if="isForeign"
+        v-model="form.initialValuation"
+        :currency="form.currency"
+        :rate="effectiveValuationRate"
+        :label="t('usd.amount', { currency: form.currency })"
+        :placeholder="t(principalInBase ? 'usd.amountHintOptional' : 'usd.amountHint')"
+        :error="fieldError('initial-valuation')"
+      />
       <el-form-item
-        v-else-if="!usd"
+        v-else
         :label="t('holdingCreate.initialValLabel')"
         :error="fieldError('initial-valuation')"
       >
@@ -378,10 +521,26 @@ async function handleSubmit() {
         </el-input>
       </el-form-item>
 
+      <UsdRateField
+        v-if="isForeign && principalInBase"
+        v-model="valuationRate"
+        :from-currency="form.currency"
+        :label="t('usd.settlementRate', { from: form.currency, to: currencyCode })"
+        :optional="!hasInitialValuation"
+        auto-fetch
+      />
+      <UsdRateField
+        v-else-if="separateRate"
+        v-model="valuationRate"
+        :from-currency="form.currency"
+        optional
+      />
+
       <InvestmentFundingFields
         ref="funding"
         type="buy_initial"
-        :usd-cny-rate="usd ? usdCnyRate : undefined"
+        :usd-cny-rate="principalUsesFx ? usdCnyRate : undefined"
+        :input-currency="initialAmountCurrency"
         :amount="form.initialAmount"
         :date="form.firstBoughtOn"
         :owner-user-id="form.ownerUserId"
@@ -402,11 +561,16 @@ async function handleSubmit() {
         <span class="field-hint row-wrap">
           <CheckCircle2 :size="14" :stroke-width="1.75" color="var(--color-emerald)" />
           {{ t('holdingCreate.separateNote') }}
+          <template v-if="isForeign">
+            <el-tag size="small" type="success" effect="light" round class="mono">{{ form.currency }}</el-tag>
+            <span>{{ t('usd.foreignTagHint', { currency: form.currency, base: currencyCode }) }}</span>
+          </template>
         </span>
         <div class="row-wrap">
           <el-button @click="emit('cancel')">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSave">
             {{ t('holdingCreate.confirmAdd') }}
+            <span v-if="isForeign" class="btn-currency-pill mono">{{ form.currency }}</span>
           </el-button>
         </div>
       </footer>
@@ -421,6 +585,7 @@ async function handleSubmit() {
       >
         <CheckCircle2 :size="16" :stroke-width="2" style="margin-right: 4px" />
         {{ t('holdingCreate.confirmCreatePage') }}
+        <span v-if="isForeign" class="btn-currency-pill mono">{{ form.currency }}</span>
       </el-button>
     </el-form>
   </div>
@@ -446,11 +611,33 @@ async function handleSubmit() {
   margin: -0.45rem 0 1rem;
   color: var(--color-accent);
   flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
+.foreign-unit-preview strong {
+  color: var(--color-accent);
+  margin-left: 0.25rem;
+}
+
+.btn-currency-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .dialog-foot {
   border-top: 1px solid var(--color-divider);
   padding-top: 0.9rem;
   flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+}
+
+.dialog-foot > div.row-wrap {
+  margin-left: auto;
 }
 </style>

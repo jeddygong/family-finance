@@ -44,7 +44,7 @@ const auth = useAuthStore();
 const modals = useModalsStore();
 const { t } = useI18n();
 const {
-  formatMoney, formatSignedProfit, formatRate, currencySymbol,
+  currencyCode, formatMoney, formatSignedProfit, formatRate, currencySymbol,
 } = useMoney();
 
 const dict = useDictionaryStore();
@@ -374,6 +374,16 @@ function maskOrFormat(cents: number, signed = false): string {
             <div class="stack-xs">
               <div class="row-wrap">
                 <strong>{{ demoAwareLabel(item.name) }}</strong>
+                <el-tag
+                  v-if="item.currency !== currencyCode"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                  round
+                  class="mono"
+                >
+                  {{ item.currency }}
+                </el-tag>
                 <el-tag v-if="item.summary.isMaturingSoonOrOverdue" size="small" type="warning" effect="light" round>
                   {{ maturityBadgeText(item) }}
                 </el-tag>

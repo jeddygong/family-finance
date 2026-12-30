@@ -1,57 +1,85 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RefreshCw } from 'lucide-vue-next';
-import { isUsdCnyRate, MESSAGES } from '@family-finance/shared';
-import { fetchUsdCnyRate } from '../../api/holdings';
+import { isUsdCnyRate, MESSAGES, type CurrencyCode } from '@family-finance/shared';
+import { fetchFxRate } from '../../api/holdings';
 import { useI18n } from '../../i18n';
 import { localizeMessage } from '../../i18n/domain';
+import { useMoney } from '../../i18n/money';
 
-const props = defineProps<{ past?: boolean; saved?: boolean; optional?: boolean }>();
+const props = defineProps<{
+  fromCurrency?: CurrencyCode;
+  label?: string;
+  past?: boolean;
+  saved?: boolean;
+  optional?: boolean;
+  autoFetch?: boolean;
+}>();
 const rate = defineModel<string>({ required: true });
 const { t } = useI18n();
+const { currencyCode } = useMoney();
+const from = computed<CurrencyCode>(() => props.fromCurrency ?? 'USD');
+const to = currencyCode;
 const loading = ref(false);
 const failed = ref(false);
 const referenceDate = ref('');
 const original = props.saved ? rate.value : '';
+const shouldAutoFetch = computed(() => props.autoFetch || !props.optional);
 let edits = 0;
+let requestToken = 0;
 function onEdit() {
   edits++;
   referenceDate.value = '';
   failed.value = false;
 }
-async function refresh() {
-  if (loading.value) return;
+async function refresh(force = false) {
+  if (from.value === to.value) return;
+  if (loading.value && !force) return;
   const revision = edits;
+  const token = ++requestToken;
+  const target = from.value;
   loading.value = true;
   failed.value = false;
   try {
-    const quote = await fetchUsdCnyRate();
-    if (revision !== edits) return;
+    const quote = await fetchFxRate(target);
+    if (token !== requestToken || revision !== edits || from.value !== target) return;
     rate.value = quote.rate;
     referenceDate.value = quote.date;
   } catch {
-    if (revision === edits) failed.value = true;
+    if (token === requestToken && revision === edits && from.value === target) failed.value = true;
   } finally {
-    loading.value = false;
+    if (token === requestToken) loading.value = false;
   }
 }
-onMounted(() => {
-  if (!props.optional && !rate.value) void refresh();
+watch(from, (next, prev) => {
+  if (next === prev) return;
+  edits++;
+  referenceDate.value = '';
+  failed.value = false;
+  rate.value = '';
+  if (shouldAutoFetch.value) void refresh(true);
 });
-onBeforeUnmount(() => { edits++; });
+watch(() => props.optional, (next) => {
+  if (!next && !rate.value) void refresh();
+});
+onMounted(() => {
+  if (shouldAutoFetch.value && !rate.value) void refresh();
+});
+onBeforeUnmount(() => { edits++; requestToken++; });
 const invalid = computed(() => !!rate.value && !isUsdCnyRate(rate.value));
+const reusePurchaseHint = computed(() => props.optional && !props.autoFetch);
 const status = computed(() => {
   if (loading.value) return t('usd.loading');
   if (failed.value) return t('usd.unavailable');
   if (referenceDate.value) return t('usd.reference', { date: referenceDate.value });
   if (original && rate.value === original) return t('usd.saved');
-  return props.optional && !rate.value ? t('usd.sameRate') : t('usd.manual');
+  return reusePurchaseHint.value && !rate.value ? t('usd.sameRate') : t('usd.manual');
 });
 </script>
 
 <template>
   <el-form-item
-    :label="t(optional ? 'usd.valueRate' : 'usd.rate')"
+    :label="label || t(optional ? 'usd.valueRate' : 'usd.rate', { from, to })"
     :required="!optional"
     class="fx-rate"
     :error="invalid ? localizeMessage(MESSAGES.usdRateInvalid) : undefined"
@@ -61,19 +89,19 @@ const status = computed(() => {
         v-model="rate"
         class="mono"
         inputmode="decimal"
-        :placeholder="optional ? t('usd.sameRate') : '0.000000'"
+        :placeholder="reusePurchaseHint ? t('usd.sameRate') : '0.000000'"
         @input="onEdit"
       >
-        <template #prefix><span class="rate-prefix">1 USD =</span></template>
-        <template #suffix>CNY</template>
+        <template #prefix><span class="rate-prefix">1 {{ from }} =</span></template>
+        <template #suffix>{{ to }}</template>
       </el-input>
-      <el-button plain :loading="loading" :title="t('usd.refresh')" :aria-label="t('usd.refresh')" @click="refresh">
+      <el-button plain :loading="loading" :title="t('usd.refresh')" :aria-label="t('usd.refresh')" @click="refresh()">
         <RefreshCw v-if="!loading" :size="14" />
         <span>{{ t('usd.refresh') }}</span>
       </el-button>
     </div>
     <div v-if="!invalid" class="field-hint" role="status">
-      {{ status }}<template v-if="!failed && !loading && !optional"> · {{ t(past ? 'usd.pastHint' : 'usd.rateHint') }}</template>
+      {{ status }}<template v-if="!failed && !loading && !reusePurchaseHint"> · {{ t(past ? 'usd.pastHint' : 'usd.rateHint') }}</template>
     </div>
   </el-form-item>
 </template>

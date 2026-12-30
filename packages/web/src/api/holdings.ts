@@ -1,4 +1,5 @@
 import type {
+  CurrencyCode,
   DailyGainInput,
   HoldingComputedSummary,
   HoldingFundingDraft,
@@ -28,6 +29,7 @@ export interface EnrichedHolding {
   institutionId: string;
   institutionName: string;
   type: HoldingType;
+  currency: CurrencyCode;
   ownerUserId: string;
   ownerNickname: string;
   ownerStatus: MemberStatus;
@@ -143,6 +145,12 @@ export function fetchUsdCnyRate(): Promise<{ rate: string; date: string; source:
   return apiRequest('/api/holdings/usd-cny-rate');
 }
 
+export function fetchFxRate(
+  from: CurrencyCode,
+): Promise<{ from: CurrencyCode; to: CurrencyCode; rate: string; date: string; source: 'ECB' }> {
+  return apiRequest('/api/holdings/fx-rate?from=' + encodeURIComponent(from));
+}
+
 export function fetchHoldingPerformance(memberId?: string): Promise<{
   today: string;
   items: Array<{ holdingId: string; points: HoldingReturnPoint[] }>;
@@ -172,6 +180,8 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 }
 
 export function createHolding(payload: HoldingFundingDraft & {
+  currency?: CurrencyCode;
+  initialAmountCurrency?: CurrencyCode;
   valuationUsdCnyRate?: string;
   defaultAccountId?: string | null;
   id?: string;
@@ -212,8 +222,15 @@ export function updateHolding(
     institutionId?: string;
     type?: HoldingType;
     ownerUserId?: string;
+    firstBoughtOn?: string;
+    initialQuantity?: string | null;
     maturityOn?: string | null;
     note?: string;
+    eventEdits?: Array<{
+      id: string;
+      occurredOn?: string;
+      quantity?: string | null;
+    }>;
   },
 ): Promise<{ holding: EnrichedHolding; summary: HoldingComputedSummary }> {
   return apiRequest(`/api/holdings/${encodeURIComponent(id)}`, {

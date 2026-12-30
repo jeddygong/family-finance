@@ -1,27 +1,46 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { normalizeAmountText, toCents, usdToCnyCents, validateValuationAmount } from '@family-finance/shared';
+import {
+  convertForeignCents,
+  normalizeAmountText,
+  toCents,
+  validateValuationAmount,
+  type CurrencyCode,
+} from '@family-finance/shared';
 import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
 
-const props = defineProps<{ rate: string; label: string; placeholder?: string; error?: string; required?: boolean }>();
+const props = defineProps<{
+  currency?: CurrencyCode;
+  rate: string;
+  label: string;
+  placeholder?: string;
+  error?: string;
+  required?: boolean;
+}>();
 const amount = defineModel<string>({ required: true });
 const { t } = useI18n();
-const { formatMoney } = useMoney();
+const { currencyCode, currencySymbolFor, amountInputModeFor, amountPlaceholderFor, formatMoney } = useMoney();
+const sourceCurrency = computed<CurrencyCode>(() => props.currency ?? 'USD');
 const converted = computed(() => {
-  if (validateValuationAmount(amount.value, 'USD')) return null;
-  return usdToCnyCents(toCents(normalizeAmountText(amount.value)), props.rate);
+  if (validateValuationAmount(amount.value, sourceCurrency.value)) return null;
+  return convertForeignCents(toCents(normalizeAmountText(amount.value)), props.rate, currencyCode.value);
 });
 </script>
 
 <template>
   <el-form-item class="usd-field" :label="label" :error="error" :required="required">
     <div class="usd-pair">
-      <el-input v-model="amount" inputmode="decimal" class="mono" :placeholder="placeholder || '0.00'">
-        <template #prefix>$</template>
+      <el-input
+        v-model="amount"
+        :inputmode="amountInputModeFor(sourceCurrency)"
+        class="mono"
+        :placeholder="placeholder || amountPlaceholderFor(sourceCurrency)"
+      >
+        <template #prefix><span class="mono">{{ currencySymbolFor(sourceCurrency) }}</span></template>
       </el-input>
       <output aria-live="polite">
-        <span class="field-hint">{{ t('usd.equivalent') }}</span>
+        <span class="field-hint">{{ t('usd.equivalent', { to: currencyCode }) }}</span>
         <strong class="mono">{{ converted == null ? '—' : formatMoney(converted) }}</strong>
       </output>
     </div>

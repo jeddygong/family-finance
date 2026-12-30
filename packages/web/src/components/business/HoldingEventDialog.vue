@@ -5,12 +5,15 @@ import { useRouter } from 'vue-router';
 import {
   MESSAGES,
   centsToDecimalString,
+  convertForeignCents,
   formatISODate,
   isUsdCnyRate,
   replayHoldingEvents,
+  resolveHoldingCurrency,
   unitValueCents,
   validateEditHoldingEvent,
   validateNewHoldingEvent,
+  type CurrencyCode,
   type HoldingEventType,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
@@ -49,7 +52,15 @@ const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
 const { t } = useI18n();
-const { currencyCode, currencySymbol, amountInputMode, amountPlaceholder, formatMoney, formatUsd } = useMoney();
+const {
+  currencyCode,
+  currencySymbol,
+  currencySymbolFor,
+  amountInputMode,
+  amountPlaceholder,
+  formatMoney,
+  formatCurrency,
+} = useMoney();
 const choices: NewEventType[] = ['buy_more', 'valuation', 'dividend', 'redeem_part', 'redeem_all'];
 const loading = ref(!props.events);
 const loadFailed = ref(false);
@@ -63,13 +74,26 @@ const cashChoice = ref(props.editing?.accountId ?? null);
 const selected = ref(props.initialType);
 const type = computed(() => props.editing?.type ?? selected.value);
 const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
-const usd = computed(() => latestHolding.value.type === 'usd_wealth');
+const holdingCurrency = computed<CurrencyCode>(() =>
+  resolveHoldingCurrency(latestHolding.value, currencyCode.value),
+);
+const isForeign = computed(() => holdingCurrency.value !== currencyCode.value);
+const baseCurrencyInitial = computed(() =>
+  isForeign.value &&
+  props.editing?.type === 'buy_initial' &&
+  props.editing.usdAmountCents == null &&
+  props.editing.usdCnyRate == null,
+);
+const needsFx = computed(() => isForeign.value && !baseCurrencyInitial.value);
+const entryCurrency = computed<CurrencyCode>(() =>
+  needsFx.value ? holdingCurrency.value : currencyCode.value,
+);
 const usdCnyRate = ref(props.editing?.usdCnyRate ?? '');
 const date = ref(props.editing?.occurredOn ?? auth.today);
-const canSettle = computed(() => (!usd.value || isUsdCnyRate(usdCnyRate.value)) &&
+const canSettle = computed(() => (!needsFx.value || isUsdCnyRate(usdCnyRate.value)) &&
   (type.value === 'valuation' || funding.value?.canSave));
 const amount = ref(props.editing && props.editing.unitPrice == null
-  ? centsToDecimalString(props.editing.usdAmountCents ?? props.editing.amountCents, currencyCode.value)
+  ? centsToDecimalString(props.editing.usdAmountCents ?? props.editing.amountCents, entryCurrency.value)
   : '');
 const quantity = ref(props.editing?.quantity ?? '');
 const unitPrice = ref(props.editing?.unitPrice ?? '');
@@ -101,7 +125,7 @@ const priorQuantity = computed(() => {
     event.id !== props.editing?.id &&
     (event.occurredOn < date.value || (event.occurredOn === date.value && event.seq < seq)),
   );
-  return replayHoldingEvents(before, currencyCode.value).quantity;
+  return replayHoldingEvents(before, currencyCode.value, holdingCurrency.value).quantity;
 });
 const startTracking = computed(() => byUnit.value && priorQuantity.value == null);
 const needsQuantity = computed(() => {
@@ -119,7 +143,7 @@ const quantityLabel = computed(() => {
   return unitLabel(product, 'quantity');
 });
 const amountLabel = computed(() => {
-  const params = { currency: usd.value ? 'USD' : currencyCode.value };
+  const params = { currency: entryCurrency.value };
   switch (type.value) {
     case 'buy_initial': return t('holdingCreate.initialAmountLabel', params);
     case 'buy_more': return t('holdings.buyMoreAmountLabel', params);
@@ -128,9 +152,14 @@ const amountLabel = computed(() => {
     default: return t('investment.redemptionGross', params);
   }
 });
-const preview = computed(() => unitValueCents(
-  priorQuantity.value ?? quantity.value.trim(), unitPrice.value.trim(), currencyCode.value,
+const foreignPreview = computed(() => unitValueCents(
+  priorQuantity.value ?? quantity.value.trim(), unitPrice.value.trim(), holdingCurrency.value,
 ));
+const convertedPreview = computed(() => {
+  if (foreignPreview.value == null) return null;
+  if (!needsFx.value) return foreignPreview.value;
+  return convertForeignCents(foreignPreview.value, usdCnyRate.value, currencyCode.value);
+});
 const backdated = computed(() => records.value.some((item) =>
   item.id !== props.editing?.id && item.type === 'valuation' &&
   (item.occurredOn > date.value ||
@@ -192,7 +221,7 @@ async function save() {
   };
   const fields = {
     ...(type.value === 'valuation' ? {} : funding.value?.payload),
-    usdCnyRate: usd.value ? usdCnyRate.value.trim() : undefined,
+    usdCnyRate: needsFx.value ? usdCnyRate.value.trim() : undefined,
     occurredOn: date.value,
     amount: byUnit.value ? '' : amount.value.trim(),
     unitPrice: byUnit.value ? unitPrice.value.trim() : null,
@@ -250,19 +279,25 @@ async function save() {
     :close-on-click-modal="!submitting"
   >
     <template #header>
-      <h3 class="section-title event-title">
-        {{
-          quick
-            ? demoAwareLabel(latestHolding.name)
-            : editing
-              ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(type) })
-              : holdingEventLabel(type)
-        }}
-      </h3>
+      <div class="row-wrap">
+        <h3 class="section-title event-title">
+          {{
+            quick
+              ? demoAwareLabel(latestHolding.name)
+              : editing
+                ? t('holdingDetail.editEventTitle', { type: holdingEventLabel(type) })
+                : holdingEventLabel(type)
+          }}
+        </h3>
+        <el-tag v-if="isForeign" size="small" type="success" effect="plain" round class="mono">
+          {{ holdingCurrency }}
+        </el-tag>
+      </div>
       <p class="field-hint">
         {{ t('holdings.quickEventCurrent', { amount: formatMoney(latestHolding.summary.currentMarketCents) }) }}
         <template v-if="latestHolding.summary.usdMarketCents != null">
-          · {{ t('usd.balance') }} {{ formatUsd(latestHolding.summary.usdMarketCents) }}
+          · {{ t('usd.balance', { currency: holdingCurrency }) }}
+          {{ formatCurrency(latestHolding.summary.usdMarketCents, holdingCurrency) }}
         </template>
       </p>
     </template>
@@ -292,8 +327,14 @@ async function save() {
           />
         </el-form-item>
 
-        <UsdRateField v-if="usd" v-model="usdCnyRate" :saved="!!editing" :past="date < auth.today" />
-        <ValuationMethod v-else-if="type === 'valuation'" v-model="unitsMode" :type="latestHolding.type" />
+        <UsdRateField
+          v-if="needsFx"
+          v-model="usdCnyRate"
+          :from-currency="holdingCurrency"
+          :saved="!!editing"
+          :past="date < auth.today"
+        />
+        <ValuationMethod v-if="type === 'valuation'" v-model="unitsMode" :type="latestHolding.type" />
         <template v-if="!isDemo && !editing && startTracking && latestHolding.type === 'fund' &&
           latestHolding.market?.mode === 'missing_units' && latestHolding.market.provider === 'eastmoney'">
           <FundPreviewPanel ref="panel" :symbol="latestHolding.symbol" :exchange="latestHolding.exchange" />
@@ -314,17 +355,36 @@ async function save() {
         </el-form-item>
 
         <template v-if="byUnit">
-          <el-form-item :label="unitLabel(latestHolding.type, 'unitPrice')" required>
+          <el-form-item :label="unitLabel(latestHolding.type, 'unitPrice', holdingCurrency)" required>
             <el-input v-model="unitPrice" inputmode="decimal" class="mono" :placeholder="t('position.precision')" @input="appliedDate = ''">
-              <template #prefix><span class="mono">{{ currencySymbol }}</span></template>
+              <template #prefix><span class="mono">{{ currencySymbolFor(holdingCurrency) }}</span></template>
             </el-input>
           </el-form-item>
           <div class="row-between unit-summary" aria-live="polite">
-            <span class="field-hint">{{ t('position.preview') }}</span>
-            <strong class="mono">{{ preview == null ? '—' : formatMoney(preview) }}</strong>
+            <template v-if="needsFx">
+              <span class="field-hint">
+                {{ t('usd.foreignUnitPreview', { currency: holdingCurrency }) }}
+                <strong class="mono">{{ foreignPreview == null ? '—' : formatCurrency(foreignPreview, holdingCurrency) }}</strong>
+              </span>
+              <span class="field-hint">
+                {{ t('usd.baseConvertedPreview', { to: currencyCode }) }}
+                <strong class="mono">{{ convertedPreview == null ? '—' : formatMoney(convertedPreview) }}</strong>
+              </span>
+            </template>
+            <template v-else>
+              <span class="field-hint">{{ t('position.preview') }}</span>
+              <strong class="mono">{{ convertedPreview == null ? '—' : formatMoney(convertedPreview) }}</strong>
+            </template>
           </div>
         </template>
-        <UsdAmountField v-else-if="usd" v-model="amount" :label="amountLabel" :rate="usdCnyRate" required />
+        <UsdAmountField
+          v-else-if="needsFx"
+          v-model="amount"
+          :currency="holdingCurrency"
+          :label="amountLabel"
+          :rate="usdCnyRate"
+          required
+        />
         <el-form-item v-else :label="amountLabel" required>
           <el-input
             v-model="amount"
@@ -343,7 +403,8 @@ async function save() {
           v-model:cash-choice="cashChoice"
           :type="type"
           :amount="amount"
-          :usd-cny-rate="usd ? usdCnyRate : undefined"
+          :usd-cny-rate="needsFx ? usdCnyRate : undefined"
+          :input-currency="entryCurrency"
           :date="date"
           :owner-user-id="latestHolding.ownerUserId"
           :owner-name="latestHolding.ownerNickname"

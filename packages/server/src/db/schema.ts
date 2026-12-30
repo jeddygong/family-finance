@@ -244,6 +244,7 @@ export const holdings = sqliteTable(
       .notNull()
       .references(() => institutions.id),
     type: text('type').$type<HoldingType>().notNull(),
+    currency: text('currency').$type<CurrencyCode>().notNull().default('CNY'),
     symbol: text('symbol').notNull().default(''),
     exchange: text('exchange').notNull().default(''),
     ownerUserId: text('owner_user_id')

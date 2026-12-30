@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import AppDialog from '../../components/common/AppDialog.vue';
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import {
+  convertForeignCents,
   formatISODate,
   isIsoDate,
   normalizeAmountText,
+  resolveHoldingCurrency,
   toCents,
   unitValueCents,
-  usdToCnyCents,
   isUsdCnyRate,
   MESSAGES,
   validateValuationAmount,
+  type CurrencyCode,
   type HoldingReturnPoint,
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
@@ -29,7 +31,14 @@ const open = defineModel<boolean>({ required: true });
 const props = defineProps<{ holdings: EnrichedHolding[]; today: string; hidden?: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
 const { t } = useI18n();
-const { currencyCode, formatMoney, formatSignedProfit, amountInputMode, amountPlaceholder } = useMoney();
+const {
+  currencyCode,
+  formatMoney,
+  formatCurrency,
+  formatSignedProfit,
+  amountInputModeFor,
+  amountPlaceholderFor,
+} = useMoney();
 const ui = useUiStore();
 
 type Mode = 'amount' | 'unitPrice';
@@ -41,8 +50,15 @@ interface Draft {
 }
 const date = ref(props.today);
 const drafts = ref<Draft[]>([]);
-const usdCnyRate = ref('');
-const hasUsd = computed(() => drafts.value.some(item => item.holding.type === 'usd_wealth'));
+const ratesByCurrency = reactive<Partial<Record<CurrencyCode, string>>>({});
+const foreignCurrencies = computed<CurrencyCode[]>(() => {
+  const set = new Set<CurrencyCode>();
+  for (const item of drafts.value) {
+    const cur = resolveHoldingCurrency(item.holding, currencyCode.value);
+    if (cur !== currencyCode.value) set.add(cur);
+  }
+  return Array.from(set);
+});
 const saving = ref(false);
 const serverError = ref('');
 const history = shallowRef<Map<string, HoldingReturnPoint[]> | null>(null);
@@ -56,7 +72,9 @@ watch(open, (visible) => {
   session++;
   if (!visible) return;
   date.value = props.today;
-  usdCnyRate.value = '';
+  for (const key of Object.keys(ratesByCurrency) as CurrencyCode[]) {
+    delete ratesByCurrency[key];
+  }
   serverError.value = '';
   fetching.value = historyFailed.value = false;
   history.value = null;
@@ -104,7 +122,12 @@ function disableDate(value: Date) {
 const rows = computed(() => drafts.value.map((draft) => {
   const { holding, mode } = draft;
   const gold = holding.type === 'gold';
-  const priceLabel = t(gold ? 'gold.price' : 'batch.price');
+  const currency = resolveHoldingCurrency(holding, currencyCode.value);
+  const isForeign = currency !== currencyCode.value;
+  const rate = isForeign ? (ratesByCurrency[currency] ?? '') : '';
+  const basePriceLabel = t(gold ? 'gold.price' : 'batch.price');
+  const priceLabel = isForeign ? t('usd.batchPrice', { label: basePriceLabel, currency }) : basePriceLabel;
+  const marketLabel = isForeign ? t('usd.batch', { currency }) : t('batch.market');
   const beforeBuy = validDate.value && date.value < holding.firstBoughtOn;
   const quantity = backdated.value
     ? history.value?.get(holding.id)?.findLast((point) => point.date <= date.value)?.quantity
@@ -112,21 +135,33 @@ const rows = computed(() => drafts.value.map((draft) => {
   const input = draft[mode].trim();
   let error = '';
   let preview: number | null = null;
+  let foreignPreview: number | null = null;
   if (beforeBuy) {
     error = t('batch.beforeBuy', { date: holding.firstBoughtOn });
   } else if (mode === 'unitPrice' && !quantity && !fetching.value && !historyFailed.value) {
     error = t(gold ? 'gold.needQuantity' : 'batch.needQuantity');
   } else if (input && mode === 'unitPrice' && quantity) {
-    preview = unitValueCents(quantity, input, currencyCode.value);
-    if (preview === null) error = t(gold ? 'gold.invalidPrice' : 'batch.invalidPrice');
+    const computedCents = unitValueCents(quantity, input, currency);
+    if (computedCents === null) {
+      error = t(gold ? 'gold.invalidPrice' : 'batch.invalidPrice');
+    } else if (isForeign) {
+      foreignPreview = computedCents;
+      preview = convertForeignCents(computedCents, rate, currencyCode.value);
+      if (preview === null) {
+        error = localizeMessage(isUsdCnyRate(rate) ? MESSAGES.usdConversionRange : MESSAGES.usdRateInvalid);
+      }
+    } else {
+      preview = computedCents;
+    }
   } else if (input && mode === 'amount') {
-    error = localizeMessage(validateValuationAmount(input, currencyCode.value));
+    error = localizeMessage(validateValuationAmount(input, currency));
     if (!error) {
       const cents = toCents(normalizeAmountText(input));
-      if (holding.type === 'usd_wealth') {
-        preview = usdToCnyCents(cents, usdCnyRate.value);
+      if (isForeign) {
+        foreignPreview = cents;
+        preview = convertForeignCents(cents, rate, currencyCode.value);
         if (preview == null) {
-          error = localizeMessage(isUsdCnyRate(usdCnyRate.value) ? MESSAGES.usdConversionRange : MESSAGES.usdRateInvalid);
+          error = localizeMessage(isUsdCnyRate(rate) ? MESSAGES.usdConversionRange : MESSAGES.usdRateInvalid);
         }
       } else preview = cents;
     }
@@ -134,7 +169,22 @@ const rows = computed(() => drafts.value.map((draft) => {
   const change = preview !== null && !backdated.value
     ? preview - holding.summary.currentMarketCents
     : null;
-  return { holding, draft, input, quantity, priceLabel, error, preview, change, beforeBuy };
+  return {
+    holding,
+    draft,
+    currency,
+    isForeign,
+    rate,
+    input,
+    quantity,
+    priceLabel,
+    marketLabel,
+    error,
+    preview,
+    foreignPreview,
+    change,
+    beforeBuy,
+  };
 }));
 
 const entered = computed(() => rows.value.filter(({ input }) => input !== ''));
@@ -151,10 +201,10 @@ async function save() {
   try {
     await batchValuateHoldings({
       occurredOn: date.value,
-      items: batch.map(({ holding, draft, input }) => ({
+      items: batch.map(({ holding, draft, input, isForeign, rate }) => ({
         holdingId: holding.id,
         version: holding.version,
-        usdCnyRate: holding.type === 'usd_wealth' ? usdCnyRate.value.trim() : undefined,
+        usdCnyRate: isForeign ? rate.trim() : undefined,
         [draft.mode]: input,
       })),
     });
@@ -203,8 +253,15 @@ async function save() {
         />
       </div>
       <span class="field-hint">{{ t('batch.hint') }}</span>
-      <el-form v-if="hasUsd && open" label-position="top" :disabled="saving" @submit.prevent>
-        <UsdRateField v-model="usdCnyRate" :past="backdated" />
+      <el-form v-if="foreignCurrencies.length && open" label-position="top" :disabled="saving" @submit.prevent>
+        <UsdRateField
+          v-for="cur in foreignCurrencies"
+          :key="cur"
+          :model-value="ratesByCurrency[cur] ?? ''"
+          :from-currency="cur"
+          :past="backdated"
+          @update:model-value="ratesByCurrency[cur] = $event"
+        />
       </el-form>
       <div v-if="backdated && historyFailed" class="row-wrap" role="alert">
         {{ t('common.loadFailed') }}
@@ -214,7 +271,12 @@ async function save() {
         <div v-if="!rows.length" class="field-hint">{{ t('batch.empty') }}</div>
         <div v-for="row in rows" :key="row.holding.id" class="batch-row">
           <div class="identity stack-xs">
-            <strong>{{ demoAwareLabel(row.holding.name) }}</strong>
+            <div class="row-wrap">
+              <strong>{{ demoAwareLabel(row.holding.name) }}</strong>
+              <el-tag v-if="row.isForeign" size="small" type="success" effect="plain" round class="mono">
+                {{ row.currency }}
+              </el-tag>
+            </div>
             <span class="field-hint">
               {{ institutionLabel(row.holding.institutionName) }} · {{ demoAwareLabel(row.holding.ownerNickname) }}
               <template v-if="row.holding.symbol"> · {{ row.holding.symbol }}</template>
@@ -224,41 +286,48 @@ async function save() {
               <span class="mono">{{ hidden ? '••••' : formatMoney(row.holding.summary.currentMarketCents) }}</span>
             </span>
           </div>
-          <div class="mode stack-xs">
-            <el-select
-              v-if="row.holding.summary.quantity"
-              v-model="row.draft.mode"
-              :aria-label="t('batch.mode', { name: row.holding.name })"
-              :disabled="saving"
-              @change="serverError = ''"
-            >
-              <el-option :label="t('batch.market')" value="amount" />
-              <el-option :label="row.priceLabel" value="unitPrice" :disabled="!row.quantity" />
-            </el-select>
-            <span v-else>{{ t(row.holding.type === 'usd_wealth' ? 'usd.batch' : 'batch.market') }}</span>
-            <span v-if="row.quantity && !hidden" class="field-hint mono">
-              {{ t(row.holding.type === 'gold' ? 'gold.batchQuantity' : 'batch.quantity', { units: row.quantity }) }}
-            </span>
-          </div>
-          <div class="stack-xs">
-            <el-input
-              v-model="row.draft[row.draft.mode]"
-              :aria-label="row.holding.name + ' · ' + (row.draft.mode === 'amount' ? t(row.holding.type === 'usd_wealth' ? 'usd.batch' : 'batch.market') : row.priceLabel)"
-              :inputmode="row.draft.mode === 'amount' ? amountInputMode : 'decimal'"
-              :placeholder="row.draft.mode === 'amount' ? amountPlaceholder : '0.0000'"
-              :disabled="saving || (row.beforeBuy && !row.input)"
-              clearable
-              @input="serverError = ''"
-            />
-            <span v-if="fetching && backdated && row.draft.mode === 'unitPrice'" class="field-hint">
-              {{ t('common.loading') }}
-            </span>
+          <div class="batch-inputs">
+            <div class="mode stack-xs">
+              <el-select
+                v-if="row.holding.summary.quantity"
+                v-model="row.draft.mode"
+                :aria-label="t('batch.mode', { name: row.holding.name })"
+                :disabled="saving"
+                @change="serverError = ''"
+              >
+                <el-option :label="row.marketLabel" value="amount" />
+                <el-option :label="row.priceLabel" value="unitPrice" :disabled="!row.quantity" />
+              </el-select>
+              <span v-else class="mode-text">
+                {{ row.marketLabel }}
+              </span>
+              <span v-if="row.quantity && !hidden" class="field-hint mono">
+                {{ t(row.holding.type === 'gold' ? 'gold.batchQuantity' : 'batch.quantity', { units: row.quantity }) }}
+              </span>
+            </div>
+            <div class="stack-xs">
+              <el-input
+                v-model="row.draft[row.draft.mode]"
+                :aria-label="row.holding.name + ' · ' + (row.draft.mode === 'amount' ? row.marketLabel : row.priceLabel)"
+                :inputmode="row.draft.mode === 'amount' ? amountInputModeFor(row.currency) : 'decimal'"
+                :placeholder="row.draft.mode === 'amount' ? amountPlaceholderFor(row.currency) : '0.0000'"
+                :disabled="saving || (row.beforeBuy && !row.input)"
+                clearable
+                @input="serverError = ''"
+              />
+              <span v-if="fetching && backdated && row.draft.mode === 'unitPrice'" class="field-hint">
+                {{ t('common.loading') }}
+              </span>
+            </div>
           </div>
           <div class="preview stack-xs">
             <span class="field-hint">{{ t('batch.preview') }}</span>
             <strong class="mono">
               {{ row.preview === null ? '—' : hidden ? '••••' : formatMoney(row.preview) }}
             </strong>
+            <span v-if="row.isForeign && row.foreignPreview !== null && !hidden" class="field-hint mono">
+              {{ formatCurrency(row.foreignPreview, row.currency) }}
+            </span>
             <span v-if="row.change !== null && !hidden" class="field-hint">
               {{ t('batch.change') }} <span class="mono">{{ formatSignedProfit(row.change) }}</span>
             </span>
@@ -301,13 +370,26 @@ async function save() {
 
 .batch-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(138px, 0.85fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1.85fr) minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem;
   padding: 0.9rem 0;
   border-top: 1px solid var(--color-divider);
   color: var(--color-ink);
   overflow-wrap: anywhere;
+}
+
+.batch-inputs {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.95fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.mode-text {
+  display: flex;
+  align-items: center;
+  min-height: var(--el-component-size, 32px);
 }
 
 .preview {
@@ -327,6 +409,10 @@ async function save() {
 
 @media (max-width: 700px) {
   .batch-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-inputs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

@@ -11,6 +11,7 @@ import {
   validateDeleteHoldingEvent,
   validateEditHoldingEvent,
   validateNewHoldingEvent,
+  validateResultingEventSequence,
   type HoldingEventRecord,
   type HoldingRecord,
 } from '../src/index';
@@ -243,6 +244,23 @@ describe('holding calculation engine and rules (Section 5.4–5.6 & TF10–TF12)
     expect(summary.daysUntilMaturity).toBe(18);
     expect(summary.isMaturingSoonOrOverdue).toBe(true);
     expect(summary.isValuationStale).toBe(true);
+
+    const maturingWealth: HoldingRecord = {
+      ...baseHolding,
+      type: 'bank_wealth',
+      firstBoughtOn: '2026-01-01',
+      maturityOn: '2026-11-10',
+    };
+    const wealthSummary = computeHoldingSummary(maturingWealth, events, '2026-10-28');
+    expect(wealthSummary.daysUntilMaturity).toBe(13);
+    expect(wealthSummary.isMaturingSoonOrOverdue).toBe(true);
+    expect(
+      validateResultingEventSequence(
+        { type: 'bank_wealth', firstBoughtOn: '2026-11-10', maturityOn: '2026-11-10' },
+        [makeEvent({ id: 'ev-1', type: 'buy_initial', occurredOn: '2026-11-10', amountCents: 10000, seq: 1 })],
+        '2026-11-15',
+      ),
+    ).toEqual([{ field: 'occurred-on', message: MESSAGES.initialDateMaturity }]);
 
     expect(
       canMemberEditHolding({

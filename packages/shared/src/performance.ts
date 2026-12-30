@@ -1,7 +1,7 @@
 import { DEFAULT_CURRENCY, MAX_CENTS, MESSAGES, type CurrencyCode } from './constants';
 import { addDays, daysBetween } from './date';
 import { currencyFractionDigits } from './money';
-import { usdToCnyCents } from './usd';
+import { convertForeignCents } from './usd';
 import type {
   FieldError,
   HoldingEventRecord,
@@ -54,6 +54,7 @@ export function sortHoldingEventsNewestFirst(
 export function replayHoldingEvents(
   events: readonly HoldingEventRecord[],
   currency: CurrencyCode = DEFAULT_CURRENCY,
+  holdingCurrency: CurrencyCode = currency,
 ) {
   const ordered = sortHoldingEvents(events);
   const points: HoldingReturnPoint[] = [];
@@ -81,6 +82,7 @@ export function replayHoldingEvents(
 
   for (let i = 0; i < ordered.length; i++) {
     const event = ordered[i]!;
+    let currentEvent = event;
     const { type, occurredOn: date, amountCents, feeCents = 0, reinvest = false } = event;
     const qtyText = event.quantity?.trim();
     const priceText = event.unitPrice?.trim();
@@ -147,11 +149,28 @@ export function replayHoldingEvents(
       let value = amountCents;
       if (priceText) {
         if (decimalUnits(priceText) === null) fail('unit-price', MESSAGES.invalidUnitPrice);
-        const computed = unitValueCents(quantity ?? '', priceText, currency);
-        if (computed === null) fail('unit-price', MESSAGES.valuationOverflow);
-        else value = computed;
-        // Never mutate a source event while previewing a backdated change.
-        ordered[i] = { ...event, amountCents: value };
+        if (event.usdCnyRate) {
+          const foreignValue = unitValueCents(quantity ?? '', priceText, holdingCurrency);
+          if (foreignValue === null) {
+            fail('unit-price', MESSAGES.valuationOverflow);
+          } else {
+            const converted = convertForeignCents(foreignValue, event.usdCnyRate, currency);
+            if (converted === null) {
+              fail('unit-price', MESSAGES.usdConversionRange);
+            } else {
+              value = converted;
+              currentEvent = { ...event, amountCents: value, usdAmountCents: foreignValue };
+              ordered[i] = currentEvent;
+            }
+          }
+        } else {
+          const computed = unitValueCents(quantity ?? '', priceText, currency);
+          if (computed === null) fail('unit-price', MESSAGES.valuationOverflow);
+          else value = computed;
+          // Never mutate a source event while previewing a backdated change.
+          currentEvent = { ...event, amountCents: value };
+          ordered[i] = currentEvent;
+        }
       }
       currentMarketCents = value;
       lastUnitPrice = priceText || null;
@@ -159,22 +178,35 @@ export function replayHoldingEvents(
       hasMark = true;
     }
 
-    // A partial sale removes dollars, not the yuan equivalent at the buy rate.
-    // Only the remaining position is marked to the event's recorded rate.
-    if (event.usdAmountCents != null && event.usdCnyRate) {
-      const usd = event.usdAmountCents;
-      let balance: number = usdMarketCents ?? 0;
-      if (type === 'buy_initial' || type === 'valuation') balance = usd;
-      else if (type === 'buy_more') balance += usd;
-      else if (type === 'redeem_part') balance -= usd;
-      else if (type === 'redeem_all') balance = 0;
-      else if (reinvest) balance += usd - (event.usdFeeCents ?? 0);
-      if (balance < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
-      const cny = usdToCnyCents(balance, event.usdCnyRate);
-      if (cny === null || balance > MAX_CENTS) fail('amount', MESSAGES.usdConversionRange);
-      usdMarketCents = balance;
-      lastUsdCnyRate = event.usdCnyRate;
-      currentMarketCents = cny ?? 0;
+    // A partial sale removes foreign currency, not the household equivalent at the buy rate.
+    // Only the remaining foreign balance is marked to the event's recorded rate.
+    const skipFailedUnitValuation = type === 'valuation' && Boolean(priceText) && currentEvent === event;
+    if (!skipFailedUnitValuation && currentEvent.usdAmountCents != null && currentEvent.usdCnyRate) {
+      const foreign = currentEvent.usdAmountCents;
+      if (type === 'buy_initial' || type === 'valuation' || type === 'redeem_all') {
+        const balance = type === 'redeem_all' ? 0 : foreign;
+        const converted = convertForeignCents(balance, currentEvent.usdCnyRate, currency);
+        if (converted === null || balance > MAX_CENTS) fail('amount', MESSAGES.usdConversionRange);
+        usdMarketCents = balance;
+        lastUsdCnyRate = currentEvent.usdCnyRate;
+        currentMarketCents = converted ?? 0;
+      } else if (usdMarketCents !== null) {
+        let balance: number = usdMarketCents;
+        if (type === 'buy_more') balance += foreign;
+        else if (type === 'redeem_part') balance -= foreign;
+        else if (reinvest) balance += foreign - (currentEvent.usdFeeCents ?? 0);
+        if (balance < 0) fail('amount', MESSAGES.holdingMutationNegativeMarket);
+        const converted = convertForeignCents(balance, currentEvent.usdCnyRate, currency);
+        if (converted === null || balance > MAX_CENTS) fail('amount', MESSAGES.usdConversionRange);
+        usdMarketCents = balance;
+        lastUsdCnyRate = currentEvent.usdCnyRate;
+        currentMarketCents = converted ?? 0;
+      } else {
+        if (type === 'redeem_part' && currentMarketCents < 0) {
+          fail('amount', MESSAGES.holdingMutationNegativeMarket);
+        }
+        lastUsdCnyRate = currentEvent.usdCnyRate;
+      }
     }
 
     if (ordered[i + 1]?.occurredOn === date) continue;
@@ -212,8 +244,9 @@ export function replayHoldingEvents(
 export function computeHoldingReturns(
   events: readonly HoldingEventRecord[],
   currency: CurrencyCode = DEFAULT_CURRENCY,
+  holdingCurrency: CurrencyCode = currency,
 ): HoldingReturnPoint[] {
-  return replayHoldingEvents(events, currency).points;
+  return replayHoldingEvents(events, currency, holdingCurrency).points;
 }
 
 export type GainPeriod = 'day' | 'week' | 'month' | 'year';

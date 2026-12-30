@@ -198,7 +198,7 @@ export function sampleHoldings(today: string): Array<{
     });
     const initial = events[0]!;
     const holding = {
-      id, name, type, maturityOn, institutionId: institution.id, institutionName: institution.name,
+      id, name, type, currency: family.currency, maturityOn, institutionId: institution.id, institutionName: institution.name,
       symbol: id === 'demo-index' ? 'DEMO' : '', exchange: '',
       defaultAccountId: id === 'demo-index' ? wallet.accountId : null,
       defaultAccountName: id === 'demo-index' ? wallet.accountName : null,

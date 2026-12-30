@@ -27,7 +27,7 @@ import {
 import { isIsoDate, isValidTimeZone, minRecordDate } from './date';
 import { currencyFractionDigits, normalizeAmountText, toCents } from './money';
 import { decimalUnits, unitValueCents } from './valuation';
-import { validateSettlement } from './usd';
+import { resolveHoldingCurrency, validateSettlement } from './usd';
 import type {
   CategoryRecord,
   FieldError,
@@ -196,8 +196,21 @@ export function validateHoldingDraft(
   },
 ): FieldError[] {
   const errors: FieldError[] = [];
+  const baseCurrency = context.currency ?? DEFAULT_CURRENCY;
+  const holdingCurrency = resolveHoldingCurrency(draft, baseCurrency);
+  const isForeign = holdingCurrency !== baseCurrency;
+  const initialCurrency = draft.initialAmountCurrency ?? holdingCurrency;
   const trimmedName = String(draft.name ?? '').trim();
-  if (draft.valuationUsdCnyRate !== undefined && (!draft.initialValuation?.trim() || draft.type !== 'usd_wealth')) {
+  const hasInitialValuation = Boolean(draft.initialValuation?.trim() || draft.initialUnitPrice?.trim());
+  if (draft.type === 'usd_wealth' && baseCurrency === 'USD') {
+    errors.push({ field: 'usdCnyRate', message: MESSAGES.usdCnyOnly });
+  } else if (draft.type === 'usd_wealth' && holdingCurrency !== 'USD') {
+    errors.push({ field: 'currency', message: MESSAGES.usdTypeLocked });
+  }
+  if (initialCurrency !== baseCurrency && initialCurrency !== holdingCurrency) {
+    errors.push({ field: 'initial-amount', message: MESSAGES.initialCurrencyInvalid });
+  }
+  if (draft.valuationUsdCnyRate !== undefined && (!hasInitialValuation || !isForeign)) {
     errors.push({ field: 'usdCnyRate', message: MESSAGES.usdRateUnexpected });
   }
   for (const field of ['symbol', 'exchange'] as const) {
@@ -209,7 +222,7 @@ export function validateHoldingDraft(
   const price = draft.initialUnitPrice?.trim();
   if (draft.initialValuationOn !== undefined) {
     const date = draft.initialValuationOn;
-    const message = !price || draft.type !== 'fund' || !isIsoDate(date) ? MESSAGES.valuationConflict
+    const message = !price || draft.type !== 'fund' || isForeign || !isIsoDate(date) ? MESSAGES.valuationConflict
       : date < draft.firstBoughtOn ? MESSAGES.holdingEventDateBeforeInitial
       : date > context.today ? MESSAGES.holdingEventDateFuture : '';
     if (message) errors.push({ field: 'initial-unit-price', message });
@@ -223,7 +236,7 @@ export function validateHoldingDraft(
       errors.push({ field: 'initial-unit-price', message: MESSAGES.valuationConflict });
     } else if (decimalUnits(price) === null) {
       errors.push({ field: 'initial-unit-price', message: MESSAGES.invalidUnitPrice });
-    } else if (units && decimalUnits(units) && unitValueCents(units, price, context.currency) === null) {
+    } else if (units && decimalUnits(units) && unitValueCents(units, price, holdingCurrency) === null) {
       errors.push({ field: 'initial-unit-price', message: MESSAGES.valuationOverflow });
     }
   }
@@ -245,11 +258,11 @@ export function validateHoldingDraft(
     errors.push({ field: 'defaultAccountId', message: MESSAGES.defaultAccountRequired });
   }
 
-  const amountError = validateAmount(draft.initialAmount, context.currency);
+  const amountError = validateAmount(draft.initialAmount, initialCurrency);
   if (amountError) {
     errors.push({ field: 'initial-amount', message: amountError });
   }
-  const feeError = validateInvestmentFee(draft.fee, context.currency);
+  const feeError = validateInvestmentFee(draft.fee, initialCurrency);
   if (feeError) errors.push({ field: 'fee', message: feeError });
   if (draft.reinvest) errors.push({ field: 'reinvest', message: MESSAGES.reinvestmentOnlyDividend });
 
@@ -258,19 +271,18 @@ export function validateHoldingDraft(
     errors.push({ field: 'first-bought-on', message: MESSAGES.holdingBuyDateFuture });
   }
 
-  if (draft.type === 'fixed') {
-    if (!draft.maturityOn.trim()) {
-      errors.push({ field: 'maturity-on', message: MESSAGES.holdingMaturityRequired });
-    } else if (
-      !isIsoDate(draft.maturityOn) ||
-      (isIsoDate(draft.firstBoughtOn) && draft.maturityOn <= draft.firstBoughtOn)
-    ) {
-      errors.push({ field: 'maturity-on', message: MESSAGES.holdingMaturityOrder });
-    }
+  const maturityOn = draft.maturityOn.trim();
+  if (draft.type === 'fixed' && !maturityOn) {
+    errors.push({ field: 'maturity-on', message: MESSAGES.holdingMaturityRequired });
+  } else if (
+    maturityOn &&
+    (!isIsoDate(maturityOn) || (isIsoDate(draft.firstBoughtOn) && maturityOn <= draft.firstBoughtOn))
+  ) {
+    errors.push({ field: 'maturity-on', message: MESSAGES.holdingMaturityOrder });
   }
 
   if (normalizeAmountText(draft.initialValuation) !== '') {
-    const valuationError = validateValuationAmount(draft.initialValuation, context.currency);
+    const valuationError = validateValuationAmount(draft.initialValuation, holdingCurrency);
     if (valuationError) {
       errors.push({ field: 'initial-valuation', message: valuationError });
     }
@@ -282,13 +294,20 @@ export function validateHoldingDraft(
   }
 
   if (!errors.length) {
-    const currency = context.currency ?? DEFAULT_CURRENCY;
-    errors.push(...validateSettlement(draft.type, currency, draft.usdCnyRate, {
-      amount: draft.initialAmount, fee: draft.fee, quantity: draft.initialQuantity, unitPrice: draft.initialUnitPrice,
+    errors.push(...validateSettlement(draft.type, baseCurrency, draft.usdCnyRate, {
+      amount: draft.initialAmount,
+      fee: draft.fee,
+      holdingCurrency,
+      entryCurrency: initialCurrency,
     }));
-    if (draft.initialValuation?.trim()) {
-      errors.push(...validateSettlement(draft.type, currency, draft.valuationUsdCnyRate ?? draft.usdCnyRate, {
+    if (hasInitialValuation) {
+      const valuationRate = draft.valuationUsdCnyRate ?? (initialCurrency === holdingCurrency ? draft.usdCnyRate : undefined);
+      errors.push(...validateSettlement(draft.type, baseCurrency, valuationRate, {
         amount: draft.initialValuation,
+        quantity: draft.initialQuantity,
+        unitPrice: draft.initialUnitPrice,
+        holdingCurrency,
+        entryCurrency: holdingCurrency,
       }));
     }
   }

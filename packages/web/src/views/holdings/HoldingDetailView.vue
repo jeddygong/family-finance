@@ -7,8 +7,14 @@ import {
   MAX_HOLDING_NAME_LENGTH,
   MESSAGES,
   computeHoldingReturns,
+  formatISODate,
   investmentCashDelta,
+  isIsoDate,
+  replayHoldingEvents,
+  resolveHoldingCurrency,
+  validateResultingEventSequence,
   validInstrumentField,
+  type CurrencyCode,
   type HoldingComputedSummary,
   type HoldingEventType,
   type HoldingType,
@@ -68,7 +74,7 @@ const modals = useModalsStore();
 const ui = useUiStore();
 const undo = useUndoStore();
 const { t } = useI18n();
-const { currencyCode, formatMoney, formatUsd, formatSignedProfit, formatRate } = useMoney();
+const { currencyCode, formatMoney, formatCurrency, formatSignedProfit, formatRate } = useMoney();
 
 const holdingId = String(route.params.id ?? '');
 const loading = ref(true);
@@ -76,6 +82,10 @@ const loadError = ref('');
 const holding = ref<EnrichedHolding | null>(null);
 const summary = ref<HoldingComputedSummary | null>(null);
 const events = ref<EnrichedHoldingEvent[]>([]);
+const holdingCurrency = computed<CurrencyCode>(() =>
+  holding.value ? resolveHoldingCurrency(holding.value, currencyCode.value) : currencyCode.value,
+);
+const isForeign = computed(() => holdingCurrency.value !== currencyCode.value);
 const hasLinkedAccounts = computed(() => events.value.some(event => event.accountId));
 const ownerLocked = computed(() => hasLinkedAccounts.value || (
   !!holding.value?.defaultAccountId && !auth.isAdmin && auth.user?.id !== holding.value.ownerUserId
@@ -93,6 +103,7 @@ const eventType = ref<Exclude<HoldingEventType, 'buy_initial'>>('buy_more');
 const points = computed(() => computeHoldingReturns(
   events.value.map((event) => ({ ...event, deletedAt: null })),
   currencyCode.value,
+  holdingCurrency.value,
 ));
 const pointsByDay = computed(() => new Map(points.value.map((point) => [point.date, point])));
 const todayPoint = computed(() => pointsByDay.value.get(auth.today));
@@ -125,6 +136,18 @@ const infoModalOpen = ref(false);
 const infoSubmitting = ref(false);
 const infoError = ref('');
 const infoConflict = ref(false);
+interface BuyMoreEditRow {
+  id: string;
+  occurredOn: string;
+  originalOccurredOn: string;
+  quantity: string;
+  originalQuantity: string;
+  seq: number;
+  amountCents: number;
+  usdAmountCents: number | null;
+  canEdit: boolean;
+  accountArchived: boolean;
+}
 const infoForm = reactive({
   name: '',
   symbol: '',
@@ -133,8 +156,116 @@ const infoForm = reactive({
   type: 'demand' as HoldingType,
   ownerUserId: '',
   defaultAccountId: null as string | null,
-  maturityOn: '',
+  firstBoughtOn: '',
+  maturityOn: '' as string | null,
+  initialQuantity: '',
+  anchorQuantity: '',
+  buyMoreEdits: [] as BuyMoreEditRow[],
   note: '',
+});
+
+const buyInitialEvent = computed(() => events.value.find((event) => event.type === 'buy_initial') ?? null);
+const anchorValuationEvent = computed(() =>
+  events.value.find((event) => event.type === 'valuation' && event.quantity != null) ?? null,
+);
+function isAfterAnchor(occurredOn: string, seq: number): boolean {
+  const anchor = anchorValuationEvent.value;
+  if (!anchor) return false;
+  return occurredOn > anchor.occurredOn || (occurredOn === anchor.occurredOn && seq > anchor.seq);
+}
+const hasOtherUnitEvents = computed(() =>
+  events.value.some((event) => event.type === 'redeem_part' || (event.type === 'dividend' && event.reinvest)),
+);
+const hasTrackedOtherUnitEvents = computed(() =>
+  events.value.some(
+    (event) =>
+      (event.type === 'redeem_part' || (event.type === 'dividend' && event.reinvest)) &&
+      (!anchorValuationEvent.value || isAfterAnchor(event.occurredOn, event.seq)),
+  ),
+);
+const hasUntrackedOtherUnitEvents = computed(() =>
+  events.value.some(
+    (event) => (event.type === 'redeem_part' || (event.type === 'dividend' && event.reinvest)) && event.quantity == null,
+  ),
+);
+const hasUnitPriceValuations = computed(() =>
+  events.value.some((event) => event.type === 'valuation' && event.unitPrice != null),
+);
+const buyInitialDateEditable = computed(() => !buyInitialEvent.value || buyInitialEvent.value.canEdit);
+const unitsEditMode = computed<'none' | 'single' | 'multi' | 'anchor' | 'via_events'>(() => {
+  if (anchorValuationEvent.value) return 'anchor';
+  if (hasUntrackedOtherUnitEvents.value) return 'via_events';
+  if (infoForm.buyMoreEdits.length === 0 && !hasOtherUnitEvents.value) return 'single';
+  return 'multi';
+});
+
+function showBuyMoreQuantity(row: BuyMoreEditRow): boolean {
+  if (unitsEditMode.value === 'multi') return true;
+  if (unitsEditMode.value === 'anchor') {
+    const date = (row.occurredOn ?? '').trim() || row.originalOccurredOn;
+    return isAfterAnchor(date, row.seq);
+  }
+  return false;
+}
+const hasPostAnchorUnitChanges = computed(
+  () => infoForm.buyMoreEdits.some(showBuyMoreQuantity) || hasTrackedOtherUnitEvents.value,
+);
+
+const infoCandidateEvents = computed(() => {
+  const buyMoreById = new Map(infoForm.buyMoreEdits.map((row) => [row.id, row]));
+  return events.value.map((event) => {
+    if (event.id === buyInitialEvent.value?.id) {
+      return {
+        ...event,
+        deletedAt: null,
+        occurredOn: (infoForm.firstBoughtOn ?? '').trim() || event.occurredOn,
+        quantity:
+          unitsEditMode.value === 'single' || unitsEditMode.value === 'multi'
+            ? (infoForm.initialQuantity ?? '').trim() || null
+            : event.quantity,
+      };
+    }
+    if (event.id === anchorValuationEvent.value?.id && unitsEditMode.value === 'anchor') {
+      return {
+        ...event,
+        deletedAt: null,
+        quantity: (infoForm.anchorQuantity ?? '').trim() || null,
+      };
+    }
+    const buyMore = buyMoreById.get(event.id);
+    if (buyMore) {
+      return {
+        ...event,
+        deletedAt: null,
+        occurredOn: (buyMore.occurredOn ?? '').trim() || event.occurredOn,
+        quantity: showBuyMoreQuantity(buyMore)
+          ? (buyMore.quantity ?? '').trim() || null
+          : unitsEditMode.value === 'anchor'
+            ? null
+            : event.quantity,
+      };
+    }
+    return { ...event, deletedAt: null };
+  });
+});
+
+const projectedReplay = computed(() =>
+  replayHoldingEvents(infoCandidateEvents.value, currencyCode.value, holdingCurrency.value),
+);
+const projectedQuantity = computed(() =>
+  projectedReplay.value.errors.length === 0 ? projectedReplay.value.quantity : null,
+);
+const hasProjectedUnits = computed(() =>
+  projectedReplay.value.errors.length === 0 ? projectedReplay.value.quantity != null : Boolean(summary.value?.quantity),
+);
+const singleQuantityLabel = computed(() => {
+  if (unitsEditMode.value === 'anchor' && anchorValuationEvent.value && hasPostAnchorUnitChanges.value) {
+    return t(
+      infoForm.type === 'gold' ? 'holdingDetail.anchorGoldLabel' : 'holdingDetail.anchorUnitsLabel',
+      { date: anchorValuationEvent.value.occurredOn },
+    );
+  }
+  return unitLabel(infoForm.type, summary.value?.status === 'settled' ? 'firstQuantity' : 'quantity');
 });
 
 function resetDefaultForOwner(ownerId: string) {
@@ -235,7 +366,34 @@ async function openEditInfoModal() {
   infoForm.type = holding.value.type;
   infoForm.ownerUserId = holding.value.ownerUserId;
   infoForm.defaultAccountId = holding.value.defaultAccountId ?? null;
+  infoForm.firstBoughtOn = holding.value.firstBoughtOn;
   infoForm.maturityOn = holding.value.maturityOn ?? '';
+  infoForm.initialQuantity = buyInitialEvent.value?.quantity ?? '';
+  infoForm.anchorQuantity = anchorValuationEvent.value?.quantity ?? '';
+  infoForm.buyMoreEdits = events.value
+    .filter((event) => event.type === 'buy_more')
+    .slice()
+    .sort((left, right) =>
+      left.occurredOn !== right.occurredOn
+        ? (left.occurredOn < right.occurredOn ? -1 : 1)
+        : left.seq !== right.seq
+          ? left.seq - right.seq
+          : left.createdAt !== right.createdAt
+            ? (left.createdAt < right.createdAt ? -1 : 1)
+            : (left.id < right.id ? -1 : 1),
+    )
+    .map((event) => ({
+      id: event.id,
+      occurredOn: event.occurredOn,
+      originalOccurredOn: event.occurredOn,
+      quantity: event.quantity ?? '',
+      originalQuantity: event.quantity ?? '',
+      seq: event.seq,
+      amountCents: event.amountCents,
+      usdAmountCents: event.usdAmountCents ?? null,
+      canEdit: event.canEdit,
+      accountArchived: Boolean(event.accountArchived),
+    }));
   infoForm.note = holding.value.note;
   infoError.value = '';
   infoConflict.value = false;
@@ -244,10 +402,79 @@ async function openEditInfoModal() {
 
 async function handleSaveInfo() {
   if (!holding.value) return;
+  if (!validInstrumentField(infoForm.symbol)) {
+    infoError.value = MESSAGES.invalidSymbol;
+    return;
+  }
   if (!validInstrumentField(infoForm.exchange)) {
     infoError.value = MESSAGES.invalidExchange;
     return;
   }
+  const firstBoughtOn = (infoForm.firstBoughtOn ?? '').trim();
+  if (!isIsoDate(firstBoughtOn) || firstBoughtOn > auth.today) {
+    infoError.value = MESSAGES.holdingBuyDateFuture;
+    return;
+  }
+  const maturityOn = (infoForm.maturityOn ?? '').trim() || null;
+  if (infoForm.type === 'fixed' && !maturityOn) {
+    infoError.value = MESSAGES.holdingMaturityRequired;
+    return;
+  }
+  if (maturityOn && (!isIsoDate(maturityOn) || maturityOn <= firstBoughtOn)) {
+    infoError.value = MESSAGES.holdingMaturityOrder;
+    return;
+  }
+
+  const firstBoughtChanged = buyInitialEvent.value != null && firstBoughtOn !== buyInitialEvent.value.occurredOn;
+  const initialQuantity = (infoForm.initialQuantity ?? '').trim() || null;
+  const initialQtyChanged =
+    (unitsEditMode.value === 'single' || unitsEditMode.value === 'multi') &&
+    buyInitialEvent.value != null &&
+    initialQuantity !== (buyInitialEvent.value.quantity ?? null);
+
+  const eventEdits: Array<{ id: string; occurredOn?: string; quantity?: string | null }> = [];
+  if (unitsEditMode.value === 'anchor' && anchorValuationEvent.value) {
+    const anchorQuantity = (infoForm.anchorQuantity ?? '').trim() || null;
+    if (anchorQuantity !== (anchorValuationEvent.value.quantity ?? null)) {
+      eventEdits.push({ id: anchorValuationEvent.value.id, quantity: anchorQuantity });
+    }
+  }
+  for (const row of infoForm.buyMoreEdits) {
+    const nextDate = (row.occurredOn ?? '').trim();
+    if (!isIsoDate(nextDate) || nextDate > auth.today) {
+      infoError.value = MESSAGES.holdingEventDateFuture;
+      return;
+    }
+    const dateChanged = nextDate !== row.originalOccurredOn;
+    const nextQuantity = showBuyMoreQuantity(row)
+      ? (row.quantity ?? '').trim() || null
+      : unitsEditMode.value === 'anchor'
+        ? null
+        : row.originalQuantity || null;
+    const qtyChanged = nextQuantity !== (row.originalQuantity || null);
+    if (dateChanged || qtyChanged) {
+      eventEdits.push({
+        id: row.id,
+        ...(dateChanged ? { occurredOn: nextDate } : {}),
+        ...(qtyChanged ? { quantity: nextQuantity } : {}),
+      });
+    }
+  }
+
+  if (firstBoughtChanged || initialQtyChanged || eventEdits.length > 0) {
+    const seqErrors = validateResultingEventSequence(
+      { type: infoForm.type, currency: holding.value.currency, firstBoughtOn, maturityOn },
+      infoCandidateEvents.value,
+      auth.today,
+      MESSAGES.holdingMutationNegativeMarket,
+      currencyCode.value,
+    );
+    if (seqErrors.length > 0) {
+      infoError.value = seqErrors[0]!.message;
+      return;
+    }
+  }
+
   infoError.value = '';
   infoConflict.value = false;
   infoSubmitting.value = true;
@@ -262,8 +489,11 @@ async function handleSaveInfo() {
       ownerUserId: infoForm.ownerUserId,
       ...(infoForm.defaultAccountId !== (holding.value.defaultAccountId ?? null)
         ? { defaultAccountId: infoForm.defaultAccountId } : {}),
-      maturityOn: infoForm.type === 'fixed' ? infoForm.maturityOn : null,
-      note: infoForm.note.trim(),
+      ...(firstBoughtChanged ? { firstBoughtOn } : {}),
+      ...(initialQtyChanged ? { initialQuantity } : {}),
+      maturityOn,
+      ...(eventEdits.length > 0 ? { eventEdits } : {}),
+      note: (infoForm.note ?? '').trim(),
     });
     infoModalOpen.value = false;
     ui.showToast(MESSAGES.savedToast, 'success');
@@ -271,7 +501,8 @@ async function handleSaveInfo() {
   } catch (error) {
     if (error instanceof ApiError) {
       if (error.status === 409) infoConflict.value = true;
-      infoError.value = error.status === 401 ? MESSAGES.sessionExpiredOnSave : error.message;
+      infoError.value =
+        error.status === 401 ? MESSAGES.sessionExpiredOnSave : (error.fieldErrors[0]?.message || error.message);
     } else {
       infoError.value = MESSAGES.networkSaveFailed;
     }
@@ -333,6 +564,16 @@ onMounted(() => {
           </p>
           <div class="row-wrap">
             <h1 class="page-title">{{ demoAwareLabel(holding.name) }}</h1>
+            <el-tag
+              v-if="isForeign"
+              size="small"
+              type="success"
+              effect="plain"
+              round
+              class="mono"
+            >
+              {{ holdingCurrency }}
+            </el-tag>
             <el-tag
               size="small"
               effect="light"
@@ -471,13 +712,23 @@ onMounted(() => {
             <dt>{{ t('investment.totalFees') }}</dt>
             <dd><AmountText :cents="summary.totalFeeCents" /></dd>
           </div>
-          <div>
-            <dt>{{ holding.type === 'usd_wealth' ? t('usd.balance') : unitLabel(holding.type, 'quantity') }}</dt>
-            <dd class="mono">{{ summary.usdMarketCents != null ? formatUsd(summary.usdMarketCents) : summary.quantity ?? '—' }}</dd>
+          <div v-if="isForeign">
+            <dt>{{ t('usd.balance', { currency: holdingCurrency }) }}</dt>
+            <dd class="mono">
+              {{ summary.usdMarketCents != null ? formatCurrency(summary.usdMarketCents, holdingCurrency) : '—' }}
+            </dd>
           </div>
-          <div>
-            <dt>{{ holding.type === 'usd_wealth' ? t('usd.lastRate') : unitLabel(holding.type, 'unitPrice') }}</dt>
-            <dd class="mono">{{ summary.lastUsdCnyRate ?? summary.lastUnitPrice ?? '—' }}</dd>
+          <div v-if="isForeign">
+            <dt>{{ t('usd.lastRate', { from: holdingCurrency, to: currencyCode }) }}</dt>
+            <dd class="mono">{{ summary.lastUsdCnyRate ?? '—' }}</dd>
+          </div>
+          <div v-if="!isForeign || summary.quantity != null || summary.lastUnitPrice != null">
+            <dt>{{ unitLabel(holding.type, 'quantity') }}</dt>
+            <dd class="mono">{{ summary.quantity ?? '—' }}</dd>
+          </div>
+          <div v-if="!isForeign || summary.quantity != null || summary.lastUnitPrice != null">
+            <dt>{{ unitLabel(holding.type, 'unitPrice', holdingCurrency) }}</dt>
+            <dd class="mono">{{ summary.lastUnitPrice ?? '—' }}</dd>
           </div>
           <div>
             <dt>{{ t('holdingDetail.owner') }}</dt>
@@ -533,7 +784,7 @@ onMounted(() => {
               <tr>
                 <th>{{ t('holdingDetail.colDate') }}</th>
                 <th>{{ t('holdingDetail.colEventType') }}</th>
-                <th>{{ holding.type === 'usd_wealth' ? t('usd.history') : unitLabel(holding.type, 'historyUnits') }}</th>
+                <th>{{ isForeign ? t('usd.history', { currency: holdingCurrency }) : unitLabel(holding.type, 'historyUnits') }}</th>
                 <th class="numeric">{{ t('holdingDetail.colAmount') }}</th>
                 <th class="numeric">{{ t('position.gainRate') }}</th>
                 <th v-if="holding.canEdit" class="numeric">{{ t('common.actions') }}</th>
@@ -574,23 +825,26 @@ onMounted(() => {
                     {{ t('investment.historical') }}
                   </span>
                 </td>
-                <td v-if="event.usdAmountCents != null" class="event-units">
-                  <strong class="mono">{{ formatUsd(event.usdAmountCents) }}</strong>
-                  <span class="field-hint mono">× {{ event.usdCnyRate }}</span>
-                  <span v-if="event.usdFeeCents" class="field-hint">
-                    {{ t('investment.feeShort') }} {{ formatUsd(event.usdFeeCents) }}
-                  </span>
-                </td>
-                <td v-else class="event-units" :class="{ blank: event.quantity == null && event.unitPrice == null }">
+                <td
+                  class="event-units"
+                  :class="{ blank: event.usdAmountCents == null && event.quantity == null && event.unitPrice == null }"
+                >
+                  <template v-if="event.usdAmountCents != null">
+                    <strong class="mono">{{ formatCurrency(event.usdAmountCents, holdingCurrency) }}</strong>
+                    <span v-if="event.usdCnyRate" class="field-hint mono">× {{ event.usdCnyRate }}</span>
+                    <span v-if="event.usdFeeCents" class="field-hint">
+                      {{ t('investment.feeShort') }} {{ formatCurrency(event.usdFeeCents, holdingCurrency) }}
+                    </span>
+                  </template>
                   <span v-if="event.quantity != null" class="field-hint">
                     {{ unitLabel(holding.type, 'units') }}
                     <strong class="mono">{{ event.type === 'redeem_part' ? '−' : '' }}{{ event.quantity }}</strong>
                   </span>
                   <span v-if="event.unitPrice != null" class="field-hint">
                     {{ unitLabel(holding.type, 'price') }}
-                    <strong class="mono">{{ event.unitPrice }}</strong>
+                    <strong class="mono">{{ isForeign ? `${event.unitPrice} ${holdingCurrency}` : event.unitPrice }}</strong>
                   </span>
-                  <span v-if="event.quantity == null && event.unitPrice == null">—</span>
+                  <span v-if="event.usdAmountCents == null && event.quantity == null && event.unitPrice == null">—</span>
                 </td>
                 <td class="event-amount numeric">
                   <AmountText :cents="event.amountCents" class="event-amt" />
@@ -666,13 +920,13 @@ onMounted(() => {
       :busy="infoSubmitting"
       v-model="infoModalOpen"
       :title="t('holdingDetail.editInfoTitle')"
-      width="500px"
+      width="min(560px, 95vw)"
       align-center
       destroy-on-close
       class="responsive-dialog holding-dialog"
     >
       <div class="stack-md">
-        <FieldErrors :summary="infoError" />
+        <FieldErrors :summary="infoError" :holding-type="infoForm.type" />
 
         <div v-if="infoConflict">
           <el-button
@@ -715,13 +969,152 @@ onMounted(() => {
           >
             {{ t('gold.changeType') }}
           </p>
+          <div v-if="holding && isForeign" class="row-wrap edit-currency-note">
+            <span class="field-hint">{{ t('usd.currencyLabel') }}</span>
+            <el-tag size="small" type="success" effect="plain" round class="mono">{{ holdingCurrency }}</el-tag>
+            <span class="field-hint">{{ localizeMessage(MESSAGES.usdTypeLocked) }}</span>
+          </div>
           <HoldingInstrumentFields
             v-model:symbol="infoForm.symbol"
             v-model:exchange="infoForm.exchange"
             :type="infoForm.type"
-            :has-units="!!summary?.quantity"
+            :currency="holding?.currency"
+            :has-units="hasProjectedUnits"
             :settled="summary?.status === 'settled'"
           />
+
+          <div class="form-grid form-grid-2">
+            <el-form-item :label="t('holdingDetail.firstBought')" required>
+              <el-date-picker
+                v-model="infoForm.firstBoughtOn"
+                type="date"
+                value-format="YYYY-MM-DD"
+                format="YYYY-MM-DD"
+                :clearable="false"
+                :disabled="!buyInitialDateEditable"
+                :disabled-date="(value: Date) => formatISODate(value) > auth.today"
+              />
+              <span v-if="!buyInitialDateEditable" class="field-hint">
+                {{ t(buyInitialEvent?.accountArchived ? 'investment.reopen' : 'investment.ownerOnly') }}
+              </span>
+            </el-form-item>
+
+            <el-form-item
+              :label="t(infoForm.type === 'fixed' ? 'holdingDetail.maturityDate' : 'holdingDetail.optionalMaturityDate')"
+              :required="infoForm.type === 'fixed'"
+            >
+              <el-date-picker
+                v-model="infoForm.maturityOn"
+                type="date"
+                value-format="YYYY-MM-DD"
+                format="YYYY-MM-DD"
+                :clearable="infoForm.type !== 'fixed'"
+                :placeholder="t('holdingCreate.maturityPlaceholder')"
+              />
+            </el-form-item>
+          </div>
+
+          <el-form-item v-if="unitsEditMode === 'single'" :label="singleQuantityLabel">
+            <el-input
+              v-model="infoForm.initialQuantity"
+              inputmode="decimal"
+              class="mono"
+              clearable
+              :placeholder="t('position.precision')"
+            />
+            <span v-if="hasUnitPriceValuations" class="field-hint">
+              {{ unitLabel(infoForm.type, 'changes') }}
+            </span>
+          </el-form-item>
+
+          <el-form-item v-else-if="unitsEditMode === 'multi'" :label="unitLabel(infoForm.type, 'firstQuantity')">
+            <el-input
+              v-model="infoForm.initialQuantity"
+              inputmode="decimal"
+              class="mono"
+              clearable
+              :placeholder="t('position.precision')"
+            />
+          </el-form-item>
+
+          <el-form-item
+            v-else-if="unitsEditMode === 'anchor' && anchorValuationEvent"
+            :label="singleQuantityLabel"
+            required
+          >
+            <el-input
+              v-model="infoForm.anchorQuantity"
+              inputmode="decimal"
+              class="mono"
+              :placeholder="t('position.precision')"
+            />
+            <span class="field-hint">
+              {{ t('holdingDetail.anchorUnitsHint', { date: anchorValuationEvent.occurredOn }) }}
+            </span>
+          </el-form-item>
+
+          <p v-else-if="unitsEditMode === 'via_events'" class="field-hint edit-units-note">
+            {{ t('holdingDetail.unitsViaEventsHint') }}
+          </p>
+
+          <div v-if="infoForm.buyMoreEdits.length > 0" class="buy-more-section stack-sm">
+            <span class="buy-more-heading">{{ t('holdingDetail.buyMoreSection') }}</span>
+            <div v-for="(row, index) in infoForm.buyMoreEdits" :key="row.id" class="buy-more-item stack-xs">
+              <div class="row-between">
+                <strong class="buy-more-title">
+                  {{
+                    infoForm.buyMoreEdits.length > 1
+                      ? t('holdingDetail.buyMoreIndex', { index: index + 1 })
+                      : holdingEventLabel('buy_more')
+                  }}
+                </strong>
+                <span class="mono field-hint">
+                  {{ row.usdAmountCents != null ? formatCurrency(row.usdAmountCents, holdingCurrency) : formatMoney(row.amountCents) }}
+                </span>
+              </div>
+              <div class="form-grid" :class="{ 'form-grid-2': showBuyMoreQuantity(row) }">
+                <el-form-item :label="t('holdingDetail.buyMoreDate')" required>
+                  <el-date-picker
+                    v-model="row.occurredOn"
+                    type="date"
+                    value-format="YYYY-MM-DD"
+                    format="YYYY-MM-DD"
+                    :clearable="false"
+                    :disabled="!row.canEdit"
+                    :disabled-date="(value: Date) => formatISODate(value) > auth.today"
+                  />
+                  <span v-if="!row.canEdit" class="field-hint">
+                    {{ t(row.accountArchived ? 'investment.reopen' : 'investment.ownerOnly') }}
+                  </span>
+                </el-form-item>
+                <el-form-item v-if="showBuyMoreQuantity(row)" :label="unitLabel(infoForm.type, 'unitsAdded')">
+                  <el-input
+                    v-model="row.quantity"
+                    inputmode="decimal"
+                    class="mono"
+                    clearable
+                    :placeholder="t('position.precision')"
+                  />
+                </el-form-item>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="(unitsEditMode === 'multi' || (unitsEditMode === 'anchor' && hasPostAnchorUnitChanges))"
+            class="stack-xs edit-units-preview"
+          >
+            <div class="row-between unit-summary">
+              <span class="field-hint">{{ unitLabel(infoForm.type, 'quantity') }}</span>
+              <strong class="mono">{{ projectedQuantity ?? '—' }}</strong>
+            </div>
+            <span v-if="hasTrackedOtherUnitEvents" class="field-hint">
+              {{ t('holdingDetail.otherUnitEventsHint') }}
+            </span>
+            <span v-else-if="hasUnitPriceValuations" class="field-hint">
+              {{ unitLabel(infoForm.type, 'changes') }}
+            </span>
+          </div>
 
           <el-form-item :label="t('holdingCreate.ownerLabel')" required>
             <el-select
@@ -751,19 +1144,6 @@ onMounted(() => {
             :owner-user-id="infoForm.ownerUserId"
             :holding="infoForm.ownerUserId === holding.ownerUserId ? holding : undefined"
           />
-
-          <el-form-item
-            v-if="infoForm.type === 'fixed'"
-            :label="t('holdingDetail.maturityDate')"
-            required
-          >
-            <el-date-picker
-              v-model="infoForm.maturityOn"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY-MM-DD"
-            />
-          </el-form-item>
 
           <el-form-item :label="t('holdingDetail.note')">
             <el-input v-model="infoForm.note" maxlength="50" clearable />
@@ -808,6 +1188,55 @@ onMounted(() => {
 
 .justify-end {
   justify-content: flex-end;
+}
+
+.edit-units-note {
+  margin: 0 0 1rem;
+  line-height: 1.5;
+}
+
+.edit-currency-note {
+  margin: -0.25rem 0 0.9rem;
+  align-items: center;
+}
+
+.buy-more-section {
+  margin-bottom: 1rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas);
+}
+
+.buy-more-heading {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.buy-more-item + .buy-more-item {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-divider);
+}
+
+.buy-more-title {
+  font-size: 13px;
+  color: var(--color-ink);
+}
+
+.buy-more-item :deep(.el-form-item) {
+  margin-bottom: 0;
+}
+
+.edit-units-preview {
+  margin-bottom: 1rem;
+}
+
+.unit-summary {
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-ink);
 }
 
 .quick-actions :deep(.el-button + .el-button) {

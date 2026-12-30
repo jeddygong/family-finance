@@ -1,10 +1,10 @@
 import {
   MESSAGES,
+  convertForeignCents,
   investmentCashDelta,
   isInvestmentAccount,
   normalizeAmountText,
   toCents,
-  usdToCnyCents,
   validateAmount,
   validateInvestmentFee,
   type AccountHistoryItem,
@@ -56,12 +56,20 @@ export function openingAfterDate(options: AccountOption[], date: string) {
   return options.map(item => item.openedOn).sort()[0]!;
 }
 
-export function fundingPreview(type: HoldingEventType, amount: string, fee: string, currency: CurrencyCode, usdCnyRate?: string) {
-  const feeError = validateInvestmentFee(fee, currency);
-  if (feeError || validateAmount(amount, currency)) return { feeError, cents: null };
+export function fundingPreview(
+  type: HoldingEventType,
+  amount: string,
+  fee: string,
+  currency: CurrencyCode,
+  usdCnyRate?: string,
+  inputCurrency?: CurrencyCode,
+) {
+  const entryCurrency = inputCurrency ?? (usdCnyRate !== undefined ? 'USD' : currency);
+  const feeError = validateInvestmentFee(fee, entryCurrency);
+  if (feeError || validateAmount(amount, entryCurrency)) return { feeError, cents: null };
   const convert = (value: string) => {
     const cents = toCents(normalizeAmountText(value));
-    return usdCnyRate === undefined ? cents : usdToCnyCents(cents, usdCnyRate);
+    return usdCnyRate === undefined ? cents : convertForeignCents(cents, usdCnyRate, currency);
   };
   const amountCents = convert(amount);
   const feeCents = convert(fee);

@@ -159,6 +159,20 @@
   border-top: 1px solid var(--color-divider);
 }
 
+.el-dialog.holding-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.holding-dialog > .el-dialog__body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
 @media (max-width: 640px) {
   .el-dialog.responsive-dialog {
     width: calc(100vw - 24px) !important;
@@ -167,17 +181,8 @@
 
   /* Keep the save action visible as the account fields wrap on narrow phones. */
   .el-dialog.holding-dialog {
-    display: flex;
-    flex-direction: column;
     max-height: calc(100vh - 24px);
     max-height: calc(100dvh - 24px);
-  }
-
-  .holding-dialog > .el-dialog__body {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    margin-inline: -4px;
-    padding-inline: 4px;
   }
 }
 

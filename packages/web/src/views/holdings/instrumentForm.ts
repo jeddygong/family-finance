@@ -11,6 +11,9 @@ export function instrumentHint(
 ) {
   const { type, symbol } = instrument;
   if (!supportsMarketQuotes(type)) return { text: '', suggestUnits: false };
+  if (instrument.currency && instrument.currency !== currency) {
+    return { text: t('usd.noMarketAuto'), suggestUnits: false };
+  }
   if (!config) return { text: t('quotes.sourceUnknown'), suggestUnits: false };
   if (type === 'gold' && config.globalProvider !== 'custom') {
     return { text: t('gold.manual'), suggestUnits: false };

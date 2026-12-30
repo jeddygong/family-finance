@@ -27,6 +27,12 @@ describe('investment funding forms', () => {
     expect(fundingPreview('buy_initial', '100', '', 'CNY').cents).toBe(10000);
   });
 
+  it('validates foreign principal/fee in the entry currency and converts to household precision', () => {
+    expect(fundingPreview('buy_initial', '100.50', '0.50', 'JPY', '160', 'EUR').cents).toBe(1616000);
+    expect(fundingPreview('buy_initial', '1000.5', '', 'CNY', '0.048', 'JPY').cents).toBeNull();
+    expect(fundingPreview('buy_initial', '1000', '10', 'CNY', '0.048', 'JPY').cents).toBe(4848);
+  });
+
   it('defaults only new positions to existing holdings and preserves the original mode on edit', () => {
     expect(initialFundingMode('buy_initial')).toBe('historical');
     for (const type of ['buy_more', 'dividend', 'redeem_part', 'redeem_all'] as const) {

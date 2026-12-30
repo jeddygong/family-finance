@@ -9,7 +9,7 @@ import { useDictionaryStore } from '../../stores/dictionary';
 import { isDemo } from '../../demo-mode';
 import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
-import { demoAwareLabel, holdingTypeLabel, institutionLabel, localizeMessage } from '../../i18n/domain';
+import { demoAwareLabel, holdingTypeLabel, institutionLabel, localizeMessage, unitLabel } from '../../i18n/domain';
 import AmountText from '../../components/common/AmountText.vue';
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
 import HoldingGain from './HoldingGain.vue';
@@ -26,7 +26,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const { t, isZh } = useI18n();
-const { currencyCode, formatUsd } = useMoney();
+const { currencyCode, formatCurrency } = useMoney();
 const dailyTarget = ref<EnrichedHolding | null>(null);
 const { allHoldings, activeItems, loading, loadError, hideAmounts, loadOverview } =
   useHoldingsOverview(() => eventModalOpen.value || !!dailyTarget.value || !!syncing.value);
@@ -117,6 +117,14 @@ function holdingPositionRatio(item: EnrichedHolding): number {
     100,
     Math.round((item.summary.currentMarketCents / totals.value.totalMarketCents) * 100),
   );
+}
+
+function formatHoldingQuantity(item: EnrichedHolding): string {
+  if (item.summary.quantity == null) return '—';
+  if (hideAmounts.value) return '••••';
+  return item.type === 'gold'
+    ? t('gold.batchQuantity', { units: item.summary.quantity })
+    : item.summary.quantity;
 }
 
 const gainColumns = computed(() => ([
@@ -218,9 +226,19 @@ const dailyHint = computed(() =>
                   <el-tag size="small" effect="light" round>
                     {{ holdingTypeLabel(row.type as HoldingType) }}
                   </el-tag>
+                  <el-tag
+                    v-if="row.currency !== currencyCode"
+                    size="small"
+                    type="success"
+                    effect="plain"
+                    round
+                    class="mono"
+                  >
+                    {{ row.currency }}
+                  </el-tag>
                 </span>
                 <span v-if="row.summary.usdMarketCents != null && !hideAmounts" class="table-sub mono">
-                  {{ formatUsd(row.summary.usdMarketCents) }} × {{ row.summary.lastUsdCnyRate }}
+                  {{ formatCurrency(row.summary.usdMarketCents, row.currency) }} × {{ row.summary.lastUsdCnyRate }}
                 </span>
                 <span v-if="row.symbol" class="table-sub mono">
                   {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
@@ -237,6 +255,13 @@ const dailyHint = computed(() =>
           </el-table-column>
           <el-table-column :label="t('positions.boughtOn')" min-width="86">
             <template #default="{ row }"><time class="mono table-sub">{{ row.firstBoughtOn }}</time></template>
+          </el-table-column>
+          <el-table-column :label="t('position.quantity')" align="right" :min-width="isZh ? 82 : 86">
+            <template #default="{ row }">
+              <span class="mono" :class="row.summary.quantity != null ? 'table-sub-amt' : 'table-sub'">
+                {{ formatHoldingQuantity(row as EnrichedHolding) }}
+              </span>
+            </template>
           </el-table-column>
           <el-table-column :label="t('holdings.colMarket')" align="right" :min-width="isZh ? 94 : 102">
             <template #default="{ row }">
@@ -370,6 +395,16 @@ const dailyHint = computed(() =>
                 <el-tag size="small" effect="light" round>
                   {{ holdingTypeLabel(item.type) }}
                 </el-tag>
+                <el-tag
+                  v-if="item.currency !== currencyCode"
+                  size="small"
+                  type="success"
+                  effect="plain"
+                  round
+                  class="mono"
+                >
+                  {{ item.currency }}
+                </el-tag>
               </RouterLink>
               <el-tag
                 v-if="item.summary.status === 'active'"
@@ -403,6 +438,9 @@ const dailyHint = computed(() =>
               </span>
               <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
               <span>{{ t('positions.boughtOn') }} · <time class="mono">{{ item.firstBoughtOn }}</time></span>
+              <span v-if="item.summary.quantity != null">
+                {{ unitLabel(item.type, 'quantity') }} · <span class="mono">{{ hideAmounts ? '••••' : item.summary.quantity }}</span>
+              </span>
               <span v-if="item.maturityOn && !alertsOnly" class="mono">
                 {{ t('holdings.dueOn', { date: item.maturityOn }) }}
               </span>
@@ -416,7 +454,7 @@ const dailyHint = computed(() =>
             />
 
             <div v-if="item.summary.usdMarketCents != null && !hideAmounts" class="field-hint mono">
-              {{ formatUsd(item.summary.usdMarketCents) }} × {{ item.summary.lastUsdCnyRate }}
+              {{ formatCurrency(item.summary.usdMarketCents, item.currency) }} × {{ item.summary.lastUsdCnyRate }}
             </div>
             <div class="mobile-amounts h5-metrics-strip">
               <div class="stack-xs">

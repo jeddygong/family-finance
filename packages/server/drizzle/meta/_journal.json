@@ -71,6 +71,13 @@
       "when": 1798530937036,
       "tag": "0009_usd_wealth",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798620000000,
+      "tag": "0010_holding_currency",
+      "breakpoints": true
     }
   ]
 }

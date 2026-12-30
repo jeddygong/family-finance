@@ -44,6 +44,27 @@ it('leaves other ledger currencies offline', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
+it('computes ECB cross-rates for arbitrary pairs on /api/holdings/fx-rate and rejects same or unlisted currencies', async () => {
+  const request = vi.fn(async () => new Response(xml));
+  vi.stubGlobal('fetch', request);
+  app = await createTestApp({ now: () => now });
+  const { member } = await setupAdminAndMember(app, { currency: 'CNY' });
+
+  const eurToCny = await member.get('/api/holdings/fx-rate?from=EUR');
+  expect(eurToCny.statusCode).toBe(200);
+  expect(eurToCny.headers['cache-control']).toBe('no-store');
+  expect(eurToCny.json()).toEqual({ from: 'EUR', to: 'CNY', rate: '7.135500', date: '2026-05-08', source: 'ECB' });
+
+  const jpyToCny = await member.get('/api/holdings/fx-rate?from=JPY');
+  expect(jpyToCny.statusCode).toBe(200);
+  expect(jpyToCny.json()).toEqual({ from: 'JPY', to: 'CNY', rate: '0.047491', date: '2026-05-08', source: 'ECB' });
+  expect(request).toHaveBeenCalledTimes(1);
+
+  expect((await member.get('/api/holdings/fx-rate?from=CNY')).statusCode).toBe(400);
+  expect((await member.get('/api/holdings/fx-rate?from=INVALID')).statusCode).toBe(400);
+  expect((await member.get('/api/holdings/fx-rate?from=TWD')).statusCode).toBe(503);
+});
+
 it('coalesces concurrent requests, expires saved quotes and backs off on failure', async () => {
   let clock = now;
   const request = vi.fn()

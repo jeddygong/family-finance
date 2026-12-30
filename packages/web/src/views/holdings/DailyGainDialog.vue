@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import AppDialog from '../../components/common/AppDialog.vue';
 import { computed, onMounted, ref, shallowRef } from 'vue';
-import { centsToDecimalString, dailyGainBasis, dailyGainPlan, MESSAGES } from '@family-finance/shared';
+import {
+  centsToDecimalString,
+  dailyGainBasis,
+  dailyGainPlan,
+  MESSAGES,
+  resolveHoldingCurrency,
+  type CurrencyCode,
+} from '@family-finance/shared';
 import { ApiError } from '../../api/client';
 import { fetchHoldingDetail, setDailyGain, type EnrichedHolding, type HoldingDetailResponse } from '../../api/holdings';
 import UsdRateField from '../../components/business/UsdRateField.vue';
@@ -15,7 +22,13 @@ const props = defineProps<{ holding: EnrichedHolding }>();
 const emit = defineEmits<{ close: []; saved: []; value: [] }>();
 const ui = useUiStore();
 const { t } = useI18n();
-const { currencyCode, formatMoney, formatUsd, amountPlaceholder } = useMoney();
+const {
+  currencyCode,
+  formatMoney,
+  formatCurrency,
+  amountInputModeFor,
+  amountPlaceholderFor,
+} = useMoney();
 const detail = shallowRef<HoldingDetailResponse>();
 const loading = ref(false);
 const saving = ref(false);
@@ -25,18 +38,26 @@ const gain = ref('');
 const previousValue = ref('');
 const previousRate = ref('');
 const rate = ref('');
-const usd = computed(() => props.holding.type === 'usd_wealth');
-const unit = computed(() => usd.value ? 'USD' : currencyCode.value);
+const holdingCurrency = computed<CurrencyCode>(() =>
+  resolveHoldingCurrency(detail.value?.holding ?? props.holding, currencyCode.value),
+);
+const isForeign = computed(() => holdingCurrency.value !== currencyCode.value);
+const unit = computed<CurrencyCode>(() => isForeign.value ? holdingCurrency.value : currencyCode.value);
 const basis = computed(() => detail.value && dailyGainBasis(
-  detail.value.events.map(e => ({ ...e, deletedAt: null })), detail.value.today, currencyCode.value,
+  detail.value.events.map(e => ({ ...e, deletedAt: null })),
+  detail.value.today,
+  currencyCode.value,
+  holdingCurrency.value,
 ));
 const input = computed(() => ({
   gain: gain.value,
   previousValue: basis.value?.hasClose ? undefined : previousValue.value,
-  previousRate: usd.value && !basis.value?.hasClose ? previousRate.value : undefined,
-  usdCnyRate: usd.value ? rate.value : undefined,
+  previousRate: isForeign.value && !basis.value?.hasClose ? previousRate.value : undefined,
+  usdCnyRate: isForeign.value ? rate.value : undefined,
 }));
-const preview = computed(() => basis.value && dailyGainPlan(basis.value, input.value, currencyCode.value, usd.value));
+const preview = computed(() =>
+  basis.value && dailyGainPlan(basis.value, input.value, currencyCode.value, holdingCurrency.value),
+);
 const validation = computed(() => {
   const reason = preview.value?.error;
   if (!reason || !gain.value.trim()) return '';
@@ -57,7 +78,7 @@ async function load() {
     detail.value = result;
     const { summary } = result;
     if (summary.dailyGainCents != null && basis.value) {
-      const cents = usd.value && summary.usdMarketCents != null && basis.value.previousUsdCents != null
+      const cents = isForeign.value && summary.usdMarketCents != null && basis.value.previousUsdCents != null
         ? summary.usdMarketCents + basis.value.usdCash - basis.value.previousUsdCents
         : summary.dailyGainCents;
       gain.value = centsToDecimalString(cents, unit.value);
@@ -99,7 +120,12 @@ onMounted(load);
   >
     <div class="stack-md">
       <div class="row-between">
-        <strong>{{ demoAwareLabel(holding.name) }}</strong>
+        <div class="row-wrap">
+          <strong>{{ demoAwareLabel(holding.name) }}</strong>
+          <el-tag v-if="isForeign" size="small" type="success" effect="plain" round class="mono">
+            {{ holdingCurrency }}
+          </el-tag>
+        </div>
         <span class="mono">{{ detail?.today }}</span>
       </div>
       <el-skeleton v-if="loading" :rows="3" animated />
@@ -109,14 +135,14 @@ onMounted(load);
         <el-form v-else label-position="top" @submit.prevent="save">
           <div v-if="basis.hasClose" class="row-between reference">
             <span>{{ t('positions.previous', { date: basis.yesterday }) }}</span>
-            <strong class="mono">{{ usd ? formatUsd(basis.previousUsdCents!) : formatMoney(basis.previousCents!) }}</strong>
+            <strong class="mono">{{ isForeign ? formatCurrency(basis.previousUsdCents!, holdingCurrency) : formatMoney(basis.previousCents!) }}</strong>
           </div>
           <template v-else>
             <p class="field-hint reference">{{ t('positions.missing') }}</p>
             <el-form-item required :label="t('positions.previous', { date: basis.yesterday }) + ' (' + unit + ')'">
-              <el-input v-model="previousValue" inputmode="decimal" :placeholder="amountPlaceholder" />
+              <el-input v-model="previousValue" :inputmode="amountInputModeFor(unit)" :placeholder="amountPlaceholderFor(unit)" />
             </el-form-item>
-            <el-form-item v-if="usd" required :label="t('positions.previousRate')">
+            <el-form-item v-if="isForeign" required :label="t('positions.previousRate', { from: holdingCurrency, to: currencyCode })">
               <el-input v-model="previousRate" inputmode="decimal" placeholder="0.000000" />
             </el-form-item>
           </template>
@@ -124,7 +150,7 @@ onMounted(load);
             <el-input v-model="gain" :placeholder="t('positions.placeholder')" class="mono" />
             <span class="field-hint">{{ t('positions.signed') }}</span>
           </el-form-item>
-          <UsdRateField v-if="usd" v-model="rate" :saved="!!rate" />
+          <UsdRateField v-if="isForeign" v-model="rate" :from-currency="holdingCurrency" :saved="!!rate" />
           <p v-if="validation" class="field-error-text" role="alert">{{ validation }}</p>
           <div v-if="preview && !preview.error && preview.marketCents != null" class="reference stack-xs" aria-live="polite">
             <div class="row-between">

@@ -181,7 +181,11 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
           today,
           items: portfolio(searchParams.get('memberId')).map(({ holding, events }) => ({
             holdingId: holding.id,
-            points: computeHoldingReturns(events.map((row) => ({ ...row, deletedAt: null })), family.currency),
+            points: computeHoldingReturns(
+              events.map((row) => ({ ...row, deletedAt: null })),
+              family.currency,
+              holding.currency,
+            ),
           })),
         };
     }

@@ -195,6 +195,7 @@ export function updateHoldingWithOptimisticLock(
     exchange: string;
     ownerUserId: string;
     defaultAccountId: string | null;
+    firstBoughtOn: string;
     maturityOn: string | null;
     note: string;
     updatedBy: string;
@@ -211,6 +212,7 @@ export function updateHoldingWithOptimisticLock(
       exchange: options.exchange,
       ownerUserId: options.ownerUserId,
       defaultAccountId: options.defaultAccountId,
+      firstBoughtOn: options.firstBoughtOn,
       maturityOn: options.maturityOn,
       note: options.note,
       updatedBy: options.updatedBy,
@@ -440,12 +442,14 @@ export function restoreHoldingEvent(
   eventId: string,
   amountCents: number,
   nowIso: string,
+  usdAmountCents?: number | null,
 ): HoldingEventRow | undefined {
   return executor
     .update(holdingEvents)
     .set({
       deletedAt: null,
       amountCents,
+      ...(usdAmountCents === undefined ? {} : { usdAmountCents }),
       updatedAt: nowIso,
       version: sql`${holdingEvents.version} + 1`,
     })

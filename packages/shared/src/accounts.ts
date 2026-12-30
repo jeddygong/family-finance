@@ -168,7 +168,7 @@ type WealthInput = {
   transactions: readonly LinkedTransaction[];
 } & ({
   holdings: readonly {
-    holding: Pick<HoldingRecord, 'ownerUserId'> & Partial<Pick<HoldingRecord, 'deletedAt'>>;
+    holding: Pick<HoldingRecord, 'ownerUserId'> & Partial<Pick<HoldingRecord, 'deletedAt' | 'type' | 'currency'>>;
     events: readonly HoldingEventRecord[];
   }[];
   investmentEvents?: never;
@@ -231,7 +231,8 @@ export function computeWealth({
       if (!event.deletedAt && event.accountId) change(event.accountId, event.occurredOn, investmentCashDelta(event));
     }
     let previous = 0;
-    for (const point of computeHoldingReturns(events, currency)) {
+    const holdingCurrency = holding.currency ?? (holding.type === 'usd_wealth' ? 'USD' : currency);
+    for (const point of computeHoldingReturns(events, currency, holdingCurrency)) {
       if (point.date > today) break;
       bucket(point.date).holdings += point.marketCents - previous;
       previous = point.marketCents;

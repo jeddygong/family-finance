@@ -2,7 +2,14 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { Info } from 'lucide-vue-next';
 import {
-  MESSAGES, marketRoute, supportsBuiltInPrices, supportsMarketQuotes, validInstrumentField, type HoldingType, type MarketCapabilities,
+  MESSAGES,
+  marketRoute,
+  supportsBuiltInPrices,
+  supportsMarketQuotes,
+  validInstrumentField,
+  type CurrencyCode,
+  type HoldingType,
+  type MarketCapabilities,
 } from '@family-finance/shared';
 import { fetchMarketCapabilities } from '../../api/market';
 import { isDemo } from '../../demo-mode';
@@ -13,11 +20,19 @@ import { useMoney } from '../../i18n/money';
 import { instrumentHint } from '../../views/holdings/instrumentForm';
 import ExchangePicker from './ExchangePicker.vue';
 
-const props = defineProps<{ type: HoldingType; hasUnits: boolean; settled?: boolean; lookupFund?: boolean }>();
+const props = defineProps<{
+  type: HoldingType;
+  currency?: CurrencyCode;
+  hasUnits: boolean;
+  settled?: boolean;
+  lookupFund?: boolean;
+}>();
 const symbol = defineModel<string>('symbol', { required: true });
 const exchange = defineModel<string>('exchange', { required: true });
 const { t } = useI18n();
 const { currencyCode } = useMoney();
+const effectiveCurrency = computed<CurrencyCode>(() => props.currency ?? currencyCode.value);
+const isForeign = computed(() => effectiveCurrency.value !== currencyCode.value);
 const source = ref<MarketCapabilities | null>();
 const builtIn = computed(() => supportsBuiltInPrices(props.type));
 const custom = computed(() => source.value?.globalProvider === 'custom');
@@ -26,10 +41,10 @@ const savedExchange = exchange.value;
 const legacyMarket = computed(() => props.type === initialType && !!savedExchange && !builtIn.value && !custom.value);
 const showExchange = computed(() => supportsMarketQuotes(props.type) && (builtIn.value || custom.value || legacyMarket.value));
 const example = computed(() => {
-  if (currencyCode.value === 'CNY' && builtIn.value) {
+  if (effectiveCurrency.value === 'CNY' && builtIn.value) {
     return props.type === 'fund' ? '000001' : props.type === 'stock' ? '600000' : '510300';
   }
-  if (currencyCode.value === 'USD' && props.type === 'stock') return 'AAPL';
+  if (effectiveCurrency.value === 'USD' && props.type === 'stock') return 'AAPL';
   return t('position.codePlaceholder');
 });
 
@@ -49,9 +64,14 @@ onMounted(async () => {
   }
 });
 const error = computed(() => validInstrumentField(exchange.value) ? '' : localizeMessage(MESSAGES.invalidExchange));
-const instrument = computed(() => ({ type: props.type, symbol: symbol.value.trim(), exchange: exchange.value.trim() }));
+const instrument = computed(() => ({
+  type: props.type,
+  symbol: symbol.value.trim(),
+  exchange: exchange.value.trim(),
+  currency: effectiveCurrency.value,
+}));
 const panel = ref<InstanceType<typeof FundPreviewPanel>>();
-const canPreview = computed(() => !isDemo && props.lookupFund && props.type === 'fund' &&
+const canPreview = computed(() => !isDemo && props.lookupFund && !isForeign.value && props.type === 'fund' &&
   currencyCode.value === 'CNY' && source.value?.chinaEnabled);
 const lookup = computed(() => canPreview.value && source.value &&
   marketRoute(source.value, instrument.value, currencyCode.value).provider === 'eastmoney');

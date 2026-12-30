@@ -168,7 +168,7 @@ describe('USD wealth products in a CNY ledger', () => {
       expect((await admin.post(holdings, { ...draft, usdCnyRate })).statusCode).toBe(400);
     }
     for (const invalid of [
-      { initialAmount: '20000000' }, { initialAmount: '1.001' }, { initialQuantity: '2' }, { initialUnitPrice: '3' },
+      { initialAmount: '20000000' }, { initialAmount: '1.001' }, { initialUnitPrice: '3' },
       { initialAmount: '0.01', usdCnyRate: '0.001', fee: '0' },
       { type: 'bank_wealth' }, { initialValuation: '20', valuationUsdCnyRate: '0' },
     ]) {
@@ -193,5 +193,175 @@ describe('USD wealth products in a CNY ledger', () => {
     const local = await create({ ...draft, type: 'bank_wealth', usdCnyRate: undefined });
     expect(local.summary.currentMarketCents).toBe(10000);
     expect((await account()).account.balanceCents).toBe(989900);
+  });
+
+  it('supports base-currency initial principal, foreign units × unit price, repricing and Edit Holding Info', async () => {
+    const { admin, draft, accountId, account, path, detail, create, today } = await setup('CNY');
+    const request = {
+      ...draft,
+      name: 'USD Yield Plan',
+      type: 'usd_wealth',
+      currency: 'USD',
+      initialAmount: '72000',
+      initialAmountCurrency: 'CNY',
+      usdCnyRate: undefined,
+      fee: '10',
+      funding: 'historical',
+      accountId: null,
+      defaultAccountId: accountId,
+      initialQuantity: '10000',
+      initialUnitPrice: '1.033349',
+      valuationUsdCnyRate: '6.672576',
+    };
+    const created = await create(request);
+    expect(created.holding.currency).toBe('USD');
+    expect(created.events).toMatchObject([
+      { type: 'valuation', unitPrice: '1.033349', usdAmountCents: 1033349, amountCents: 6895100, usdCnyRate: '6.672576' },
+      { type: 'buy_initial', quantity: '10000', amountCents: 7200000, feeCents: 1000, usdAmountCents: null, usdCnyRate: null },
+    ]);
+    expect(created.summary).toMatchObject({
+      totalBoughtCents: 7201000,
+      currentMarketCents: 6895100,
+      usdMarketCents: 1033349,
+      lastUsdCnyRate: '6.672576',
+      quantity: '10000',
+      lastUnitPrice: '1.033349',
+      cumulativeGainCents: -305900,
+    });
+    // Idempotent retry works, and changing rate conflicts
+    expect((await admin.post(holdings, request)).statusCode).toBe(200);
+    expect((await admin.post(holdings, { ...request, valuationUsdCnyRate: '6.7' })).statusCode).toBe(409);
+
+    // Editing base-currency buy_initial does not require an FX rate
+    const buyInitial = created.events.find((event: { type: string }) => event.type === 'buy_initial');
+    const editedInitial = await admin.patch(`${path}/events/${buyInitial.id}`, {
+      version: buyInitial.version,
+      amount: '71000',
+    });
+    expect(editedInitial.statusCode, editedInitial.body).toBe(200);
+    expect(editedInitial.json().event).toMatchObject({ amountCents: 7100000, usdAmountCents: null, usdCnyRate: null });
+
+    // Backdated buy_more with quantity reprices the later foreign unit-price valuation (both USD and CNY)
+    const topUp = await admin.post(`${path}/events`, {
+      type: 'buy_more',
+      occurredOn: '2026-04-25',
+      amount: '2000',
+      quantity: '2000',
+      usdCnyRate: '7.0',
+      funding: 'historical',
+    });
+    expect(topUp.statusCode, topUp.body).toBe(201);
+    // 12000 * 1.033349 = $12,400.19 -> * 6.672576 = ¥82,741.21
+    const afterTopUp = await detail();
+    expect(afterTopUp.summary).toMatchObject({
+      quantity: '12000',
+      usdMarketCents: 1240019,
+      currentMarketCents: 8274121,
+    });
+    expect(afterTopUp.events[0]).toMatchObject({
+      type: 'valuation',
+      usdAmountCents: 1240019,
+      amountCents: 8274121,
+    });
+
+    // Edit Holding Info updates initialQuantity & buy_more quantity and reprices foreign unit valuation
+    const editedInfo = await admin.patch(path, {
+      version: afterTopUp.holding.version,
+      initialQuantity: '11000',
+      eventEdits: [{ id: topUp.json().event.id, occurredOn: '2026-04-26', quantity: '1000' }],
+    });
+    expect(editedInfo.statusCode, editedInfo.body).toBe(200);
+    expect(editedInfo.json().summary).toMatchObject({ quantity: '12000', usdMarketCents: 1240019, currentMarketCents: 8274121 });
+
+    // Changing holding currency is rejected
+    expect((await admin.patch(path, { version: editedInfo.json().holding.version, currency: 'EUR' })).statusCode).toBe(400);
+    // Batch valuation by unitPrice on a foreign holding works with FX rate
+    const batch = await admin.post(`${holdings}/valuations`, {
+      occurredOn: today,
+      items: [{ holdingId: draft.id, version: editedInfo.json().holding.version, unitPrice: '1.05', usdCnyRate: '7.0' }],
+    });
+    expect(batch.statusCode, batch.body).toBe(200);
+    // 12000 * 1.05 = $12,600.00 -> * 7.0 = ¥88,200.00
+    expect((await detail()).summary).toMatchObject({ usdMarketCents: 1260000, currentMarketCents: 8820000 });
+    expect((await account()).items).toEqual([]);
+  });
+
+  it('supports arbitrary foreign currencies aggregated in household currency, including zero-decimal ledgers', async () => {
+    app = await createTestApp({ now: () => new Date('2026-05-10T04:00:00Z') });
+    const { admin, adminUser, institutions, today } = await setupAdminAndMember(app, {
+      currency: 'JPY',
+      institutionPreset: 'CN',
+    });
+    const bank = await admin.post('/api/accounts', {
+      ownerUserId: adminUser.id, type: 'bank', name: 'JPY Bank', openingAmount: '1000000', openedOn: '2026-04-01',
+    });
+    expect(bank.statusCode, bank.body).toBe(201);
+    const accountId = (await admin.get('/api/accounts')).json().items[0].id;
+
+    const eurFund = await admin.post(holdings, {
+      name: 'Euro Equity Fund',
+      type: 'fund',
+      currency: 'EUR',
+      institutionId: institutions[0]!.id,
+      firstBoughtOn: '2026-04-20',
+      initialAmount: '1000',
+      usdCnyRate: '165.5',
+      initialQuantity: '100',
+      initialUnitPrice: '10.5',
+      valuationUsdCnyRate: '166.0',
+      funding: 'historical',
+      defaultAccountId: accountId,
+    });
+    expect(eurFund.statusCode, eurFund.body).toBe(201);
+    // 1000 EUR * 165.5 = 165,500 JPY; 100 * 10.5 EUR = 1,050 EUR * 166 = 174,300 JPY
+    expect(eurFund.json().holding.currency).toBe('EUR');
+    expect(eurFund.json().summary).toMatchObject({
+      totalBoughtCents: 16550000,
+      currentMarketCents: 17430000,
+      usdMarketCents: 105000,
+      cumulativeGainCents: 880000,
+    });
+
+    const usdPlan = await admin.post(holdings, {
+      name: 'USD Deposit Plan',
+      type: 'usd_wealth',
+      institutionId: institutions[0]!.id,
+      firstBoughtOn: '2026-04-20',
+      initialAmount: '150000',
+      initialAmountCurrency: 'JPY',
+      initialValuation: '1020',
+      valuationUsdCnyRate: '151.0',
+      funding: 'historical',
+      defaultAccountId: accountId,
+    });
+    expect(usdPlan.statusCode, usdPlan.body).toBe(201);
+    // 1020 USD * 151.0 = 154,020 JPY
+    expect(usdPlan.json().holding.currency).toBe('USD');
+    expect(usdPlan.json().summary).toMatchObject({
+      totalBoughtCents: 15000000,
+      currentMarketCents: 15402000,
+      usdMarketCents: 102000,
+      cumulativeGainCents: 402000,
+    });
+
+    // Overview aggregates both EUR and USD holdings in household currency (JPY)
+    const overview = (await admin.get(holdings)).json();
+    expect(overview.totals).toEqual({
+      totalMarketCents: 17430000 + 15402000,
+      totalGainCents: 880000 + 402000,
+    });
+
+    // Batch valuation handles two different foreign currencies with separate rates
+    const batch = await admin.post(`${holdings}/valuations`, {
+      occurredOn: today,
+      items: [
+        { holdingId: eurFund.json().holding.id, version: eurFund.json().holding.version, unitPrice: '11', usdCnyRate: '167' },
+        { holdingId: usdPlan.json().holding.id, version: usdPlan.json().holding.version, amount: '1030', usdCnyRate: '152' },
+      ],
+    });
+    expect(batch.statusCode, batch.body).toBe(200);
+    const afterBatch = (await admin.get(holdings)).json();
+    // 100 * 11 * 167 = 183,700 JPY; 1030 * 152 = 156,560 JPY
+    expect(afterBatch.totals.totalMarketCents).toBe(18370000 + 15656000);
   });
 });
