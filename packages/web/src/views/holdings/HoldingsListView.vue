@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Plus,
+  RefreshCw,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
@@ -19,6 +20,7 @@ import {
 import { MESSAGES } from '@family-finance/shared';
 import type { EnrichedHolding, HoldingInstitutionGroup } from '../../api/holdings';
 import { useHoldingsOverview } from './useHoldingsOverview';
+import { canRefreshPrice, useMarketSync } from './useMarketSync';
 import PerformancePanel from './PerformancePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
@@ -55,7 +57,12 @@ const batchOpen = ref(false);
 const {
   activeItems, allHoldings, groups, settled, maturingOrOverdue, staleValuation, linkedMarket,
   loading, loadError, totals, hideAmounts, loadOverview,
-} = useHoldingsOverview(() => batchOpen.value, memberId);
+} = useHoldingsOverview(() => batchOpen.value || !!syncing.value, memberId);
+const { syncing, refreshPortfolio } = useMarketSync(loadOverview);
+const refreshCount = computed(() => activeItems.value.filter(canRefreshPrice).length);
+const refreshHint = computed(() => refreshCount.value
+  ? t('quotes.refreshScope', { count: refreshCount.value })
+  : t('quotes.noEligible'));
 const pricingMode = computed(() =>
   t(!linkedMarket.value ? 'holdings.liveCalc' : linkedMarket.value.autoSync ? 'market.daily' : 'quotes.market'),
 );
@@ -131,7 +138,7 @@ function maskOrFormat(cents: number, signed = false): string {
             <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
             {{ t('holdings.addHolding') }}
           </el-button>
-          <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
+          <el-button v-if="canBatch" plain type="primary" :disabled="!!syncing" @click="batchOpen = true">
             <ListChecks :size="16" class="btn-ico" />
             {{ t('batch.title') }}
           </el-button>
@@ -151,11 +158,24 @@ function maskOrFormat(cents: number, signed = false): string {
       </div>
     </header>
 
-    <MemberFilterBar
-      v-model="memberId"
-      :members="dict.members"
-      :label="t('holdingCreate.ownerLabel')"
-    />
+    <div class="portfolio-toolbar">
+      <MemberFilterBar
+        v-model="memberId"
+        :members="dict.members"
+        :label="t('holdingCreate.ownerLabel')"
+      />
+      <el-tooltip v-if="!isDemo" :content="refreshHint" :disabled="loading || !!syncing" placement="bottom-end">
+        <span class="refresh-control">
+          <el-button
+            type="primary" plain :icon="RefreshCw" :loading="!!syncing"
+            :disabled="loading || batchOpen || !refreshCount"
+            :aria-description="refreshHint" @click="refreshPortfolio(memberId)"
+          >
+            {{ t('quotes.refresh') }}
+          </el-button>
+        </span>
+      </el-tooltip>
+    </div>
 
     <!-- ==================== MOBILE H5 HERO ==================== -->
     <div class="mobile-only stack-md">
@@ -223,7 +243,7 @@ function maskOrFormat(cents: number, signed = false): string {
           <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
           {{ t('holdings.addHolding') }}
         </el-button>
-        <el-button v-if="canBatch" plain type="primary" round @click="batchOpen = true">
+        <el-button v-if="canBatch" plain type="primary" round :disabled="!!syncing" @click="batchOpen = true">
           <ListChecks :size="16" class="btn-ico" />
           {{ t('batch.title') }}
         </el-button>
@@ -487,6 +507,23 @@ function maskOrFormat(cents: number, signed = false): string {
 </template>
 
 <style scoped>
+.portfolio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.portfolio-toolbar .member-filter { min-width: 0; }
+.refresh-control { display: inline-flex; flex-shrink: 0; }
+.refresh-control .el-button:disabled { pointer-events: none; }
+
+@media (max-width: 600px) {
+  .portfolio-toolbar .member-filter { gap: 0.35rem; }
+  .portfolio-toolbar :deep(.el-check-tag) { padding-inline: 0.55rem; }
+  .refresh-control .el-button { padding-inline: 9px; font-size: 13px; }
+}
+
 .btn-ico {
   margin-right: 4px;
 }

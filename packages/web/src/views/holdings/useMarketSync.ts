@@ -7,14 +7,18 @@ import { t } from '../../i18n';
 import { useUiStore } from '../../stores/ui';
 import { syncFeedback } from './marketDisplay';
 
+export function canRefreshPrice(item: EnrichedHolding) {
+  return item.canEdit && item.summary.status === 'active' && item.market?.mode === 'ready';
+}
+
 export function useMarketSync(reload: () => Promise<void>) {
   const ui = useUiStore();
   const syncing = ref('');
-  async function refreshPrice(item: EnrichedHolding) {
-    if (isDemo || syncing.value || !item.canEdit || item.summary.status !== 'active' || item.market?.mode !== 'ready') return;
-    syncing.value = item.id;
+  async function refresh(scope: Parameters<typeof syncMarket>[0]) {
+    if (isDemo || syncing.value) return;
+    syncing.value = scope.holdingId ?? 'portfolio';
     try {
-      const { items } = await syncMarket({ holdingId: item.id });
+      const { items } = await syncMarket(scope);
       const { message, variant } = syncFeedback(items);
       ui.showToast(message, variant, 4200);
       await reload();
@@ -25,5 +29,11 @@ export function useMarketSync(reload: () => Promise<void>) {
       syncing.value = '';
     }
   }
-  return { syncing, refreshPrice };
+  function refreshPrice(item: EnrichedHolding) {
+    if (canRefreshPrice(item)) return refresh({ holdingId: item.id });
+  }
+  function refreshPortfolio(memberId: string) {
+    return refresh(memberId ? { memberId } : {});
+  }
+  return { syncing, refreshPrice, refreshPortfolio };
 }

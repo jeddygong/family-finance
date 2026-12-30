@@ -1,10 +1,48 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import type { HoldingMarketStatus } from '@family-finance/shared';
+import * as marketApi from '../src/api/market';
+import { useUiStore } from '../src/stores/ui';
+import { useMarketSync } from '../src/views/holdings/useMarketSync';
 import { setLocale, t } from '../src/i18n';
 import { marketLabel, marketPresentation, syncFeedback } from '../src/views/holdings/marketDisplay';
 import { instrumentHint } from '../src/views/holdings/instrumentForm';
 
-afterEach(() => setLocale('en'));
+afterEach(() => {
+  setLocale('en');
+  vi.restoreAllMocks();
+});
+
+it('refreshes only the selected owner or all members, locking until the overview reloads', async () => {
+  setActivePinia(createPinia());
+  vi.spyOn(useUiStore(), 'showToast').mockImplementation(() => {});
+  const sync = vi.spyOn(marketApi, 'syncMarket').mockResolvedValue({ items: [] });
+  const reload = vi.fn(async () => {});
+  const { syncing, refreshPortfolio } = useMarketSync(reload);
+  const pending = refreshPortfolio('owner-1');
+  expect(syncing.value).toBeTruthy();
+  await refreshPortfolio('');
+  await pending;
+  expect(sync.mock.calls).toEqual([[{ memberId: 'owner-1' }]]);
+  expect(syncing.value).toBeFalsy();
+  await refreshPortfolio('');
+  expect(sync).toHaveBeenLastCalledWith({});
+  expect(reload).toHaveBeenCalledTimes(2);
+});
+
+it('allows another portfolio refresh after a network failure', async () => {
+  setActivePinia(createPinia());
+  const toast = vi.spyOn(useUiStore(), 'showToast').mockImplementation(() => {});
+  vi.spyOn(marketApi, 'syncMarket').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ items: [] });
+  const reload = vi.fn(async () => {});
+  const { syncing, refreshPortfolio } = useMarketSync(reload);
+  await refreshPortfolio('');
+  expect(toast).toHaveBeenCalledWith(t('quotes.unconfirmed'), 'error', 5000);
+  expect(syncing.value).toBeFalsy();
+  expect(reload).not.toHaveBeenCalled();
+  await refreshPortfolio('');
+  expect(reload).toHaveBeenCalledOnce();
+});
 
 it('pairs each price status with the permitted action and distinguishes pending NAVs from failures', () => {
   setLocale('zh-CN');
