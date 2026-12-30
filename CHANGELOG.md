@@ -2,6 +2,22 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.5.5 — 2026-12-30
+
+### Multi-currency holdings and position editing
+
+- Choose a currency for a holding and see foreign-currency badges and values alongside totals in the household currency. USD wealth products use USD. Reference exchange rates can be fetched or entered manually; recorded valuations use their saved rate.
+- Enter foreign valuations as a total value or as units multiplied by unit price, including in batch updates. Initial purchase costs and fees may be recorded in the household currency or the product currency using the purchase exchange rate.
+- Edit first purchase and maturity dates, holding units and eligible top-up details. The holdings list shows units, and batch valuation inputs are aligned.
+
+**Upgrade** — [Back up and verify the database](https://github.com/jeddygong/family-finance/blob/v1.5.5/README.md#back-up) before upgrading. The database migration runs automatically: existing USD wealth holdings are assigned USD, and other holdings retain the household currency. Preserve the backup for recovery.
+
+**API** — Authenticated clients can request a reference rate with `GET /api/holdings/fx-rate?from=<currency>`. Holding creation accepts `currency` and `initialAmountCurrency`. Existing USD-named settlement fields remain in use for foreign currencies.
+
+**New installation** — Download the attached `docker-compose.yml` into an empty directory and run `docker compose up -d --wait`. The image `ghcr.io/jeddygong/family-finance:1.5.5` supports Linux AMD64 and ARM64. For offline installation, verify the archive for your architecture against `SHA256SUMS` before loading it.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.5.5/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.5.5/README.zh-CN.md)
+
 ## v1.5.4 — 2026-12-30
 
 ### Holding gain charts, fund NAV previews and price refreshes

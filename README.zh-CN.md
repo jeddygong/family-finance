@@ -143,20 +143,20 @@
 
 ### 使用预构建镜像
 
-在一个新目录下载 [v1.5.4 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
+在一个新目录下载 [v1.5.5 的 Compose 文件](https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml)，无需安装 Git 或 Node.js。Docker 会按主机架构选择 Linux AMD64 或 ARM64 镜像。
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.4/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.5.5/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.4`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.4) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
+镜像地址为 `ghcr.io/jeddygong/family-finance:1.5.5`。正式使用时建议固定版本。离线部署请从 [Release](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5) 下载对应架构的 `.tar.gz`、`docker-compose.yml` 和 `SHA256SUMS`，先核对两份文件的 SHA-256。以 Linux AMD64 为例，在下载目录执行以下命令。ARM64 主机将文件名中的 `amd64` 改为 `arm64`。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.5.4-linux-amd64.tar.gz
+docker load -i family-finance-1.5.5-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -217,7 +217,7 @@ SQLite 主库位于 `/data/family-finance.db`，在线备份保存在 `/backups`
    docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-backups/"
    ```
 
-2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。从 v1.5.2 或 v1.5.3 升级至 v1.5.4 无需变更数据库结构。从 v1.0 至 v1.5.1 升级时，保留原有金额、账户、理财机构、家庭币种、持仓变动记录和已录入的份额。v1.0.0 创建的家庭继续使用人民币（CNY）。已配置的[每日行情](#每日行情)设置保持不变。
+2. **更新**。升级前请先完成并核验备份。启动时会自动执行数据库迁移。v1.5.5 会为已有美元理财设置 USD 币种，其他已有持仓使用家庭币种。请保留备份以便恢复。已配置的[每日行情](#每日行情)设置保持不变。
 
    - 预构建镜像用户请保留原配置，对比新版本的 Compose 文件并更新镜像版本，保持项目名、挂载和 `.env` 不变。执行 `docker compose pull app` 和 `docker compose up -d --wait`。
    - 从源码构建的用户可在原仓库目录执行以下命令。
