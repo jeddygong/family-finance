@@ -1,8 +1,9 @@
 import {
-  addDays, canMemberEditHolding, computeHoldingSummary, nowStampInTimeZone, quoteToValuation, replayHoldingEvents,
+  addDays, canMemberEditHolding, computeHoldingSummary, MARKET_SYNC_TIME, nowStampInTimeZone, quoteToValuation, replayHoldingEvents,
   todayInTimeZone, type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult,
   type QuoteRequest,
 } from '@family-finance/shared';
+import { ProviderError } from '@family-finance/market';
 import { eq } from 'drizzle-orm';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
 import {
@@ -13,9 +14,8 @@ import type { AuthenticatedUser } from '../../security/auth-hook';
 import { findPrimaryFamily, findUserById } from '../auth/repository';
 import { familyHoldingHistories, findFamilyHolding, listFamilyUsers, touchHoldingHistory, updateHoldingEventWithOptimisticLock } from '../holdings/repository';
 import { appendHoldingEvent } from '../holdings/service';
-import { MarketPreferences, eligibility, instrument, quoteIdentity, readConfig, type Config, type StatusRow } from './settings';
+import { MarketPreferences, eligibility, holdingQuoteIdentity, instrument, readConfig, type Config, type StatusRow } from './settings';
 import { QuoteClient } from './quotes';
-import { ProviderError } from './providers';
 
 type Actor = Pick<AuthenticatedUser, 'id' | 'role' | 'familyId'>;
 type Target = {
@@ -38,7 +38,8 @@ function due(previous: StatusRow | undefined, now: Date, timezone: string) {
   const local = nowStampInTimeZone(timezone, now);
   const last = nowStampInTimeZone(timezone, attempted);
   const date = local.slice(0, 10);
-  const slot = (local.slice(11, 16) >= '21:00' ? date : addDays(date, -1)) + 'T21:00:00';
+  const slotDate = local.slice(11, 16) >= MARKET_SYNC_TIME ? date : addDays(date, -1);
+  const slot = `${slotDate}T${MARKET_SYNC_TIME}:00`;
   if (last < slot) return true;
   if (previous.error === 'quota') return elapsed >= 60_000;
   if (previous.error && ['unavailable', 'no_data', 'conflict'].includes(previous.error)) {
@@ -119,9 +120,9 @@ export class MarketSync {
   private stopped = false;
 
   constructor(private readonly client: DatabaseClient, private readonly clock: () => Date,
-    customUrl?: string, fetcher: typeof fetch = fetch) {
-    this.settings = new MarketPreferences(client, customUrl);
-    this.quotes = new QuoteClient(client, this.settings, fetcher);
+    customUrl?: string, fetcher: typeof fetch = fetch, chinaWealthSignKey?: string) {
+    this.settings = new MarketPreferences(client, customUrl, !!chinaWealthSignKey);
+    this.quotes = new QuoteClient(client, this.settings, fetcher, chinaWealthSignKey);
   }
 
   start(reportError: () => void) {
@@ -149,8 +150,8 @@ export class MarketSync {
     const { db } = this.client;
     const family = findPrimaryFamily(db);
     if (!family) return;
-    const config = readConfig(db, family.id);
-    if (!config.autoSync || (!config.chinaEnabled && config.globalProvider === 'off')) return;
+    const config = this.settings.active(family.id);
+    if (!config.autoSync || (!config.chinaEnabled && !config.chinaWealthEnabled && config.globalProvider === 'off')) return;
     const admin = listFamilyUsers(db, family.id).find((u) => u.role === 'admin' && u.status === 'active');
     if (admin) await this.sync(family, admin, { automatic: true });
   }
@@ -159,7 +160,7 @@ export class MarketSync {
     holdingId, memberId, automatic = false,
   }: { holdingId?: string; memberId?: string; automatic?: boolean }): Promise<MarketSyncResult> {
     const { db } = this.client;
-    const config = readConfig(db, family.id);
+    const config = this.settings.active(family.id);
     const now = this.clock();
     const today = todayInTimeZone(family.timezone, now);
     const statuses = new Map(db.select().from(marketStatus).all().map((row) => [row.holdingId, row]));
@@ -175,7 +176,7 @@ export class MarketSync {
       if ((holdingId && holdingId !== holding.id) || !editable(actor, holding)) return false;
       const { provider } = eligibility(config, holding, family);
       if (!provider) return false;
-      const key = instrument(provider, quoteIdentity(provider, holding), family);
+      const key = instrument(provider, holdingQuoteIdentity(provider, holding), family);
       const row = statuses.get(holding.id);
       const previous = row?.instrument === key ? row : undefined;
       if (automatic && !due(previous, now, family.timezone)) return false;
@@ -216,7 +217,7 @@ export class MarketSync {
 
   private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, single: boolean) {
     const { holding, provider, previous } = group[0]!;
-    const request = { ...quoteIdentity(provider, holding), currency: family.currency, date: today };
+    const request = { ...holdingQuoteIdentity(provider, holding), currency: family.currency, date: today };
     const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
     const current = (db: DbExecutor, target: Target) => {
       const row = findFamilyHolding(db, family.id, target.holding.id);

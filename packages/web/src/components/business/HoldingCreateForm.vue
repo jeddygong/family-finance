@@ -63,6 +63,7 @@ const form = reactive({
   name: '',
   symbol: '',
   exchange: '',
+  chinaWealthRegCode: '',
   institutionId: '',
   type: 'demand' as HoldingType,
   currency: currencyCode.value as CurrencyCode,
@@ -103,17 +104,26 @@ watch(() => form.type, (next, prev) => {
 watch(() => form.currency, (next) => {
   if (form.type !== 'usd_wealth') lastCustomCurrency = next;
 });
-const fund = computed(() => instrument.value?.fund);
+const nav = computed(() => instrument.value?.quote);
+const productName = computed(() => instrument.value?.wealthName ?? nav.value?.name);
+const namePlaceholder = computed(() => {
+  if (instrument.value?.wealthEnabled) return t('wealth.autoName');
+  if (instrument.value?.canPreview) return t('quotes.autoName');
+  if (form.type === 'usd_wealth') return t('usd.name');
+  return t(form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder');
+});
 const priceEdited = ref(false);
 const methodEdited = ref(false);
-watch(fund, (next, previous) => {
-  if (!form.name.trim() || form.name === previous?.name) form.name = next?.name ?? '';
+watch(productName, (next, previous) => {
+  if (!form.name.trim() || form.name === previous) form.name = next ?? '';
+});
+watch(nav, (next) => {
   if (next && !methodEdited.value && !form.initialValuation.trim()) unitsMode.value = true;
 });
 // Keep a published NAV separate from a manually entered price. The latter
 // always uses the household's current date, even when a preview is available.
 const published = computed(() => {
-  const quote = fund.value;
+  const quote = nav.value;
   return quote && !priceEdited.value && !form.initialUnitPrice && quote.date >= form.firstBoughtOn
     && quote.date <= auth.today ? quote : undefined;
 });
@@ -331,7 +341,7 @@ async function handleSubmit() {
         <el-input
           v-model="form.name"
           :maxlength="MAX_HOLDING_NAME_LENGTH"
-          :placeholder="t(instrument?.canPreview ? 'quotes.autoName' : form.type === 'usd_wealth' ? 'usd.name' : form.type === 'gold' ? 'gold.namePlaceholder' : 'holdingCreate.namePlaceholder')"
+          :placeholder="namePlaceholder"
           show-word-limit
           clearable
         />
@@ -342,6 +352,7 @@ async function handleSubmit() {
         lookup-fund
         v-model:symbol="form.symbol"
         v-model:exchange="form.exchange"
+        v-model:registration="form.chinaWealthRegCode"
         :type="form.type"
         :currency="form.currency"
         :has-units="unitsMode && !!form.initialQuantity.trim()"
@@ -454,7 +465,7 @@ async function handleSubmit() {
       <template v-if="unitsMode">
         <div class="form-grid form-grid-2">
           <el-form-item
-            :label="unitLabel(form.type, fund ? 'quantity' : 'firstQuantity')"
+            :label="unitLabel(form.type, nav ? 'quantity' : 'firstQuantity')"
             required
             :error="fieldError('initial-quantity')"
           >
@@ -480,7 +491,7 @@ async function handleSubmit() {
           </el-form-item>
         </div>
         <div class="row-between price-preview" aria-live="polite">
-          <span v-if="fund && fund.date < form.firstBoughtOn && !unitPrice" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
+          <span v-if="nav && nav.date < form.firstBoughtOn && !unitPrice" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
           <span v-else class="field-hint">{{ t('position.initialNote', { date: published?.date ?? auth.today }) }}</span>
           <div v-if="isForeign && foreignMarketValue !== null" class="row-wrap foreign-unit-preview">
             <span class="field-hint">

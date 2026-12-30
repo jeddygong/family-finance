@@ -13,5 +13,5 @@ export default defineConfig({
   sourcemap: true,
   splitting: false,
   dts: false,
-  noExternal: ['@family-finance/shared'],
+  noExternal: ['@family-finance/market', '@family-finance/shared'],
 });

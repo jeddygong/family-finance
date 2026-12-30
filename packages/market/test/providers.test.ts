@@ -1,6 +1,6 @@
 import type { QuoteRequest } from '@family-finance/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { fetchMarketQuotes, ProviderError } from '../src/modules/market/providers';
+import { fetchMarketQuotes, fundPreview, providerLimits, ProviderError, quoteIdentity, sampleQuoteRequest } from '../src';
 
 type Input = Parameters<typeof fetchMarketQuotes>[0];
 const request: QuoteRequest = { symbol: 'IBM', currency: 'USD', exchange: 'XNYS', date: '2026-01-09' };
@@ -16,6 +16,33 @@ function run(provider: Input['provider'], body: unknown, options: Partial<Input>
 }
 
 describe('market providers', () => {
+  it.each([
+    ['eastmoney', '000001', 'CNY', 200, 10],
+    ['yahoo', 'IBM', 'USD', 200, 10],
+    ['twelve', 'AAPL', 'USD', 800, 8],
+    ['alpha', 'IBM', 'USD', 25, 5],
+    ['custom', 'IBM', 'EUR', 800, 20],
+  ] as const)('uses the existing probe and local limits for %s', (provider, symbol, currency, limit, perMinute) => {
+    expect(sampleQuoteRequest(provider, 'EUR', request.date)).toEqual({ symbol, currency, date: request.date, exchange: '' });
+    expect(providerLimits(provider)).toEqual({ limit, perMinute });
+  });
+
+  it('maps mainland listed instruments without changing OTC or custom identifiers', () => {
+    const code = { symbol: '000001', exchange: 'CN' };
+    expect(quoteIdentity('eastmoney', { ...code, type: 'stock' })).toEqual({ ...code, exchange: 'XSHE' });
+    expect(quoteIdentity('eastmoney', { ...code, type: 'fund' })).toEqual(code);
+    expect(quoteIdentity('custom', { ...code, type: 'stock' })).toEqual(code);
+  });
+
+  it('only previews the newest observation when it is a named fund NAV', () => {
+    const nav = { ...request, kind: 'nav', provider: 'eastmoney', fundName: 'Test Fund', unitPrice: '1.1' } as const;
+    expect(fundPreview([nav])).toEqual({
+      ok: true, symbol: request.symbol, name: nav.fundName, date: request.date, unitPrice: nav.unitPrice,
+    });
+    expect(fundPreview([nav, { ...nav, kind: 'estimate' }])).toEqual({ ok: false, error: 'no_data' });
+    expect(fundPreview([{ ...nav, fundName: undefined }])).toEqual({ ok: false, error: 'no_data' });
+  });
+
   const eastRequest: QuoteRequest = { ...request, symbol: '000001', exchange: 'CN', currency: 'CNY' };
   const navFeed = `
     var fS_code="000001";
@@ -126,6 +153,13 @@ describe('market providers', () => {
   });
 
   const custom = { ...request, kind: 'nav', unitPrice: '1.00000001' };
+  it('permits a ten-day lag and rejects a latest quote older than that cutoff', async () => {
+    const older = { ...custom, date: '2025-12-29' };
+    const cutoff = { ...custom, date: '2025-12-30' };
+    await expect(run('custom', [cutoff, older]).quotes).resolves.toHaveLength(2);
+    await expect(run('custom', older).quotes).rejects.toMatchObject({ code: 'stale' });
+  });
+
   it('confines requests and response fields to the custom contract, deduplicates identical marks', async () => {
     const { quotes, fetcher } = run('custom', [custom, { ...custom, secret: apiKey }]);
     expect(await quotes).toEqual([{ ...custom, provider: 'custom' }]);

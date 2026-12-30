@@ -22,6 +22,7 @@ services:
       TRUST_PROXY: "${TRUST_PROXY:-false}"
       LOG_LEVEL: "${LOG_LEVEL:-warn}"
       MARKET_CUSTOM_URL: "${MARKET_CUSTOM_URL:-}"
+      MARKET_CHINAWEALTH_SIGN_KEY: "${MARKET_CHINAWEALTH_SIGN_KEY:-}"
       BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-30}"
     volumes:
       - "${DATA_DIR_HOST:-data}:/data"

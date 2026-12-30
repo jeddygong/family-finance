@@ -1,7 +1,8 @@
 import {
-  MARKET_PROVIDERS, mainlandListing, marketRoute, type HoldingComputedSummary, type HoldingMarketStatus,
+  MARKET_PROVIDERS, marketRoute, type HoldingComputedSummary, type HoldingMarketStatus,
   type MarketProviderId, type MarketSettings,
 } from '@family-finance/shared';
+import { providerLimits, quoteIdentity } from '@family-finance/market';
 import { eq, gt, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
@@ -18,6 +19,7 @@ export const apiKeySchema = z.string().trim().regex(/^[!-~]{1,256}$/, 'invalid_k
 const inputSchema = z.object({
   version: z.number().int().nonnegative(),
   chinaEnabled: z.boolean(),
+  chinaWealthEnabled: z.boolean().optional(),
   globalProvider: z.enum(['off', 'yahoo', 'alpha', 'twelve', 'custom']),
   yahooAuthorized: z.boolean().optional(),
   autoSync: z.boolean(),
@@ -26,27 +28,17 @@ const inputSchema = z.object({
 
 export function readConfig(db: DbExecutor, familyId: string): Config {
   return db.select().from(marketSettings).where(eq(marketSettings.familyId, familyId)).get() ?? {
-    familyId, version: 0, chinaEnabled: false, globalProvider: 'off', autoSync: true,
+    familyId, version: 0, chinaEnabled: false, chinaWealthEnabled: false, globalProvider: 'off', autoSync: true,
     credentials: {}, lastSyncAt: null,
   };
 }
-
-// Local ceilings include connection tests and failed calls. A provider can also
-// enforce a stricter account limit, including usage by other apps.
-const limits = {
-  eastmoney: { limit: 200, perMinute: 10 },
-  yahoo: { limit: 200, perMinute: 10 },
-  twelve: { limit: 800, perMinute: 8 },
-  alpha: { limit: 25, perMinute: 5 },
-  custom: { limit: 800, perMinute: 20 },
-};
 
 function usage(db: DbExecutor, now: Date) {
   const requests = db.select().from(marketRequests)
     .where(gt(marketRequests.requestedAt, now.getTime() - 86_400_000)).all();
   const quotas = {} as MarketSettings['quotas'];
   for (const id of MARKET_PROVIDERS) {
-    quotas[id] = { ...limits[id], used: 0 };
+    quotas[id] = { ...providerLimits(id), used: 0 };
   }
   const minute = new Map<string, number>();
   for (const { provider, requestedAt } of requests) {
@@ -69,8 +61,15 @@ export function reserveRequest(client: DatabaseClient, provider: MarketProviderI
 
 export class MarketPreferences {
   readonly vault: MarketCredentials;
-  constructor(private readonly client: DatabaseClient, readonly customUrl?: string) {
+  constructor(private readonly client: DatabaseClient, readonly customUrl?: string, readonly chinaWealthAvailable = false) {
     this.vault = new MarketCredentials(client.databasePath, customUrl);
+  }
+
+  // A restored ledger may still have the switch on after a server credential
+  // is removed. Preserve the preference but keep every lookup offline.
+  active(familyId: string) {
+    const config = readConfig(this.client.db, familyId);
+    return { ...config, chinaWealthEnabled: this.chinaWealthAvailable && config.chinaWealthEnabled };
   }
 
   get(family: FamilyRow, now: Date): MarketSettings {
@@ -78,6 +77,8 @@ export class MarketPreferences {
     const { version, chinaEnabled, autoSync, globalProvider, lastSyncAt, credentials } = config;
     return {
       version, chinaEnabled, autoSync, globalProvider, lastSyncAt,
+      chinaWealthEnabled: config.chinaWealthEnabled,
+      chinaWealthAvailable: this.chinaWealthAvailable,
       customAvailable: !!this.customUrl,
       keys: {
         twelve: !!credentials.twelve,
@@ -88,16 +89,35 @@ export class MarketPreferences {
     };
   }
 
+  statusReader(family: FamilyRow) {
+    const config = this.active(family.id);
+    const statuses = new Map(this.client.db.select().from(marketStatus).all().map((row) => [row.holdingId, row]));
+    return (holding: HoldingRow, summary: HoldingComputedSummary): HoldingMarketStatus => {
+      const { provider, mode } = eligibility(config, holding, family, summary);
+      const row = statuses.get(holding.id);
+      const state = row && mode === 'ready' && provider && row.instrument === instrument(provider, holdingQuoteIdentity(provider, holding), family)
+        ? row : null;
+      return {
+        provider, mode, autoSync: mode === 'ready' && config.autoSync,
+        lastAttemptAt: state?.lastAttemptAt ?? null, lastSuccessAt: state?.lastSuccessAt ?? null,
+        quoteDate: state?.quoteDate ?? null, error: state?.error ?? null,
+      };
+    };
+  }
+
   save(family: FamilyRow, raw: unknown, now: Date) {
     const input = parseOrThrow(inputSchema, raw);
     const { version, chinaEnabled, autoSync, globalProvider, keys } = input;
     this.client.transactionImmediate((db) => {
       const current = readConfig(db, family.id);
       if (version !== current.version) throw new ConflictError();
+      const chinaWealthEnabled = input.chinaWealthEnabled ?? current.chinaWealthEnabled;
+      if (input.chinaWealthEnabled && !this.chinaWealthAvailable) throw new ValidationError('unavailable');
       if (globalProvider === 'yahoo' && current.globalProvider !== 'yahoo' && !input.yahooAuthorized) {
         throw new ValidationError('authorization_required');
       }
-      if ((chinaEnabled && family.currency !== 'CNY') || (globalProvider === 'alpha' && family.currency !== 'USD')) {
+      if (((chinaEnabled || chinaWealthEnabled) && family.currency !== 'CNY') ||
+          (globalProvider === 'alpha' && family.currency !== 'USD')) {
         throw new ValidationError('currency');
       }
       if ((globalProvider === 'custom' || keys?.custom) && !this.customUrl) throw new ValidationError('unavailable');
@@ -111,7 +131,7 @@ export class MarketPreferences {
           !this.vault.read(globalProvider, credentials[globalProvider])) {
         throw new ValidationError('invalid_key');
       }
-      const record = { ...current, version: version + 1, chinaEnabled, globalProvider, autoSync, credentials };
+      const record = { ...current, version: version + 1, chinaEnabled, chinaWealthEnabled, globalProvider, autoSync, credentials };
       db.insert(marketSettings).values(record)
         .onConflictDoUpdate({ target: marketSettings.familyId, set: record }).run();
       // Never reuse the previous account's cached response. Quota counters survive changes.
@@ -121,11 +141,10 @@ export class MarketPreferences {
   }
 }
 
-export function quoteIdentity(provider: MarketProviderId, holding: HoldingRow) {
-  return {
-    symbol: holding.symbol,
-    exchange: provider === 'eastmoney' ? mainlandListing(holding) ?? holding.exchange : holding.exchange,
-  };
+// Keep the ledger record on the server. Only these public instrument fields
+// are needed to resolve a provider's identifier.
+export function holdingQuoteIdentity(provider: MarketProviderId, { type, symbol, exchange, chinaWealthRegCode }: HoldingRow) {
+  return quoteIdentity(provider, { type, symbol, exchange, chinaWealthRegCode });
 }
 
 export function instrument(provider: MarketProviderId, holding: Pick<HoldingRow, 'symbol' | 'exchange'>, family: FamilyRow) {
@@ -138,20 +157,4 @@ export function eligibility(config: Config, holding: HoldingRow, family: FamilyR
   const route = marketRoute(config, holding, family.currency);
   if (route.mode === 'ready' && summary && !summary.quantity) return { mode: 'missing_units', provider: route.provider };
   return route;
-}
-
-export function statusReader(db: DbExecutor, family: FamilyRow) {
-  const config = readConfig(db, family.id);
-  const statuses = new Map(db.select().from(marketStatus).all().map((row) => [row.holdingId, row]));
-  return (holding: HoldingRow, summary: HoldingComputedSummary): HoldingMarketStatus => {
-    const { provider, mode } = eligibility(config, holding, family, summary);
-    const row = statuses.get(holding.id);
-    const state = row && mode === 'ready' && provider && row.instrument === instrument(provider, quoteIdentity(provider, holding), family)
-      ? row : null;
-    return {
-      provider, mode, autoSync: mode === 'ready' && config.autoSync,
-      lastAttemptAt: state?.lastAttemptAt ?? null, lastSuccessAt: state?.lastSuccessAt ?? null,
-      quoteDate: state?.quoteDate ?? null, error: state?.error ?? null,
-    };
-  };
 }

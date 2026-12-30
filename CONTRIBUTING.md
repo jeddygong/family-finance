@@ -38,6 +38,7 @@ pnpm dev:web
 
 ## Architecture Conventions
 
+- **Market data**. Use the [server-only market package](./packages/market) for quote providers, test symbols, quota limits, response validation and ECB rates. The server schedules requests, manages credentials, tracks and enforces quotas, caches quotes and writes to the ledger. The browser imports shared contracts only.
 - **Single source of truth (`@family-finance/shared`)**: Currency cent conversions and formatting, family-timezone date calculations, Zod validation schemas, shared message definitions (`MESSAGES`), CSV parsing, and core investment holding calculations live in `packages/shared`. Do not duplicate this logic across frontend and backend.
 - **Bilingual UI (`packages/web/src/i18n`)**: Keep user-facing UI strings localized in both English (`en.ts`, default) and Simplified Chinese (`zh-CN.ts`).
 - **Zero external CDN dependencies**: Fonts (`@fontsource-variable/*`), icons (`lucide-vue-next`), and UI components (`element-plus`) are bundled locally by Vite to stay compatible with the backend's strict CSP policy.

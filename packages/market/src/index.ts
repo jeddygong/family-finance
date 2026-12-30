@@ -1,0 +1,5 @@
+// Server-only entry point. Shared UI contracts and routing live in @family-finance/shared.
+export { fetchMarketQuotes, fundPreview, providerLimits, quoteIdentity, sampleQuoteRequest } from './quotes';
+export { ProviderError, type ProviderInput } from './provider';
+export { createFxRateLookup, createUsdRateLookup, type FxRate, type UsdRate } from './fx/ecb';
+export { previewChinaWealth } from './providers/chinawealth';

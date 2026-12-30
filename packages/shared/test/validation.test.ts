@@ -166,6 +166,21 @@ describe('validation rules', () => {
     expect(validateHoldingDraft({ ...draft, funding: 'account', accountId: 'bank' }, context)).toEqual([]);
   });
 
+  it('only allows a dated initial bank NAV for an explicitly linked CNY class', () => {
+    const draft = {
+      type: 'bank_wealth', name: 'Test', ownerUserId: 'user', institutionId: 'inst',
+      initialAmount: '100', firstBoughtOn: '2026-12-24', maturityOn: '', initialValuation: '', note: '',
+      initialValuationOn: '2026-12-29', initialUnitPrice: '1.0162', initialQuantity: '100',
+      chinaWealthRegCode: 'Z7001626000529', symbol: '133064A',
+    } as const;
+    const context = { today: '2026-12-30', currency: 'CNY' } as const;
+    expect(validateHoldingDraft(draft, context)).toEqual([]);
+    for (const patch of [{ chinaWealthRegCode: '' }, { symbol: '' }, { initialValuationOn: '2026-12-31' },
+      { initialValuationOn: '2026-12-20' }, { initialUnitPrice: '' }]) {
+      expect(validateHoldingDraft({ ...draft, ...patch }, context)[0]?.field).toBe('initial-unit-price');
+    }
+  });
+
   it('validates holding creation drafts and family initialization schema', () => {
     const errors = validateHoldingDraft(
       {

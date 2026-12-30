@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createUsdRateLookup } from '../src/modules/holdings/usd-rate';
 import { createSessionClient, setupAdminAndMember } from './helpers/api-client';
 import { createTestApp } from './helpers/create-test-app';
 
@@ -29,6 +28,9 @@ it('only sends a fixed public request when a signed-in member of a CNY household
   expect(response.headers['cache-control']).toBe('no-store');
   expect(response.json()).toEqual(quote);
   expect((await admin.get(route)).json()).toEqual(quote);
+  expect((await admin.get('/api/holdings/fx-rate?from=USD')).json()).toEqual({
+    ...quote, from: 'USD', to: 'CNY',
+  });
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith('https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml', {
     credentials: 'omit', redirect: 'error', signal: expect.any(AbortSignal),
@@ -65,46 +67,16 @@ it('computes ECB cross-rates for arbitrary pairs on /api/holdings/fx-rate and re
   expect((await member.get('/api/holdings/fx-rate?from=TWD')).statusCode).toBe(503);
 });
 
-it('coalesces concurrent requests, expires saved quotes and backs off on failure', async () => {
+it('hides upstream errors and backs off across legacy and multi-currency routes', async () => {
   let clock = now;
-  const request = vi.fn()
-    .mockResolvedValueOnce(new Response(xml))
-    .mockRejectedValueOnce(new Error('do not return upstream errors'))
-    .mockResolvedValueOnce(new Response(xml.replace('2026-05-08', '2026-05-11')));
+  const request = vi.fn().mockRejectedValue(new Error('do not return upstream errors'));
   vi.stubGlobal('fetch', request);
   app = await createTestApp({ now: () => clock });
   const { admin } = await setupAdminAndMember(app, { currency: 'CNY' });
-  const lookup = createUsdRateLookup();
-  expect(await Promise.all([lookup(now), lookup(now)])).toEqual([quote, quote]);
-  expect(request).toHaveBeenCalledTimes(1);
-  expect(await lookup(new Date(now.getTime() + 14 * 60_000))).toEqual(quote);
-  expect(await lookup(new Date(now.getTime() + 15 * 60_000))).toBeNull();
-  expect(await lookup(new Date(now.getTime() + 15 * 60_000 + 59_000))).toBeNull();
-  expect(request).toHaveBeenCalledTimes(2);
-  expect(await lookup(new Date(now.getTime() + 16 * 60_000))).toEqual({ ...quote, date: '2026-05-11' });
-  request.mockRejectedValue(new Error('do not return upstream errors'));
   const response = await admin.get(route);
   expect(response.statusCode).toBe(503);
   expect(response.body).not.toContain('upstream');
   clock = new Date(now.getTime() + 30_000);
-  expect((await admin.get(route)).statusCode).toBe(503);
-  expect(request).toHaveBeenCalledTimes(4);
-});
-
-it('rejects stale, future, missing, zero, duplicate, ambiguous, oversized and failed responses', async () => {
-  const request = vi.fn();
-  vi.stubGlobal('fetch', request);
-  for (const invalid of [
-    new Response(xml.replace('2026-05-08', '2026-05-02')),
-    new Response(xml.replace('2026-05-08', '2026-05-12')),
-    new Response(xml.replace('CNY', 'CAD')),
-    new Response(xml.replace('1.0677', '0')),
-    new Response(xml.replace('JPY', 'USD')),
-    new Response(xml + xml),
-    new Response(xml + ' '.repeat(65536)),
-    new Response(xml, { status: 429 }),
-  ]) {
-    request.mockResolvedValueOnce(invalid);
-    expect(await createUsdRateLookup()(now)).toBeNull();
-  }
+  expect((await admin.get('/api/holdings/fx-rate?from=EUR')).statusCode).toBe(503);
+  expect(request).toHaveBeenCalledTimes(1);
 });

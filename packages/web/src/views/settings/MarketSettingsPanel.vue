@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ChartNoAxesCombined, Earth, Landmark, ShieldCheck } from 'lucide-vue-next';
+import { ChartNoAxesCombined, Earth, ShieldCheck } from 'lucide-vue-next';
 import type {
   GlobalProvider,
   MarketProviderId,
@@ -14,21 +14,28 @@ import { fetchMarketSettings, saveMarketSettings, testMarketProvider } from '../
 import { useI18n, type MessageKey } from '../../i18n';
 import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
+import { useMarketSync } from '../holdings/useMarketSync';
+import ChinaMarketSettings from './ChinaMarketSettings.vue';
 import MarketConnection from './MarketConnection.vue';
-import { globalChange, keyProvider, removeKey, settingsChange, testInput } from './marketSettings';
+import MarketSyncSettings from './MarketSyncSettings.vue';
+import {
+  canToggleChinaSource, chinaSources, globalChange, hasChinaSource, hasMarketSource, keyProvider, removeKey, settingsChange, testInput,
+  type ChinaToggle,
+} from './marketSettings';
 
-const { t, locale } = useI18n();
+const { t } = useI18n();
 const auth = useAuthStore();
 const ui = useUiStore();
 const route = useRoute();
 const saved = ref<MarketSettings>();
 const loading = ref(false);
-const saving = ref<'autoSync' | 'chinaEnabled' | 'global' | 'remove'>();
+const saving = ref<'autoSync' | ChinaToggle | 'global' | 'remove'>();
 const testing = ref<MarketProviderId>();
-const busy = computed(() => loading.value || !!saving.value || !!testing.value);
+const { syncing, refreshPortfolio } = useMarketSync(refreshActivity);
+const busy = computed(() => loading.value || !!saving.value || !!testing.value || !!syncing.value);
+const activityError = ref(false);
 const saveError = ref<MessageKey>();
-const chinaResult = ref<MarketTestResult>();
-const globalResult = ref<MarketTestResult>();
+const results = ref<Partial<Record<MarketProviderId, MarketTestResult>>>({});
 const provider = ref<GlobalProvider>('off');
 const key = ref('');
 const replacing = ref(false);
@@ -47,38 +54,38 @@ const ready = computed(() => {
   return true;
 });
 const changed = computed(() => provider.value !== saved.value?.globalProvider || !!key.value.trim());
-const lastSync = computed(() => saved.value?.lastSyncAt
-  ? new Intl.DateTimeFormat(locale.value, {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: auth.family?.timezone,
-  }).format(new Date(saved.value.lastSyncAt))
-  : '');
 
 const options = computed(() => [
   { value: 'off', label: t('market.provider.off') },
-  { value: 'yahoo', label: `Yahoo Finance · ${t('market.noKey')}` },
-  { value: 'twelve', label: `Twelve Data · ${t('market.recommended')}` },
-  { value: 'alpha', label: 'Alpha Vantage · USD', disabled: auth.family?.currency !== 'USD' },
+  { value: 'yahoo', label: `${t('market.provider.yahoo')} · ${t('market.noKey')}` },
+  { value: 'twelve', label: `${t('market.provider.twelve')} · ${t('market.recommended')}` },
+  { value: 'alpha', label: `${t('market.provider.alpha')} · USD`, disabled: auth.family?.currency !== 'USD' },
   { value: 'custom', label: t('market.provider.custom') },
 ]);
+
+function clearGlobalResult() {
+  if (provider.value !== 'off') delete results.value[provider.value];
+}
 
 function resetInput() {
   key.value = '';
   authorized.value = false;
   replacing.value = false;
-  globalResult.value = undefined;
+  clearGlobalResult();
   saveError.value = undefined;
 }
 watch(provider, resetInput);
-watch([key, replacing, authorized], () => { globalResult.value = undefined; });
+watch([key, replacing, authorized], clearGlobalResult);
 
 async function load() {
   loading.value = true;
   saveError.value = undefined;
   try {
     saved.value = await fetchMarketSettings();
+    activityError.value = false;
     provider.value = saved.value.globalProvider;
     resetInput();
-    chinaResult.value = undefined;
+    results.value = {};
   } catch {
     saveError.value = 'common.loadFailed';
   } finally {
@@ -111,11 +118,12 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
   saveError.value = undefined;
   try {
     saved.value = await saveMarketSettings(data);
+    activityError.value = false;
     if (action === 'global' || action === 'remove') {
       provider.value = saved.value.globalProvider;
       resetInput();
     }
-    if (action === 'chinaEnabled') chinaResult.value = undefined;
+    if (action === 'chinaEnabled' || action === 'chinaWealthEnabled') delete results.value[chinaSources[action]];
     ui.showToast(t('market.saved'), 'success');
   } catch (error) {
     saveError.value = errorLabel(error);
@@ -124,8 +132,9 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
   }
 }
 
-function toggle(field: 'autoSync' | 'chinaEnabled') {
+function toggle(field: 'autoSync' | ChinaToggle) {
   if (!saved.value) return;
+  if (field !== 'autoSync' && !canToggleChinaSource(saved.value, field, chinaSupported.value)) return;
   void save(field, settingsChange(saved.value, { [field]: !saved.value[field] }));
 }
 
@@ -147,20 +156,37 @@ async function clearKey() {
   if (confirmed) await save('remove', removeKey(saved.value, target));
 }
 
+// A quote refresh must not reset a draft or advance its optimistic lock.
+async function refreshActivity() {
+  if (!saved.value) return;
+  try {
+    const { quotas, lastSyncAt } = await fetchMarketSettings();
+    saved.value.quotas = quotas;
+    saved.value.lastSyncAt = lastSyncAt;
+    activityError.value = false;
+  } catch {
+    activityError.value = true;
+  }
+}
+
+function syncNow() {
+  if (!saved.value || busy.value || changed.value || !hasMarketSource(saved.value)) return;
+  return refreshPortfolio();
+}
+
 async function test(target: MarketProviderId) {
   if (busy.value || !saved.value) return;
-  const result = target === 'eastmoney' ? chinaResult : globalResult;
-  result.value = undefined;
+  if (target === 'eastmoney' || target === 'chinawealth') {
+    if (!chinaSupported.value || !hasChinaSource(saved.value, target)) return;
+  }
+  delete results.value[target];
   testing.value = target;
   try {
-    result.value = await testMarketProvider(testInput(target, key.value, authorized.value));
+    results.value[target] = await testMarketProvider(testInput(target, key.value, authorized.value));
   } catch (error) {
-    result.value = { ok: false, error: error instanceof ApiError && error.status === 429 ? 'quota' : 'unavailable' };
+    results.value[target] = { ok: false, error: error instanceof ApiError && error.status === 429 ? 'quota' : 'unavailable' };
   } finally {
-    // Only update usage so an unfinished edit keeps its original optimistic lock.
-    try {
-      saved.value.quotas = (await fetchMarketSettings()).quotas;
-    } catch { /* A usage refresh failure does not invalidate a successful test. */ }
+    await refreshActivity();
     testing.value = undefined;
   }
 }
@@ -169,67 +195,34 @@ async function test(target: MarketProviderId) {
 <template>
   <el-card id="market-data" shadow="never" class="market-panel">
     <template #header>
-      <div class="row-between row-wrap">
-        <h2 class="section-title row-wrap">
-          <ChartNoAxesCombined :size="19" class="accent" />
-          {{ t('market.title') }}
-        </h2>
-        <div v-if="saved && (saved.chinaEnabled || saved.globalProvider !== 'off')" class="row-wrap">
-          <label for="market-auto">{{ t('market.daily') }}</label>
-          <el-switch
-            id="market-auto"
-            :model-value="saved.autoSync"
-            :loading="saving === 'autoSync'"
-            :disabled="busy"
-            @change="toggle('autoSync')"
-          />
-        </div>
-      </div>
+      <h2 class="section-title row-wrap">
+        <ChartNoAxesCombined :size="19" class="accent" />
+        {{ t('market.title') }}
+      </h2>
     </template>
     <span v-if="loading" class="field-hint" role="status">{{ t('common.loading') }}</span>
     <div v-if="saved" class="stack-md">
       <div class="markets">
-        <section class="stack-sm" aria-labelledby="market-china">
-          <div class="row-between">
-            <h3 id="market-china" class="row-wrap">
-              <Landmark :size="16" class="accent" />
-              {{ t('market.china') }}
-              <el-tag v-if="chinaSupported" size="small">{{ t('market.recommended') }}</el-tag>
-            </h3>
-            <el-switch
-              :aria-label="t('market.provider.eastmoney')"
-              :model-value="saved.chinaEnabled"
-              :loading="saving === 'chinaEnabled'"
-              :disabled="busy || (!chinaSupported && !saved.chinaEnabled)"
-              @change="toggle('chinaEnabled')"
-            />
-          </div>
-          <div class="stack-xs">
-            <span>{{ t('market.provider.eastmoney') }} · {{ t('market.noKey') }}</span>
-            <span class="field-hint">{{ t(chinaSupported ? 'market.chinaHint' : 'market.cnyOnly') }}</span>
-            <span v-if="chinaSupported" class="field-hint">
-              {{ t('market.usage') }}
-              <a href="https://about.eastmoney.com/home/protocol" target="_blank" rel="noopener noreferrer">{{ t('market.chinaTerms') }} ↗</a>
-            </span>
-          </div>
-          <MarketConnection
-            v-if="saved.chinaEnabled"
-            :quota="saved.quotas.eastmoney"
-            :disabled="busy"
-            :testing="testing === 'eastmoney'"
-            :result="chinaResult"
-            @test="test('eastmoney')"
-          />
-        </section>
+        <ChinaMarketSettings
+          :saved="saved"
+          :supported="chinaSupported"
+          :busy="busy"
+          :saving="saving"
+          :testing="testing"
+          :results="results"
+          @toggle="toggle"
+          @test="test"
+        />
         <section class="stack-sm" aria-labelledby="market-global">
           <div class="row-between row-wrap">
-            <h3 id="market-global" class="row-wrap">
+            <h3 id="market-global">
               <Earth :size="16" class="accent" />
               {{ t('market.global') }}
             </h3>
             <el-tag v-if="changed" type="warning" size="small">{{ t('market.unsaved') }}</el-tag>
           </div>
-          <el-select v-model="provider" :disabled="busy" :aria-label="t('market.source')">
+          <label for="global-source">{{ t('market.source') }}</label>
+          <el-select id="global-source" v-model="provider" :disabled="busy" :aria-label="t('market.source')">
             <el-option
               v-for="option in options"
               :key="option.value"
@@ -266,7 +259,7 @@ async function test(target: MarketProviderId) {
               </el-button>
             </div>
             <template v-else>
-              <div class="row-between">
+              <div class="row-between row-wrap">
                 <label for="market-key">{{ t(provider === 'custom' ? 'market.optionalKey' : 'market.key') }}</label>
                 <el-button v-if="replacing" link :disabled="busy" @click="resetInput">{{ t('common.cancel') }}</el-button>
               </div>
@@ -287,10 +280,10 @@ async function test(target: MarketProviderId) {
             :quota="saved.quotas[provider]"
             :disabled="busy || !ready"
             :testing="testing === provider"
-            :result="globalResult"
+            :result="results[provider]"
             @test="test(provider)"
           />
-          <div v-if="changed" class="row-wrap">
+          <div v-if="changed" class="row-wrap save-actions">
             <el-button type="primary" :disabled="busy || !ready" :loading="saving === 'global'" @click="saveGlobal">
               {{ t('market.save') }}
             </el-button>
@@ -300,11 +293,23 @@ async function test(target: MarketProviderId) {
           </div>
         </section>
       </div>
-      <div class="details stack-xs field-hint">
-        <span>{{ t('market.dailyHint', { timezone: auth.family?.timezone ?? '' }) }}</span>
-        <span v-if="lastSync">{{ t('market.lastAttempt', { date: lastSync }) }}</span>
+      <MarketSyncSettings
+        :saved="saved"
+        :timezone="auth.family?.timezone"
+        :busy="busy"
+        :changed="changed"
+        :saving="saving === 'autoSync'"
+        :syncing="!!syncing"
+        @toggle="toggle('autoSync')"
+        @sync="syncNow"
+      />
+      <div v-if="activityError" class="row-wrap error" role="alert">
+        {{ t('market.activityError') }}
+        <el-button link type="primary" :disabled="busy" @click="refreshActivity">{{ t('common.refreshLatest') }}</el-button>
+      </div>
+      <div class="stack-xs field-hint">
         <span>{{ t('market.privacy') }}</span>
-        <span v-if="saved.chinaEnabled || provider !== 'off'">{{ t('market.testHint') }}</span>
+        <span v-if="hasMarketSource(saved) || provider !== 'off'">{{ t('market.testHint') }}</span>
       </div>
     </div>
     <div v-if="saveError" class="row-wrap error" role="alert">
@@ -316,10 +321,14 @@ async function test(target: MarketProviderId) {
 
 <style scoped>
 .market-panel {
+  container-type: inline-size;
   scroll-margin-top: calc(var(--topbar-height) + 1rem);
   overflow-wrap: anywhere;
 }
 h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin: 0;
   min-height: 32px;
   font-size: 14px;
@@ -328,10 +337,11 @@ h3 {
 a { white-space: nowrap; }
 .markets {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.2rem;
 }
 .markets section { min-width: 0; }
-.markets section + section, .details {
+.markets section + section {
   border-top: 1px solid var(--color-border);
   padding-top: 1rem;
 }
@@ -342,7 +352,10 @@ a { white-space: nowrap; }
 .consent input { margin: 0.2rem 0; align-self: flex-start; }
 .error { color: var(--color-rose-deep); font-size: 13px; margin-top: 0.45rem; }
 .el-button + .el-button { margin-left: 0; }
-@media (min-width: 800px) {
+@container (max-width: 330px) {
+  .save-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
+@container (min-width: 740px) {
   .markets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .markets section + section {
     border-top: 0;

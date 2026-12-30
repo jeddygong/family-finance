@@ -78,6 +78,13 @@
       "when": 1798620000000,
       "tag": "0010_holding_currency",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798626736107,
+      "tag": "0011_china_wealth_quotes",
+      "breakpoints": true
     }
   ]
 }

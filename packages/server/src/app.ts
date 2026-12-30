@@ -147,7 +147,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
     });
   }
 
-  const market = new MarketSync(dbClient, getNow, env.MARKET_CUSTOM_URL, options.marketFetch);
+  const market = new MarketSync(dbClient, getNow, env.MARKET_CUSTOM_URL, options.marketFetch, env.MARKET_CHINAWEALTH_SIGN_KEY);
   app.decorate('market', market);
   app.addHook('onListen', async () => {
     market.start(() => app.log.warn('Scheduled market refresh failed'));

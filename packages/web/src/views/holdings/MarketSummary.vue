@@ -9,11 +9,11 @@ import MarketLabel from './MarketLabel.vue';
 const props = defineProps<{ market: HoldingMarketStatus; type: HoldingType }>();
 const auth = useAuthStore();
 const { t, locale } = useI18n();
-const manualType = computed(() => !supportsMarketQuotes(props.type) ||
-  (!supportsBuiltInPrices(props.type) && ['manual', 'unsupported'].includes(props.market.mode)));
+const manualType = computed(() => !supportsBuiltInPrices(props.type) &&
+  ['manual', 'unsupported', 'settled'].includes(props.market.mode));
 const hint = computed(() => {
   const { market, type } = props;
-  if (!supportsMarketQuotes(type)) return t('quotes.manualHint');
+  if (manualType.value && !supportsMarketQuotes(type)) return t('quotes.manualHint');
   if (manualType.value) return t(type === 'gold' ? 'gold.manual' : 'quotes.manualOnly');
   if (market.mode === 'missing_units') return t(type === 'gold' ? 'gold.addUnits' : 'quotes.addUnits');
   if (market.mode === 'off') return t('quotes.enable');

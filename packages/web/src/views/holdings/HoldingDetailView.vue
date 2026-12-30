@@ -133,6 +133,7 @@ const history = computed(() => events.value.map((event, index, all) => ({
 })));
 
 const infoModalOpen = ref(false);
+const instrument = ref<InstanceType<typeof HoldingInstrumentFields>>();
 const infoSubmitting = ref(false);
 const infoError = ref('');
 const infoConflict = ref(false);
@@ -152,6 +153,7 @@ const infoForm = reactive({
   name: '',
   symbol: '',
   exchange: '',
+  chinaWealthRegCode: '',
   institutionId: '',
   type: 'demand' as HoldingType,
   ownerUserId: '',
@@ -362,6 +364,7 @@ async function openEditInfoModal() {
   infoForm.name = holding.value.name;
   infoForm.symbol = holding.value.symbol;
   infoForm.exchange = holding.value.exchange;
+  infoForm.chinaWealthRegCode = holding.value.chinaWealthRegCode ?? '';
   infoForm.institutionId = holding.value.institutionId;
   infoForm.type = holding.value.type;
   infoForm.ownerUserId = holding.value.ownerUserId;
@@ -401,7 +404,7 @@ async function openEditInfoModal() {
 }
 
 async function handleSaveInfo() {
-  if (!holding.value) return;
+  if (!holding.value || instrument.value?.pending || infoSubmitting.value) return;
   if (!validInstrumentField(infoForm.symbol)) {
     infoError.value = MESSAGES.invalidSymbol;
     return;
@@ -484,6 +487,7 @@ async function handleSaveInfo() {
       name: infoForm.name.trim(),
       symbol: infoForm.symbol.trim(),
       exchange: infoForm.exchange.trim(),
+      chinaWealthRegCode: infoForm.chinaWealthRegCode,
       institutionId: infoForm.institutionId,
       type: infoForm.type,
       ownerUserId: infoForm.ownerUserId,
@@ -559,7 +563,7 @@ onMounted(() => {
           <p class="eyebrow">
             {{ institutionLabel(holding.institutionName) }} · {{ holdingTypeLabel(holding.type) }}
             <span v-if="holding.symbol || holding.exchange" class="mono">
-              · {{ [holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
+              · {{ [holding.chinaWealthRegCode || holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
             </span>
           </p>
           <div class="row-wrap">
@@ -975,13 +979,24 @@ onMounted(() => {
             <span class="field-hint">{{ localizeMessage(MESSAGES.usdTypeLocked) }}</span>
           </div>
           <HoldingInstrumentFields
+            ref="instrument"
             v-model:symbol="infoForm.symbol"
             v-model:exchange="infoForm.exchange"
+            v-model:registration="infoForm.chinaWealthRegCode"
             :type="infoForm.type"
             :currency="holding?.currency"
             :has-units="hasProjectedUnits"
             :settled="summary?.status === 'settled'"
           />
+          <el-button
+            v-if="instrument?.wealthName && instrument.wealthName !== infoForm.name"
+            link
+            type="primary"
+            class="use-wealth-name"
+            @click="infoForm.name = instrument.wealthName"
+          >
+            {{ t('wealth.useName') }}
+          </el-button>
 
           <div class="form-grid form-grid-2">
             <el-form-item :label="t('holdingDetail.firstBought')" required>
@@ -1154,7 +1169,7 @@ onMounted(() => {
       <template #footer>
         <div class="row-wrap justify-end">
           <el-button @click="infoModalOpen = false">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" :loading="infoSubmitting" @click="handleSaveInfo">
+          <el-button type="primary" :loading="infoSubmitting" :disabled="instrument?.pending" @click="handleSaveInfo">
             {{ t('common.save') }}
           </el-button>
         </div>
@@ -1164,6 +1179,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.use-wealth-name { margin: 0 0 1rem; }
+
 .page-header {
   overflow-wrap: anywhere;
 }

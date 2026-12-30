@@ -39,7 +39,7 @@ async function fixture(databasePath = ':memory:', customUrl = endpoint) {
   };
   const app = await createTestApp({
     now: () => clock.now,
-    env: { MARKET_CUSTOM_URL: customUrl, DATABASE_PATH: databasePath },
+    env: { MARKET_CUSTOM_URL: customUrl, DATABASE_PATH: databasePath, MARKET_CHINAWEALTH_SIGN_KEY: '' },
     marketFetch: async (input, init) => {
       const url = new URL(input.toString());
       calls.push({ url, headers: new Headers(init?.headers) });
@@ -72,6 +72,35 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('rejects ChinaWealth probes and configuration when the server has no signing key', async () => {
+    const { admin, calls } = await household();
+    const before = (await save(admin, china)).json();
+    expect(before).toMatchObject({ chinaWealthEnabled: false, chinaWealthAvailable: false, quotas: { chinawealth: { used: 0 } } });
+    const current = { ...china, version: before.version };
+    expect((await save(admin, { ...current, globalProvider: 'chinawealth' })).statusCode).toBe(400);
+    expect((await save(admin, { ...current, chinaWealthEnabled: true })).statusCode).toBe(400);
+    expect((await admin.post(probe, { provider: 'chinawealth' })).statusCode).toBe(400);
+    expect((await admin.get(settings)).json()).toEqual(before);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('can still preview a confirmed NAV using a v1.5.5 cache key and payload without refetching', async () => {
+    const { app, admin, calls, clock } = await household();
+    expect((await save(admin, china)).statusCode).toBe(200);
+    // Keep the old on-disk format independent of the current cache writer.
+    app.dbClient.sqlite.prepare('INSERT INTO market_cache (instrument, fetched_at, quotes) VALUES (?, ?, ?)').run(
+      '["eastmoney","018737","","CNY"]', clock.now.getTime() - 60_000,
+      JSON.stringify([{
+        symbol: '018737', exchange: '', currency: 'CNY', provider: 'eastmoney', fundName: '测试债券C',
+        unitPrice: '1.1234', date: '2026-05-07', kind: 'nav',
+      }]),
+    );
+    expect((await admin.post(preview, fund)).json()).toEqual({
+      ok: true, symbol: '018737', name: '测试债券C', unitPrice: '1.1234', date: '2026-05-07',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
   it('only previews opted-in six-digit mainland funds, without needing units or creating a holding', async () => {
     const { app, admin, member, calls, scenario } = await household();
     expect((await createSessionClient(app).post(preview, fund)).statusCode).toBe(401);
@@ -145,14 +174,14 @@ describe('market connections', () => {
     const { app, admin, member, calls } = await household();
     expect((await createSessionClient(app).get(capabilities)).statusCode).toBe(401);
     expect((await member.get(capabilities)).json()).toEqual({
-      chinaEnabled: false, globalProvider: 'off', autoSync: true,
+      chinaEnabled: false, chinaWealthEnabled: false, globalProvider: 'off', autoSync: true,
     });
     const selection = { chinaEnabled: true, globalProvider: 'custom', autoSync: false };
     expect((await save(admin, { ...selection, version: 0, keys: { custom: 'test-only' } })).statusCode).toBe(200);
     for (const client of [admin, member]) {
       const response = await client.get(capabilities);
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual(selection);
+      expect(response.json()).toEqual({ ...selection, chinaWealthEnabled: false });
       expect(response.headers['cache-control']).toBe('no-store');
     }
     expect((await member.get(settings)).statusCode).toBe(403);

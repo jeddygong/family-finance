@@ -1,4 +1,5 @@
 import type {
+  ChinaWealthPreview,
   FundPreview,
   MarketCapabilities,
   MarketSettings,
@@ -27,6 +28,14 @@ export function testMarketProvider(input: MarketTestInput): Promise<MarketTestRe
 
 export function previewFund(symbol: string, exchange: string): Promise<FundPreview> {
   return apiRequest('/api/market/fund-preview', { method: 'POST', body: { symbol, exchange } });
+}
+
+export function previewChinaWealth(prodRegCode: string): Promise<ChinaWealthPreview> {
+  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode } });
+}
+
+export function previewChinaWealthNav(prodRegCode: string, subShareCode: string): Promise<FundPreview> {
+  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode, subShareCode } });
 }
 
 export function syncMarket(scope: { holdingId?: string; memberId?: string }): Promise<MarketSyncResult> {

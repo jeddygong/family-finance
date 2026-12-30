@@ -117,7 +117,7 @@ it('keeps gold manual for built-in feeds and explains per-gram pricing on custom
   expect(instrumentHint({ ...gold, symbol: '' }, 'CNY', custom, false).suggestUnits).toBe(false);
 });
 
-it('never prompts for bank quotes or units, even with a custom feed', () => {
+it('keeps unlinked bank holdings manual even with a custom feed', () => {
   const custom = { ...east, globalProvider: 'custom', autoSync: true } as const;
   for (const config of [east, custom, null]) {
     for (const symbol of ['', bank.symbol]) {

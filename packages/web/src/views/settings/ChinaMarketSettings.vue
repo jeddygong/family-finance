@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import type { MarketProviderId, MarketSettings, MarketTestResult } from '@family-finance/shared';
+import { Landmark } from 'lucide-vue-next';
+import { useI18n } from '../../i18n';
+import { canToggleChinaSource, chinaSources, hasChinaSource, type ChinaProvider, type ChinaToggle } from './marketSettings';
+import MarketConnection from './MarketConnection.vue';
+
+defineProps<{
+  saved: MarketSettings;
+  supported: boolean;
+  busy: boolean;
+  saving?: string;
+  testing?: MarketProviderId;
+  results: Partial<Record<ChinaProvider, MarketTestResult>>;
+}>();
+defineEmits<{ toggle: [field: ChinaToggle]; test: [provider: ChinaProvider] }>();
+const { t } = useI18n();
+</script>
+
+<template>
+  <section class="stack-sm" aria-labelledby="market-china">
+    <h3 id="market-china" class="row-wrap">
+      <Landmark :size="16" class="accent" />
+      {{ t('market.china') }}
+    </h3>
+    <span class="field-hint">{{ t(supported ? 'market.chinaUsage' : 'market.cnyOnly') }}</span>
+    <div
+      v-for="(provider, field) in chinaSources"
+      :key="provider"
+      class="source stack-xs"
+      role="group"
+      :aria-label="t(`market.provider.${provider}`)"
+    >
+      <div class="row-between">
+        <div class="row-wrap">
+          <label :for="'market-' + provider">{{ t(`market.provider.${provider}`) }}</label>
+          <el-tag v-if="provider === 'eastmoney'" size="small">{{ t('market.noKey') }}</el-tag>
+          <el-tag v-else-if="supported && !saved.chinaWealthAvailable" type="info" size="small">
+            {{ t('market.needsSetup') }}
+          </el-tag>
+        </div>
+        <el-switch
+          :id="'market-' + provider"
+          :aria-label="t(`market.provider.${provider}`)"
+          :model-value="!!saved[field]"
+          :loading="saving === field"
+          :disabled="busy || !canToggleChinaSource(saved, field, supported)"
+          @change="$emit('toggle', field)"
+        />
+      </div>
+      <template v-if="supported">
+        <span v-if="provider === 'eastmoney'" class="field-hint">
+          {{ t('market.chinaHint') }}
+          <a href="https://about.eastmoney.com/home/protocol" target="_blank" rel="noopener noreferrer">{{ t('market.chinaTerms') }} ↗</a>
+        </span>
+        <template v-else>
+          <span class="field-hint">{{ t('market.chinaWealthHint') }}</span>
+          <span v-if="!saved.chinaWealthAvailable" class="field-hint">{{ t('market.chinaWealthMissing') }}</span>
+        </template>
+        <MarketConnection
+          v-if="hasChinaSource(saved, provider)"
+          :quota="saved.quotas[provider]"
+          :disabled="busy"
+          :testing="testing === provider"
+          :result="results[provider]"
+          @test="$emit('test', provider)"
+        />
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+h3 { margin: 0; min-height: 32px; font-size: 14px; }
+.accent, a { color: var(--color-accent); }
+a { white-space: nowrap; }
+.el-switch { flex-shrink: 0; }
+.source { overflow-wrap: anywhere; }
+.source + .source { border-top: 1px solid var(--color-divider); padding-top: 0.65rem; }
+</style>

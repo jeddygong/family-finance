@@ -1,3 +1,4 @@
+import { createFxRateLookup } from '@family-finance/market';
 import { currencySchema, MESSAGES } from '@family-finance/shared';
 import type { FastifyInstance } from 'fastify';
 import { z as zod } from 'zod';
@@ -11,7 +12,6 @@ import {
 } from '../../security/auth-hook';
 import { getFamilyOrThrow } from '../common';
 import * as holdingsService from './service';
-import { createFxRateLookup } from './usd-rate';
 
 export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/institutions', { preHandler: requireAuthPreHandler }, async (request) => {
@@ -60,7 +60,7 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/holdings', { preHandler: requireAuthPreHandler }, async (request) => {
     const auth = requireAuth(request);
-    return holdingsService.listHoldingsOverview(app.dbClient, auth, app.now(), request.query);
+    return holdingsService.listHoldingsOverview(app.dbClient, auth, app.now(), request.query, app.market.settings);
   });
 
   app.get('/api/holdings/performance', { preHandler: requireAuthPreHandler }, async (request) => {
@@ -111,13 +111,13 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: requireAuthPreHandler },
     async (request) => {
       const auth = requireAuth(request);
-      return holdingsService.getHoldingDetail(app.dbClient, auth, request.params.id, app.now());
+      return holdingsService.getHoldingDetail(app.dbClient, auth, request.params.id, app.now(), app.market.settings);
     },
   );
 
   app.post('/api/holdings', { preHandler: requireAuthPreHandler }, async (request, reply) => {
     const auth = requireAuth(request);
-    const created = holdingsService.createHolding(app.dbClient, auth, request.body, app.now());
+    const created = holdingsService.createHolding(app.dbClient, auth, request.body, app.now(), app.market.settings);
     return reply.status(created.statusCode).send(created.body);
   });
 

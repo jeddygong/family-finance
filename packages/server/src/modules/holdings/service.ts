@@ -14,6 +14,7 @@ import {
   getBackdatedBeforeValuationHint,
   holdingTypeSchema,
   institutionNameSchema,
+  isChinaWealthLink,
   isIsoDate,
   normalizeAmountText,
   replayHoldingEvents,
@@ -59,7 +60,7 @@ import * as holdingsRepo from './repository';
 import { checkDefaultAccount, resolveFunding, touchInvestmentAccounts } from './funding';
 import { listFamilyAccounts } from '../accounts/repository';
 import { canManageAccount } from '../accounts/service';
-import { statusReader } from '../market/settings';
+import type { MarketPreferences } from '../market/settings';
 
 const amountInputSchema = zod.union([zod.string(), zod.number()]).transform((value) =>
   typeof value === 'number' ? String(value) : value,
@@ -71,6 +72,13 @@ const institutionBodySchema = zod.object({
 
 const symbolSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidSymbol);
 const exchangeSchema = zod.string().trim().refine(validInstrumentField, MESSAGES.invalidExchange);
+const registrationSchema = zod.string().trim().max(32, MESSAGES.invalidSymbol);
+
+function validateBankLink(chinaWealthRegCode: string, symbol: string, type: HoldingRow['type'], currency: CurrencyCode, family: FamilyRow) {
+  if (chinaWealthRegCode && !isChinaWealthLink({ chinaWealthRegCode, symbol, type, currency }, family.currency)) {
+    throw new ValidationError(MESSAGES.invalidSymbol);
+  }
+}
 
 // Keep fractional units and NAV as exact decimal text until conversion to money.
 const decimalInputSchema = zod.string().trim().max(64).nullable()
@@ -95,6 +103,7 @@ const createHoldingSchema = zod.object({
   name: zod.string().optional().default(''),
   symbol: symbolSchema.default(''),
   exchange: exchangeSchema.default(''),
+  chinaWealthRegCode: registrationSchema.default(''),
   institutionId: zod.string().trim().optional().default(''),
   type: holdingTypeSchema.optional().default('demand'),
   ownerUserId: zod.string().trim().optional(),
@@ -124,6 +133,7 @@ const updateHoldingSchema = zod.object({
   name: zod.string().optional(),
   symbol: symbolSchema.optional(),
   exchange: exchangeSchema.optional(),
+  chinaWealthRegCode: registrationSchema.optional(),
   institutionId: zod.string().trim().optional(),
   type: holdingTypeSchema.optional(),
   ownerUserId: zod.string().trim().optional(),
@@ -204,6 +214,7 @@ function enrichHolding(
     name: holding.name,
     symbol: holding.symbol,
     exchange: holding.exchange,
+    chinaWealthRegCode: holding.chinaWealthRegCode,
     institutionId: holding.institutionId,
     institutionName: institution?.name ?? '未知机构',
     type: holding.type,
@@ -452,6 +463,7 @@ export function listHoldingsOverview(
   authContext: AuthContext,
   now: Date,
   query: unknown,
+  settings: Pick<MarketPreferences, 'statusReader'>,
 ) {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const { familyInstitutions, institutionsById, usersById, accountsById } = buildLookupContext(
@@ -460,7 +472,7 @@ export function listHoldingsOverview(
   );
 
   const histories = portfolioHistories(dbClient.db, family.id, query);
-  const readMarket = statusReader(dbClient.db, family);
+  const readMarket = settings.statusReader(family);
   const enrichedAll = histories.map(({ holding, events }) => {
     const summary = computeHoldingSummary(holding, events, today, family.currency);
     return {
@@ -551,6 +563,7 @@ export function getHoldingDetail(
   authContext: AuthContext,
   holdingId: string,
   now: Date,
+  settings: Pick<MarketPreferences, 'statusReader'>,
 ) {
   const { family, today } = getFamilyToday(dbClient.db, authContext.user.familyId, now);
   const holding = holdingsRepo.findFamilyHolding(
@@ -576,7 +589,7 @@ export function getHoldingDetail(
     today,
     holding: {
       ...enrichHolding(holding, summary, institutionsById, usersById, accountsById, authContext.user),
-      market: statusReader(dbClient.db, family)(holding, summary),
+      market: settings.statusReader(family)(holding, summary),
     },
     summary,
     events: orderedEvents,
@@ -642,6 +655,7 @@ function assertHoldingRetry(
     holding.currency !== expectedCurrency ||
     holding.institutionId !== input.institutionId || holding.note !== input.note.trim() ||
     holding.symbol !== input.symbol || holding.exchange !== input.exchange ||
+    holding.chinaWealthRegCode !== input.chinaWealthRegCode ||
     holding.ownerUserId !== (input.ownerUserId || holding.createdBy) ||
     holding.defaultAccountId !== initialDefaultAccount(input) ||
     holding.maturityOn !== (input.maturityOn?.trim() || null)
@@ -676,6 +690,7 @@ export function createHolding(
   authContext: AuthContext,
   input: unknown,
   now: Date,
+  settings: Pick<MarketPreferences, 'statusReader'>,
 ) {
   const parsed = parseOrThrow(createHoldingSchema, input);
   const nowIso = now.toISOString();
@@ -688,7 +703,7 @@ export function createHolding(
         if (existing.createdBy !== authContext.user.id || existing.deletedAt) {
           throw new ConflictError('记录编号已被使用');
         }
-        const body = getHoldingDetail(dbClient, authContext, existing.id, now);
+        const body = getHoldingDetail(dbClient, authContext, existing.id, now, settings);
         assertHoldingRetry(existing, body.events, parsed, family);
         return { statusCode: 200, body };
       }
@@ -715,6 +730,7 @@ export function createHolding(
       name: parsed.name,
       symbol: parsed.symbol,
       exchange: parsed.exchange,
+      chinaWealthRegCode: parsed.chinaWealthRegCode,
       institutionId: parsed.institutionId,
       type: parsed.type,
       ownerUserId:
@@ -740,6 +756,7 @@ export function createHolding(
     });
     throwIfFieldErrors(errors);
     const holdingCurrency = resolveHoldingCurrency({ type: draft.type, currency: draft.currency }, family.currency);
+    validateBankLink(draft.chinaWealthRegCode, draft.symbol, draft.type, holdingCurrency, family);
     const initialAmountCurrency = draft.initialAmountCurrency ?? holdingCurrency;
 
     const funding = resolveFunding('buy_initial', parsed);
@@ -757,6 +774,7 @@ export function createHolding(
       name: draft.name.trim(),
       symbol: draft.symbol,
       exchange: draft.exchange,
+      chinaWealthRegCode: draft.chinaWealthRegCode,
       institutionId: draft.institutionId,
       type: draft.type,
       currency: holdingCurrency,
@@ -865,6 +883,12 @@ export function updateHolding(
     const nextName = (parsed.name !== undefined ? parsed.name : existing.name).trim();
     const nextInstitutionId = parsed.institutionId ?? existing.institutionId;
     const nextType = parsed.type ?? existing.type;
+    const nextSymbol = parsed.symbol ?? existing.symbol;
+    // Preserve links on partial edits. Never carry a link to an instrument
+    // changed by an older client that cannot confirm the new share class.
+    const nextRegCode = parsed.chinaWealthRegCode ??
+      (nextType === existing.type && nextSymbol === existing.symbol ? existing.chinaWealthRegCode : '');
+    validateBankLink(nextRegCode, nextSymbol, nextType, existing.currency, family);
     if (parsed.currency !== undefined && parsed.currency !== existing.currency) {
       throw new ValidationError(MESSAGES.usdTypeLocked);
     }
@@ -1037,8 +1061,9 @@ export function updateHolding(
       familyId: authContext.user.familyId,
       expectedVersion: parsed.version,
       name: nextName,
-      symbol: parsed.symbol ?? existing.symbol,
+      symbol: nextSymbol,
       exchange: parsed.exchange ?? existing.exchange,
+      chinaWealthRegCode: nextRegCode,
       institutionId: nextInstitutionId,
       type: nextType,
       ownerUserId: nextOwnerUserId,

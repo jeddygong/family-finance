@@ -14,6 +14,8 @@ import {
   holdingEvents,
   holdings,
   institutions,
+  marketCache,
+  marketRequests,
   marketSettings,
   marketStatus,
   sessions,
@@ -137,7 +139,7 @@ describe('database layer & schema constraints', () => {
   });
 
   const releases = [
-    '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview', '1.5.4',
+    '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview', '1.5.4', '1.5.5',
   ];
   it.each(releases)('upgrades a v%s file without losing financial records or user preferences', (version) => {
     const migration = releases.indexOf(version);
@@ -157,9 +159,12 @@ describe('database layer & schema constraints', () => {
     const records = (client: typeof legacy) => ({
       holdings: client.sqlite.prepare<[], { id: string }>('SELECT * FROM holdings ORDER BY id').all(),
       events: client.sqlite.prepare<[], object>('SELECT * FROM holding_events ORDER BY id').all(),
-      statuses: migration >= 3
-        ? client.db.select().from(marketStatus).orderBy(marketStatus.holdingId).all()
-        : [],
+      market: migration >= 3 ? {
+        settings: client.sqlite.prepare<[], object>('SELECT * FROM market_settings').get(),
+        statuses: client.db.select().from(marketStatus).orderBy(marketStatus.holdingId).all(),
+        cache: client.db.select().from(marketCache).orderBy(marketCache.instrument).all(),
+        requests: client.db.select().from(marketRequests).orderBy(marketRequests.id).all(),
+      } : null,
       transactions: client.sqlite.prepare<[], object>('SELECT * FROM transactions ORDER BY id').all(),
     });
     let before: ReturnType<typeof records>;
@@ -200,7 +205,10 @@ describe('database layer & schema constraints', () => {
         legacy.sqlite.exec(`
           UPDATE holding_events SET provider='yahoo' WHERE id='ev';
           INSERT INTO market_settings VALUES ('f', 4, 0, 'yahoo', 1, '{}', '2026-01-02');
-          INSERT INTO market_status VALUES ('a', 'NYSE:IBM', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
+          INSERT INTO market_status VALUES ('a', '["yahoo","IBM","NYSE","USD"]', '2026-01-02', '2026-01-02', '2026-01-02', NULL);
+          INSERT INTO market_requests (provider, requested_at) VALUES ('yahoo', 1767387600000);
+          INSERT INTO market_cache VALUES ('["yahoo","IBM","NYSE","USD"]', 1767387600000,
+            '[{"symbol":"IBM","exchange":"NYSE","currency":"USD","date":"2026-01-02","unitPrice":"125","kind":"close","provider":"yahoo"}]');
         `);
       }
       if (migration >= 4) {
@@ -243,6 +251,10 @@ describe('database layer & schema constraints', () => {
       if (migration >= 9) {
         legacy.sqlite.exec("UPDATE holdings SET type='usd_wealth' WHERE id='a'");
       }
+      if (migration >= 10) {
+        // v1.5.5 may already hold instruments denominated outside the household currency.
+        legacy.sqlite.exec("UPDATE holdings SET currency=CASE WHEN id='a' THEN 'USD' ELSE 'EUR' END");
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -253,13 +265,16 @@ describe('database layer & schema constraints', () => {
       expect(records(upgraded)).toEqual({
         holdings: before.holdings.map((row) => ({
           currency: migration >= 1 ? 'USD' : 'CNY',
+          china_wealth_reg_code: '',
           symbol: '', exchange: '', default_account_id: migration >= 5 && row.id === 'a' ? 'bank' : null, ...row,
         })),
         events: before.events.map((row) => ({
           quantity: null, unit_price: null, provider: null, account_id: null, fee_cents: 0, reinvest: 0,
           usd_amount_cents: null, usd_fee_cents: null, usd_cny_rate: null, ...row,
         })),
-        statuses: before.statuses,
+        market: before.market && {
+          ...before.market, settings: { ...before.market.settings, china_wealth_enabled: 0 },
+        },
         transactions: before.transactions.map((row) => ({ account_id: null, ...row })),
       });
       expect(upgraded.db.select().from(accounts).all()).toMatchObject(
@@ -270,7 +285,7 @@ describe('database layer & schema constraints', () => {
       );
       if (migration >= 3) {
         expect(upgraded.db.select().from(marketSettings).get()).toMatchObject({
-          globalProvider: 'yahoo', autoSync: true, version: 4,
+          globalProvider: 'yahoo', autoSync: true, version: 4, chinaWealthEnabled: false,
         });
       }
       expect(upgraded.db.select().from(families).get()?.currency).toBe(migration >= 1 ? 'USD' : 'CNY');

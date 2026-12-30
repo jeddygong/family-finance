@@ -195,8 +195,20 @@ importers:
         specifier: ^3.0.9
         version: 3.2.7(@types/node@22.20.8)(tsx@4.23.16)
 
+  packages/market:
+    dependencies:
+      '@family-finance/shared':
+        specifier: workspace:*
+        version: link:../shared
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+
   packages/server:
     dependencies:
+      '@family-finance/market':
+        specifier: workspace:*
+        version: link:../market
       '@family-finance/shared':
         specifier: workspace:*
         version: link:../shared

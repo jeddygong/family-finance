@@ -10,6 +10,13 @@ export function instrumentHint(
   hasUnits: boolean,
 ) {
   const { type, symbol } = instrument;
+  if (type === 'bank_wealth') {
+    if (!config || marketRoute(config, instrument, currency).provider !== 'chinawealth') {
+      return { text: '', suggestUnits: false };
+    }
+    const message = !hasUnits ? 'wealth.needUnits' : config.autoSync ? 'wealth.readyAuto' : 'wealth.readyManual';
+    return { text: t(message), suggestUnits: !hasUnits };
+  }
   if (!supportsMarketQuotes(type)) return { text: '', suggestUnits: false };
   if (instrument.currency && instrument.currency !== currency) {
     return { text: t('usd.noMarketAuto'), suggestUnits: false };

@@ -24,6 +24,7 @@ export interface EnrichedHolding {
   market?: HoldingMarketStatus;
   symbol: string;
   exchange: string;
+  chinaWealthRegCode?: string;
   id: string;
   name: string;
   institutionId: string;
@@ -187,6 +188,7 @@ export function createHolding(payload: HoldingFundingDraft & {
   id?: string;
   symbol?: string;
   exchange?: string;
+  chinaWealthRegCode?: string;
   initialQuantity?: string;
   initialUnitPrice?: string;
   initialValuationOn?: string;
@@ -219,6 +221,7 @@ export function updateHolding(
     name?: string;
     symbol?: string;
     exchange?: string;
+    chinaWealthRegCode?: string;
     institutionId?: string;
     type?: HoldingType;
     ownerUserId?: string;

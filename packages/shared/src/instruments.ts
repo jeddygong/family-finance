@@ -6,10 +6,24 @@ export interface HoldingInstrument {
   type: HoldingType;
   symbol: string;
   exchange: string;
+  chinaWealthRegCode?: string;
   currency?: CurrencyCode;
 }
 
-// Manual holdings can carry a reference code without sending it to any feed.
+export function isChinaWealthRegCode(value: string) {
+  return /^[A-Z][0-9]{13}$/.test(value);
+}
+
+export function isChinaWealthShareCode(value: string) {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$/.test(value);
+}
+
+export function isChinaWealthLink(holding: Partial<HoldingInstrument>, currency: CurrencyCode) {
+  return holding.type === 'bank_wealth' && currency === 'CNY' && (!holding.currency || holding.currency === currency) &&
+    isChinaWealthRegCode(holding.chinaWealthRegCode ?? '') && isChinaWealthShareCode(holding.symbol ?? '');
+}
+
+// Generic exchange / symbol routing never sends manual bank reference codes.
 export function supportsMarketQuotes(type: HoldingType) {
   return type !== 'bank_wealth' && type !== 'usd_wealth';
 }
@@ -55,11 +69,16 @@ export function mainlandListing(holding: HoldingInstrument) {
 // The form and the scheduler must agree on routing. A matching provider can
 // attempt a lookup, but only its response can confirm coverage and currency.
 export function marketRoute(
-  config: Pick<MarketCapabilities, 'chinaEnabled' | 'globalProvider'>,
+  config: Pick<MarketCapabilities, 'chinaEnabled' | 'chinaWealthEnabled' | 'globalProvider'>,
   holding: HoldingInstrument,
   currency: CurrencyCode,
 ): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
   const { type, symbol, exchange } = holding;
+  if (isChinaWealthLink(holding, currency)) {
+    return config.chinaWealthEnabled
+      ? { mode: 'ready', provider: 'chinawealth' }
+      : { mode: 'off', provider: null };
+  }
   if (!symbol.trim() || !supportsMarketQuotes(type) || (holding.currency && holding.currency !== currency)) {
     return { mode: 'manual', provider: null };
   }

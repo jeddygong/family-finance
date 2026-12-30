@@ -1,0 +1,57 @@
+import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { isChinaWealthRegCode, isChinaWealthShareCode, type ChinaWealthPreview } from '@family-finance/shared';
+import { ApiError } from '../../api/client';
+import { previewChinaWealth } from '../../api/market';
+
+// A registration may cover several classes. Only an explicit lookup can link
+// a previously manual product, even when its old code looks like a registration.
+export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string>, enabled: Ref<boolean>) {
+  const initial = { registration: registration.value, symbol: symbol.value };
+  const result = ref<ChinaWealthPreview>();
+  const loading = ref(false);
+  const valid = computed(() => isChinaWealthRegCode(registration.value));
+  const product = computed(() => result.value?.ok && result.value.prodRegCode === registration.value
+    ? result.value : undefined);
+  const selected = computed(() => product.value?.subShareCodes.includes(symbol.value) ? symbol.value : '');
+  const unchanged = computed(() => !!initial.registration && registration.value === initial.registration &&
+    symbol.value === initial.symbol);
+  const pending = computed(() => loading.value || (!!registration.value &&
+    (product.value ? !selected.value : !unchanged.value)));
+
+  let generation = 0;
+  const reset = () => {
+    generation++;
+    loading.value = false;
+    result.value = undefined;
+  };
+  watch([registration, enabled], reset, { flush: 'sync' });
+  onScopeDispose(reset);
+
+  async function lookup() {
+    if (!enabled.value || !valid.value || loading.value) return;
+    reset();
+    const request = generation;
+    loading.value = true;
+    try {
+      const response = await previewChinaWealth(registration.value);
+      if (request !== generation) return;
+      if (response.ok) {
+        if (response.prodRegCode !== registration.value || !response.subShareCodes.length ||
+            !response.subShareCodes.every(isChinaWealthShareCode)) {
+          result.value = { ok: false, error: 'invalid_data' };
+          return;
+        }
+        // A statement code that conflicts with a sole class also needs confirmation.
+        if (!symbol.value.trim() && response.subShareCodes.length === 1) symbol.value = response.subShareCodes[0]!;
+      }
+      result.value = response;
+    } catch (error) {
+      if (request === generation) result.value = {
+        ok: false, error: error instanceof ApiError && error.status === 429 ? 'quota' : 'unavailable',
+      };
+    } finally {
+      if (request === generation) loading.value = false;
+    }
+  }
+  return { valid, result, product, selected, loading, pending, unchanged, lookup };
+}

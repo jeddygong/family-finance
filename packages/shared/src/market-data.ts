@@ -13,7 +13,7 @@ export interface QuoteRequest {
 }
 
 export interface MarketQuote extends QuoteRequest {
-  /** Confirmed mainland fund name, when supplied alongside the NAV. */
+  /** Confirmed fund or bank product name, when supplied alongside the NAV. */
   fundName?: string;
   unitPrice: string;
   kind: 'close' | 'nav' | 'estimate';
@@ -40,13 +40,18 @@ export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | nul
   };
 }
 
-export const MARKET_PROVIDERS = ['eastmoney', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
+/** Fixed start of the daily refresh window in the household time zone. */
+export const MARKET_SYNC_TIME = '21:00';
+export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
 export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
-export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney'> | 'off';
+export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth'> | 'off';
 export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'no_data' | 'currency'
   | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict';
 export type FundPreview =
   | { ok: true; symbol: string; name: string; unitPrice: string; date: string }
+  | { ok: false; error: MarketFailure | 'disabled' };
+export type ChinaWealthPreview =
+  | { ok: true; prodRegCode: string; name: string; subShareCodes: string[] }
   | { ok: false; error: MarketFailure | 'disabled' };
 export type MarketKeyProvider = 'twelve' | 'alpha' | 'custom';
 export interface MarketQuota {
@@ -56,6 +61,8 @@ export interface MarketQuota {
 }
 export interface MarketSettings {
   chinaEnabled: boolean;
+  chinaWealthEnabled?: boolean;
+  chinaWealthAvailable?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;
   customAvailable: boolean;
@@ -65,12 +72,13 @@ export interface MarketSettings {
   version: number;
 }
 // Public subset for authenticated members. Credentials and quotas stay admin-only.
-export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'globalProvider' | 'autoSync'>;
+export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'chinaWealthEnabled' | 'globalProvider' | 'autoSync'>;
 
 export interface MarketSettingsInput {
   yahooAuthorized?: boolean;
   version: number;
   chinaEnabled: boolean;
+  chinaWealthEnabled?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;
   // Omit to keep an existing key, null to explicitly remove it.
@@ -83,6 +91,7 @@ export interface MarketTestInput {
 }
 export interface MarketTestResult {
   ok: boolean;
+  subShareCode?: string;
   error?: MarketFailure;
   date?: string;
   symbol?: string;

@@ -18,7 +18,7 @@ import {
 } from '@family-finance/shared';
 import { ApiError } from '../../api/client';
 import { isDemo } from '../../demo-mode';
-import FundPreviewPanel from './FundPreviewPanel.vue';
+import NavPreviewPanel from './NavPreviewPanel.vue';
 import {
   createHoldingEvent,
   fetchHoldingDetail,
@@ -100,7 +100,7 @@ const unitPrice = ref(props.editing?.unitPrice ?? '');
 const unitsMode = ref(props.editing
   ? props.editing.unitPrice != null
   : props.holding.summary.quantity != null || !!props.initialUnits);
-const panel = ref<InstanceType<typeof FundPreviewPanel>>();
+const panel = ref<InstanceType<typeof NavPreviewPanel>>();
 const appliedDate = ref('');
 function applyNav() {
   const quote = panel.value?.quote;
@@ -128,6 +128,12 @@ const priorQuantity = computed(() => {
   return replayHoldingEvents(before, currencyCode.value, holdingCurrency.value).quantity;
 });
 const startTracking = computed(() => byUnit.value && priorQuantity.value == null);
+const navProvider = computed(() => {
+  const { type, market, chinaWealthRegCode } = latestHolding.value;
+  if (isDemo || props.editing || !startTracking.value || market?.mode !== 'missing_units') return;
+  if (type === 'fund' && market.provider === 'eastmoney') return 'eastmoney';
+  if (type === 'bank_wealth' && market.provider === 'chinawealth' && chinaWealthRegCode) return 'chinawealth';
+});
 const needsQuantity = computed(() => {
   if (type.value === 'buy_initial') return props.editing?.quantity != null;
   if (type.value === 'dividend') return !!funding.value?.reinvest && priorQuantity.value != null;
@@ -335,9 +341,14 @@ async function save() {
           :past="date < auth.today"
         />
         <ValuationMethod v-if="type === 'valuation'" v-model="unitsMode" :type="latestHolding.type" />
-        <template v-if="!isDemo && !editing && startTracking && latestHolding.type === 'fund' &&
-          latestHolding.market?.mode === 'missing_units' && latestHolding.market.provider === 'eastmoney'">
-          <FundPreviewPanel ref="panel" :symbol="latestHolding.symbol" :exchange="latestHolding.exchange" />
+        <template v-if="navProvider">
+          <NavPreviewPanel
+            ref="panel"
+            :provider="navProvider"
+            :symbol="latestHolding.symbol"
+            :exchange="latestHolding.exchange"
+            :registration="latestHolding.chinaWealthRegCode"
+          />
           <div v-if="panel?.quote" class="nav-action">
             <span v-if="panel.quote.date < latestHolding.firstBoughtOn" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
             <el-button v-else size="small" type="primary" plain @click="applyNav">{{ t('quotes.applyNav') }}</el-button>

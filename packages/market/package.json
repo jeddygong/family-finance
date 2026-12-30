@@ -1,0 +1,22 @@
+{
+  "name": "@family-finance/market",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "files": ["src"],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@family-finance/shared": "workspace:*",
+    "zod": "^3.25.76"
+  }
+}

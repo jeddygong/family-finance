@@ -19,6 +19,8 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 **[Add a sample expense](https://jeddygong.github.io/family-finance/#/ledger)** and see how the [monthly report](https://jeddygong.github.io/family-finance/#/month) updates in real time. The demo and screenshots use fictional data. Changes stay in the current browser tab and reset on refresh—please keep real records and passwords out of the demo.
 
+> The public demo follows the development branch for v1.6.0. For self-hosting, [v1.5.5](https://github.com/jeddygong/family-finance/releases/tag/v1.5.5) is the current stable release. ChinaWealth support is under development and requires a server.
+
 [Docker Quick Start](#docker-quick-start) · [Backups & Recovery](#backups-and-recovery) · [Development](#development) · [Contributing](./CONTRIBUTING.md) · [MIT License](./LICENSE)
 
 ## Features
@@ -68,13 +70,13 @@ Use **Export report** for a summary of the selected member or household. The ori
 
 ## Bank wealth products, USD investments, gold and exchanges
 
-- Choose **Bank Wealth Product** and use **Update** to enter the total value, or record the units and unit price manually. The optional product code is for your records. Neither built-in nor custom price feeds receive it.
+- Choose **Bank Wealth Product** to enter the total value or the units and unit price manually. Existing holdings and stand-alone product codes stay local. CNY households can optionally link a share class using [ChinaWealth](#daily-market-data).
 - The holdings list shows **Daily gain** and the daily return when today’s and yesterday’s values are available. The first purchase sets the baseline. A dash means the daily gain is unavailable. Changes across multiple days still count toward cumulative gain.
 - In a CNY household, choose **USD Investment** to enter principal, current value, fees and later transactions in USD. Review the CNY equivalent next to each amount. A new purchase debits the CNY principal and fee, each rounded to the nearest fen. An existing holding does not move cash. For a past purchase you can set a separate rate for today's valuation.
 - USD forms request the latest [ECB daily reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) via the server, without sending ledger data. The displayed rate is CNY per USD. Enter the bank's actual rate to reconcile a trade or when offline. Each transaction keeps its original USD amounts and rate. Subsequent valuations reprice the USD balance without rewriting earlier account activity.
 - Choose **Gold** for physical gold or a gold savings plan. Record the weight in grams and the current price per gram in the household currency, or enter a total value. For later valuations, update just the price per gram. Built-in feeds do not quote gold. Only use a custom feed that returns a price per gram. Changing a holding’s type does not convert historical quantities. Keep gold ETFs under **ETF**.
 - For stocks, ETFs and funds, search for the exchange by name or code, enter a custom code, or leave it blank. Suggestions prioritize your household currency. For supported mainland China instruments, use `SH` or `SZ` for listings and `CN` for OTC funds, or leave the market blank. For US stocks, examples include `NASDAQ` and `NYSE`. Suggestions do not guarantee price coverage.
-- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.5.1 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
+- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.5.5 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
 
 ## International settings
 
@@ -109,23 +111,33 @@ For example, with a previous value of 1,000, a purchase of 200 and a closing val
 
 ## Daily market data
 
-All providers start off, including after an upgrade. Setup needs no API key. The public demo uses fictional prices and makes no external quote requests.
+New installations start with all quote sources off. Upgrades preserve your settings. Setup needs no API key. The public demo uses fictional prices and makes no external quote requests.
+
+The server bundles the [market package](./packages/market) into the single `app` container. It uses the existing port and storage. Tiantian Fund and ChinaWealth have independent switches.
 
 1. An administrator opens **Settings → Market Data**, enables a source and tests it. Check that your account permits the intended use, including display to other household members. Testing uses a sample symbol and costs one request. A successful test does not guarantee access to every instrument.
 2. In **Holdings**, enter the code, market if needed, and units. Review any codes already in your ledger before enabling a source. Leave the code blank to keep a holding manual. The server requests prices by instrument and currency. It never sends your units, costs, personal notes or household details. Market data providers must quote in the household currency.
-3. Administrators can also open **Market Data** next to **Institutions** in Holdings. Select **Refresh prices** beside the owner filter to update linked positions you can edit for the selected owner or all members. Select **Update gain** in a position’s details to refresh just that position. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable both sources to stop external requests.
+3. In **Sync settings**, select **Sync now** to refresh all linked holdings you can edit, even with daily sync off. Save or cancel provider changes first. The last attempt time includes unsuccessful requests. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable all price sources to stop external securities and bank NAV requests.
+4. In **Holdings**, use **Refresh prices** beside the owner filter to narrow the refresh to one member. Select **Update gain** in a position’s details to refresh just that position. Administrators can also open **Market Data** next to **Institutions**.
 
-With China market data enabled in a CNY ledger, select **Fund** and enter a six-digit mainland fund code. Leave the market blank or choose CN. The form looks up the fund name, latest confirmed NAV and NAV date before saving. Enter your confirmed units from the fund statement. A NAV that predates the first purchase is shown for reference only. For an existing position, choose **Add units** to record the units and price together.
+With Tiantian Fund / Eastmoney enabled in a CNY ledger, select **Fund** and enter a six-digit mainland fund code. Leave the market blank or choose CN. The form looks up the fund name, latest confirmed NAV and NAV date before saving. Enter your confirmed units from the fund statement. A NAV that predates the first purchase is shown for reference only. For an existing position, choose **Add units** to record the units and price together.
+
+**Optional ChinaWealth integration**. Enable only with permission to automate access to the [disclosure platform](https://xinxipilu.chinawealth.com.cn/). Set `MARKET_CHINAWEALTH_SIGN_KEY` in a private `.env` alongside the Compose file, then run `docker compose up -d --wait`. The signing key is excluded from source control, images and database backups. Manual valuations remain available without it.
+
+1. As a CNY household administrator, enable **ChinaWealth** under **Settings → Market Data → Mainland China**. Use **Test connection** to verify the sample share class.
+2. Add or edit a **Bank Wealth Product**, enter the registration code from the product disclosure and select **Look up**. For example, [`Z7001626000529`](https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=Z7001626000529) has multiple share classes. Match the exact code on your bank statement. The share class code `133064A` alone cannot retrieve the product and has a different NAV from `133064AM`.
+3. Check the name, NAV and observation date, then enter the confirmed units. Use **Add units** for existing holdings. Product lookup sends the registration code. NAV lookup also sends the selected share class code. Sync uses the published NAV date. Gaps between valuations produce period gains. Unlinking preserves the reference code and previous valuations.
 
 | Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
 |---|---|---|
 | [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 200 |
+| [ChinaWealth](https://xinxipilu.chinawealth.com.cn/) | CNY bank products with a confirmed share class and a unit NAV. Requires a server signing key and a separate opt-in. Each product lookup, NAV lookup or connection test counts as one query including session setup. | 4 / 60 |
 | [Twelve Data](https://twelvedata.com/docs/market-data/time-series) | Recommended global source. Supply your key and a supported symbol, optionally an exchange or MIC. Check [data permissions](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data). | 8 / 800 |
 | [Alpha Vantage](https://www.alphavantage.co/documentation/#daily) | Your key, US tickers in USD households only. | 5 / 25 |
 | [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | Unofficial, no key. Requires prior permission for automated access. Use the Yahoo ticker, including its exchange suffix where applicable. | 10 / 200 |
 | Custom | Operator-configured HTTPS service. Optional bearer token. | 20 / 800 |
 
-China and global settings are independent. The China switch controls matching fund codes. Global providers cover supported stocks, ETFs and funds. A custom provider can also quote other coded assets such as gold. Bank wealth products and USD investments always use manual valuations. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
+Tiantian Fund takes priority for matching mainland funds. Global providers cover supported stocks, ETFs and funds. A custom provider can also quote other coded assets such as gold. Bank wealth products only use explicitly linked ChinaWealth share classes. USD investments stay manual. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
 
 Successful lookups are cached for 15 minutes. **Check again** on a delayed or failed quote requests a fresh price. Failed requests also count toward the quota. It can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
 
@@ -221,7 +233,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. Migrations run automatically on startup. The v1.5.5 migration assigns USD to existing USD wealth holdings and the household currency to other holdings. Preserve your backup for recovery. Existing [market data settings](#daily-market-data) are preserved.
+[Back up](#back-up) and verify the database before upgrading. At startup, the v1.6.0 development build adds a blank registration code to existing holdings and a disabled ChinaWealth switch. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**
@@ -277,11 +289,12 @@ pnpm dev:server
 pnpm dev:web
 ```
 
-Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to port `3000`. The development database defaults to `packages/server/data/family-finance.db` (see [server settings](./packages/server/.env.example)).
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to port `3000`. The development database defaults to `packages/server/data/family-finance.db` (see [server settings](./packages/server/.env.example)). The development server loads `packages/server/.env` if present. Process environment variables take precedence.
 
 | Package | Responsibility |
 | --- | --- |
 | [packages/shared](./packages/shared) | TypeScript & Zod single source of truth: cent math, household dates, validation, CSV, and holding calculations |
+| [packages/market](./packages/market) | Quote providers, response validation and ECB reference rates, bundled into the server |
 | [packages/server](./packages/server) | Fastify, Drizzle ORM, better-sqlite3: sessions, permissions, migrations, and backups |
 | [packages/web](./packages/web) | Vue 3, Vite, Pinia, Element Plus: bilingual desktop & mobile UI |
 

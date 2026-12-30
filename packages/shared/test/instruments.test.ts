@@ -6,6 +6,18 @@ const custom = { ...east, globalProvider: 'custom' } as const;
 const us = { chinaEnabled: false, globalProvider: 'alpha' } as const;
 
 describe('price source selection', () => {
+  it('requires an explicit CNY bank link and never falls through to a global provider', () => {
+    const config = { ...custom, chinaEnabled: false, chinaWealthEnabled: true };
+    const linked = { type: 'bank_wealth', symbol: '133064A', chinaWealthRegCode: 'Z7001626000529', exchange: '' } as const;
+    expect(marketRoute(config, linked, 'CNY')).toEqual({ mode: 'ready', provider: 'chinawealth' });
+    expect(marketRoute(custom, linked, 'CNY')).toEqual({ mode: 'off', provider: null });
+    expect(marketRoute(config, linked, 'USD').mode).toBe('manual');
+    for (const change of [{ chinaWealthRegCode: '' }, { chinaWealthRegCode: '133064A' },
+      { symbol: '' }, { symbol: '133064A?' }, { currency: 'USD' }, { type: 'usd_wealth' }] as const) {
+      expect(marketRoute(config, { ...linked, ...change }, 'CNY')).toEqual({ mode: 'manual', provider: null });
+    }
+  });
+
   it('keeps reference codes local for bank products and USD investments', () => {
     for (const type of ['bank_wealth', 'usd_wealth'] as const) {
       const product = { type, symbol: '000001', exchange: 'CN' };

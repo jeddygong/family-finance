@@ -247,6 +247,7 @@ export const holdings = sqliteTable(
     currency: text('currency').$type<CurrencyCode>().notNull().default('CNY'),
     symbol: text('symbol').notNull().default(''),
     exchange: text('exchange').notNull().default(''),
+    chinaWealthRegCode: text('china_wealth_reg_code').notNull().default(''),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => users.id),
@@ -325,6 +326,7 @@ export const marketSettings = sqliteTable('market_settings', {
   familyId: text('family_id').primaryKey().references(() => families.id, { onDelete: 'cascade' }),
   version: integer('version').notNull(),
   chinaEnabled: integer('china_enabled', { mode: 'boolean' }).notNull(),
+  chinaWealthEnabled: integer('china_wealth_enabled', { mode: 'boolean' }).notNull().default(false),
   globalProvider: text('global_provider').$type<GlobalProvider>().notNull(),
   autoSync: integer('auto_sync', { mode: 'boolean' }).notNull(),
   credentials: text('credentials', { mode: 'json' })

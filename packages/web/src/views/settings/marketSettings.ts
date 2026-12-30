@@ -7,11 +7,29 @@ import type {
   MarketTestInput,
 } from '@family-finance/shared';
 
-export function keyProvider(provider: GlobalProvider): MarketKeyProvider | null {
+export const chinaSources = { chinaEnabled: 'eastmoney', chinaWealthEnabled: 'chinawealth' } as const;
+export type ChinaToggle = keyof typeof chinaSources;
+export type ChinaProvider = (typeof chinaSources)[ChinaToggle];
+
+export function canToggleChinaSource(saved: MarketSettings, field: ChinaToggle, supported: boolean) {
+  // A saved source can still be switched off after its server configuration is removed.
+  return !!saved[field] || (supported && (field === 'chinaEnabled' || !!saved.chinaWealthAvailable));
+}
+
+export function hasChinaSource(saved: MarketSettings, provider: ChinaProvider) {
+  return provider === 'eastmoney' ? saved.chinaEnabled : !!(saved.chinaWealthAvailable && saved.chinaWealthEnabled);
+}
+
+export function hasMarketSource(saved: MarketSettings) {
+  return saved.globalProvider !== 'off' || hasChinaSource(saved, 'eastmoney') || hasChinaSource(saved, 'chinawealth');
+}
+
+export function keyProvider(provider: MarketProviderId | 'off'): MarketKeyProvider | null {
   return provider === 'alpha' || provider === 'twelve' || provider === 'custom' ? provider : null;
 }
 
-// Only persist the explicit change. Unsaved keys never accompany unrelated updates.
+// The server preserves an omitted bank toggle. Never send a draft key or
+// silently re-enable ChinaWealth when saving an unrelated preference.
 export function settingsChange(saved: MarketSettings, change: Partial<MarketSettingsInput>): MarketSettingsInput {
   const { version, globalProvider, chinaEnabled, autoSync } = saved;
   return { version, globalProvider, chinaEnabled, autoSync, ...change };
@@ -36,7 +54,7 @@ export function removeKey(saved: MarketSettings, provider: MarketKeyProvider) {
 export function testInput(provider: MarketProviderId, key: string, authorized: boolean): MarketTestInput {
   return {
     provider,
-    ...(provider !== 'eastmoney' && keyProvider(provider) && key.trim() ? { apiKey: key.trim() } : {}),
+    ...(keyProvider(provider) && key.trim() ? { apiKey: key.trim() } : {}),
     ...(provider === 'yahoo' && authorized ? { yahooAuthorized: true } : {}),
   };
 }

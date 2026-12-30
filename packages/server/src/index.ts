@@ -18,6 +18,9 @@ function isDirectEntrypoint(): boolean {
 }
 
 async function main(): Promise<void> {
+  if ((process.env.NODE_ENV ?? 'development') === 'development' && fs.existsSync('.env')) {
+    process.loadEnvFile();
+  }
   const server = await buildServer();
 
   let shuttingDown = false;

@@ -32,7 +32,7 @@ export function useMarketSync(reload: () => Promise<void>) {
   function refreshPrice(item: EnrichedHolding) {
     if (canRefreshPrice(item)) return refresh({ holdingId: item.id });
   }
-  function refreshPortfolio(memberId: string) {
+  function refreshPortfolio(memberId = '') {
     return refresh(memberId ? { memberId } : {});
   }
   return { syncing, refreshPrice, refreshPortfolio };

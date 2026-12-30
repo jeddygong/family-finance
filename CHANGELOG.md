@@ -2,6 +2,16 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## Unreleased — v1.6.0
+
+### Market data and exchange rates in one workspace package
+
+- Six quote providers and ECB reference rates now live in `@family-finance/market`. The server bundles them into the same `app` container. Ports, volumes and the 512 MiB memory limit are unchanged.
+- Market Data settings group mainland and global sources separately. Administrators can sync linked holdings directly from settings, pause daily sync and check the scheduled time and last attempt in the household time zone. Controls, quotas and connection results adapt to narrow screens in English and Simplified Chinese.
+- CNY households can optionally link a bank product by registration and share class, preview its unit NAV and sync by publication date. ChinaWealth requires a private server signing key and permission for automated access. Existing bank products remain manual until explicitly linked.
+
+**Development builds** — [Back up and verify the database](./README.md#back-up) before upgrading. Startup adds a blank registration code and a disabled ChinaWealth switch. To use the new source, update the Compose file and configure `MARKET_CHINAWEALTH_SIGN_KEY` on the server. Keep your data volume and existing market key file. Holdings, price history, provider settings and cached quotes are preserved.
+
 ## v1.5.5 — 2026-12-30
 
 ### Multi-currency holdings and position editing

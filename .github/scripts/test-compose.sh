@@ -56,6 +56,14 @@ assert.doesNotMatch(cookie, /; Secure/i);
 headers.cookie = cookie.split(';')[0];
 const { user, today } = await setup.json();
 const get = async path => (await fetch(base + path, { headers: { cookie: headers.cookie } })).json();
+const market = await get('/market/settings');
+assert.equal(market.chinaEnabled, false);
+assert.equal(market.chinaWealthEnabled, false);
+assert.equal(market.globalProvider, 'off');
+assert.deepEqual(Object.keys(market.quotas).sort(), ['alpha', 'chinawealth', 'custom', 'eastmoney', 'twelve', 'yahoo']);
+const sync = await post('/market/sync', {});
+assert.equal(sync.status, 200);
+assert.deepEqual(await sync.json(), { items: [] });
 const account = await post('/accounts', {
   name: 'Cash', type: 'cash', ownerUserId: user.id, openingAmount: '100', openedOn: today,
 });

@@ -24,12 +24,15 @@ const { t } = useI18n();
         {{ t('market.quota', { used: quota.used, limit: quota.limit, perMinute: quota.perMinute }) }}
       </span>
     </div>
-    <div v-if="result" role="status" class="result" :class="{ success: result.ok }">
+    <div v-if="result" role="status" class="result row-wrap" :class="{ success: result.ok }">
       <template v-if="result.ok">
-        {{ t('market.testOk') }}
-        <span v-if="result.symbol" class="mono">
-          · {{ result.symbol }} {{ result.unitPrice }} {{ result.currency }} · {{ result.date }}
-        </span>
+        <span>{{ t('market.testOk') }}</span>
+        <template v-if="result.symbol">
+          <span class="mono">{{ result.symbol }}</span>
+          <span v-if="result.subShareCode" class="mono">({{ result.subShareCode }})</span>
+          <span class="mono">{{ result.unitPrice }} {{ result.currency }}</span>
+          <time v-if="result.date" class="mono" :datetime="result.date">{{ result.date }}</time>
+        </template>
       </template>
       <template v-else>{{ t(`market.error.${result.error ?? 'unavailable'}`) }}</template>
     </div>
@@ -38,6 +41,6 @@ const { t } = useI18n();
 
 <style scoped>
 .exhausted { color: var(--color-amber); }
-.result { font-size: 13px; color: var(--color-rose-deep); }
+.result { row-gap: 0; font-size: 13px; color: var(--color-rose-deep); }
 .success { color: var(--color-emerald); }
 </style>

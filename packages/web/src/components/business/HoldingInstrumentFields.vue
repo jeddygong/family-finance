@@ -13,7 +13,8 @@ import {
 } from '@family-finance/shared';
 import { fetchMarketCapabilities } from '../../api/market';
 import { isDemo } from '../../demo-mode';
-import FundPreviewPanel from './FundPreviewPanel.vue';
+import ChinaWealthFields from './ChinaWealthFields.vue';
+import NavPreviewPanel from './NavPreviewPanel.vue';
 import { useI18n } from '../../i18n';
 import { localizeMessage } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
@@ -29,6 +30,7 @@ const props = defineProps<{
 }>();
 const symbol = defineModel<string>('symbol', { required: true });
 const exchange = defineModel<string>('exchange', { required: true });
+const registration = defineModel<string>('registration', { required: true });
 const { t } = useI18n();
 const { currencyCode } = useMoney();
 const effectiveCurrency = computed<CurrencyCode>(() => props.currency ?? currencyCode.value);
@@ -54,7 +56,13 @@ const marketDrafts = new Map<HoldingType, string>();
 watch(() => props.type, (next, previous) => {
   marketDrafts.set(previous, exchange.value);
   exchange.value = marketDrafts.get(next) ?? '';
+  // Never send a saved share code to another feed when changing product type.
+  if (previous === 'bank_wealth') symbol.value = '';
 });
+const bank = computed(() => props.type === 'bank_wealth' && currencyCode.value === 'CNY' && !isForeign.value);
+watch(bank, (eligible) => { if (!eligible) registration.value = ''; });
+const wealthEnabled = computed(() => !!(bank.value && !isDemo && !props.settled && source.value?.chinaWealthEnabled));
+const wealth = ref<InstanceType<typeof ChinaWealthFields>>();
 
 onMounted(async () => {
   try {
@@ -68,15 +76,17 @@ const instrument = computed(() => ({
   type: props.type,
   symbol: symbol.value.trim(),
   exchange: exchange.value.trim(),
+  chinaWealthRegCode: registration.value,
   currency: effectiveCurrency.value,
 }));
-const panel = ref<InstanceType<typeof FundPreviewPanel>>();
+const panel = ref<InstanceType<typeof NavPreviewPanel>>();
 const canPreview = computed(() => !isDemo && props.lookupFund && !isForeign.value && props.type === 'fund' &&
   currencyCode.value === 'CNY' && source.value?.chinaEnabled);
 const lookup = computed(() => canPreview.value && source.value &&
   marketRoute(source.value, instrument.value, currencyCode.value).provider === 'eastmoney');
 const hint = computed(() => {
   if (props.settled || source.value === undefined || error.value) return null;
+  if (bank.value && (!wealthEnabled.value || wealth.value?.pending)) return null;
   if (canPreview.value && /^\d{0,5}$/.test(instrument.value.symbol) && !instrument.value.exchange) {
     return { text: t('quotes.lookupHint'), suggestUnits: false };
   }
@@ -84,14 +94,23 @@ const hint = computed(() => {
 });
 const suggestUnits = computed(() => hint.value?.suggestUnits ?? false);
 defineExpose({
-  suggestUnits, canPreview,
-  fund: computed(() => lookup.value && panel.value?.quote?.symbol === instrument.value.symbol ? panel.value?.quote : undefined),
-  pending: computed(() => !!lookup.value && !!panel.value?.pending),
+  suggestUnits, canPreview, wealthEnabled,
+  wealthName: computed(() => wealth.value?.name),
+  quote: computed(() => bank.value ? wealth.value?.quote :
+    lookup.value && panel.value?.quote?.symbol === instrument.value.symbol ? panel.value?.quote : undefined),
+  pending: computed(() => !!wealth.value?.pending || (!!lookup.value && !!panel.value?.pending)),
 });
 </script>
 
 <template>
-  <div class="form-grid instrument-fields" :class="{ 'form-grid-2': showExchange }">
+  <ChinaWealthFields
+    v-if="bank && (wealthEnabled || registration)"
+    ref="wealth"
+    v-model:symbol="symbol"
+    v-model:registration="registration"
+    :enabled="wealthEnabled"
+  />
+  <div v-else class="form-grid instrument-fields" :class="{ 'form-grid-2': showExchange }">
     <el-form-item :label="t(builtIn ? 'position.symbol' : 'position.productCode')">
       <el-input v-model="symbol" clearable maxlength="32" :placeholder="example" />
     </el-form-item>
@@ -104,7 +123,7 @@ defineExpose({
       <el-input v-else v-model="exchange" clearable :placeholder="t('position.customPlaceholder')" />
     </el-form-item>
   </div>
-  <FundPreviewPanel v-if="lookup" ref="panel" :symbol="instrument.symbol" :exchange="instrument.exchange" />
+  <NavPreviewPanel v-if="lookup" ref="panel" provider="eastmoney" :symbol="instrument.symbol" :exchange="instrument.exchange" />
   <div v-else-if="hint?.text" class="field-hint quote-hint" role="status">
     <Info :size="15" aria-hidden="true" />
     <span>{{ hint.text }}<template v-if="legacyMarket"> {{ t('quotes.preserved') }}</template></span>

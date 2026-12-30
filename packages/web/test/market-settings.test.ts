@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { createSSRApp } from 'vue';
+import { ElButton, ElSwitch, ElTag } from 'element-plus';
+import { renderToString } from 'vue/server-renderer';
 import type { MarketSettings } from '@family-finance/shared';
+import { setLocale, t } from '../src/i18n';
+import MarketConnection from '../src/views/settings/MarketConnection.vue';
+import ChinaMarketSettings from '../src/views/settings/ChinaMarketSettings.vue';
+import MarketSyncSettings from '../src/views/settings/MarketSyncSettings.vue';
 import { globalChange, removeKey, settingsChange, testInput } from '../src/views/settings/marketSettings';
 
 const quota = { used: 1, limit: 20, perMinute: 5 };
@@ -7,15 +14,145 @@ const saved: MarketSettings = {
   version: 4, chinaEnabled: false, globalProvider: 'twelve', autoSync: true,
   customAvailable: true, lastSyncAt: null,
   keys: { twelve: true, alpha: true, custom: true },
-  quotas: { twelve: quota, alpha: quota, eastmoney: quota, custom: quota, yahoo: quota },
+  quotas: {
+    twelve: quota, alpha: quota, eastmoney: quota, custom: quota, yahoo: quota,
+    chinawealth: { used: 3, perMinute: 4, limit: 60 },
+  },
 };
 
+async function renderChina(state: Partial<MarketSettings>, supported = true) {
+  const app = createSSRApp(ChinaMarketSettings, {
+    saved: { ...saved, ...state }, supported, busy: false,
+    results: {
+      eastmoney: { ok: true, symbol: '000001', unitPrice: '1.0234', currency: 'CNY' },
+      chinawealth: { ok: true, symbol: 'Z7001626000529', subShareCode: '133064A', unitPrice: '1.0123', currency: 'CNY' },
+    },
+  });
+  app.component('el-switch', ElSwitch);
+  app.component('el-button', ElButton);
+  app.component('el-tag', ElTag);
+  const html = await renderToString(app);
+  return { html, switches: html.match(/<input [^>]*role="switch"[^>]*>/g) ?? [] };
+}
+
+function renderSync(state: Partial<MarketSettings>, changed = false, busy = false) {
+  const app = createSSRApp(MarketSyncSettings, {
+    saved: { ...saved, ...state }, timezone: 'Asia/Shanghai', busy, changed, saving: false, syncing: busy,
+  });
+  app.component('el-switch', ElSwitch);
+  app.component('el-button', ElButton);
+  return renderToString(app);
+}
+
 describe('administrator market settings', () => {
+  it.each(['en', 'zh-CN'] as const)('explains server setup and keeps unconfigured ChinaWealth off in %s', async (language) => {
+    setLocale(language);
+    const { html, switches } = await renderChina({ chinaEnabled: true });
+    expect(switches).toHaveLength(2);
+    expect(switches[0]).toContain('aria-checked="true"');
+    expect(switches[1]).toContain('aria-checked="false"');
+    expect(switches[1]).toContain('aria-disabled="true"');
+    expect(html).toContain(t('market.provider.chinawealth'));
+    expect(html).toContain(t('market.needsSetup'));
+    expect(html).toContain('MARKET_CHINAWEALTH_SIGN_KEY');
+    expect(html).not.toContain('Z7001626000529');
+    expect(html.match(/<button /g)).toHaveLength(1);
+  });
+
+  it.each(['en', 'zh-CN'] as const)('keeps ChinaWealth opt-in, quotas and test results independent in %s', async (language) => {
+    setLocale(language);
+    const off = await renderChina({ chinaWealthAvailable: true });
+    expect(off.switches[1]).toContain('aria-checked="false"');
+    expect(off.switches[1]).toContain('aria-disabled="false"');
+    expect(off.html).not.toContain('<button ');
+    expect(off.html).not.toContain(t('market.needsSetup'));
+
+    const enabled = { chinaWealthAvailable: true, chinaWealthEnabled: true };
+    const { html, switches } = await renderChina(enabled);
+    expect(switches[0]).toContain('aria-checked="false"');
+    expect(switches[1]).toContain('aria-checked="true"');
+    expect(html).toContain(t('market.chinaUsage'));
+    expect(html).toContain(t('market.chinaWealthHint'));
+    expect(html).toContain('3/60');
+    expect(html).toContain('Z7001626000529');
+    expect(html).toContain('133064A');
+    expect(html).toContain('1.0123 CNY');
+    expect(html).not.toContain('000001');
+    expect(html.match(/<button /g)).toHaveLength(1);
+    const both = await renderChina({ ...enabled, chinaEnabled: true });
+    expect(both.html.match(/<button /g)).toHaveLength(2);
+    expect(both.html).toContain('000001');
+    expect(both.html).toContain('Z7001626000529');
+  });
+
+  it('disables mainland sources for a foreign currency and allows turning off an unconfigured saved source', async () => {
+    const foreign = await renderChina({ chinaWealthAvailable: true }, false);
+    expect(foreign.html).toContain(t('market.cnyOnly'));
+    expect(foreign.html).not.toContain('<button ');
+    for (const item of foreign.switches) expect(item).toContain('aria-disabled="true"');
+    const unavailable = await renderChina({ chinaWealthEnabled: true, chinaWealthAvailable: false });
+    expect(unavailable.switches[1]).toContain('aria-disabled="false"');
+    expect(unavailable.html).not.toContain('<button ');
+  });
+
+  it('enables daily and manual sync when ChinaWealth is the only available source', async () => {
+    const state = { globalProvider: 'off', chinaWealthEnabled: true } as const;
+    const on = await renderSync({ ...state, chinaWealthAvailable: true });
+    expect(on).toContain('aria-checked="true"');
+    expect(on).not.toMatch(/<button\b[^>]*\sdisabled\b/);
+    const unavailable = await renderSync({ ...state, chinaWealthAvailable: false });
+    expect(unavailable).toContain('aria-disabled="true"');
+    expect(unavailable).toMatch(/<button\b[^>]*\sdisabled\b/);
+  });
+
+  it('keeps manual sync available when the schedule is paused and renders the household time', async () => {
+    setLocale('zh-CN');
+    const html = await renderSync({ autoSync: false, lastSyncAt: '2026-05-08T13:30:00.000Z' });
+    expect(html).toContain('立即同步');
+    expect(html).toContain('21:00');
+    expect(html).toContain('Asia/Shanghai');
+    expect(html).toContain('21:30');
+    expect(html).not.toMatch(/<button\b[^>]*\sdisabled\b/);
+  });
+
+  it('disables sync without a saved source, during a sync or with unsaved provider changes', async () => {
+    setLocale('en');
+    const off = await renderSync({ globalProvider: 'off' });
+    expect(off).toContain('Never synced');
+    expect(off).toContain(t('market.enableSource'));
+    expect(off).toContain('aria-disabled="true"');
+    const draft = await renderSync({}, true);
+    expect(draft).toContain(t('market.saveBeforeSync'));
+    for (const html of [off, draft, await renderSync({}, false, true)]) {
+      expect(html).toMatch(/<button\b[^>]*\sdisabled\b/);
+    }
+  });
+
+  it.each(['en', 'zh-CN'] as const)('keeps the sample quote, date and quota readable in %s', async (locale) => {
+    setLocale(locale);
+    const app = createSSRApp(MarketConnection, {
+      quota, testing: false, disabled: false,
+      result: { ok: true, symbol: '000001', unitPrice: '1.01230001', currency: 'CNY', date: '2026-05-08' },
+    });
+    app.component('el-button', { render: () => null });
+    const html = await renderToString(app);
+    expect(html).toContain(locale === 'en' ? 'Connection verified' : '连接成功');
+    expect(html).toContain('1/20');
+    expect(html).toContain('000001');
+    expect(html).toContain('1.01230001 CNY');
+    expect(html).toContain('datetime="2026-05-08"');
+  });
+
   it('persists one-click toggles independently of unsaved provider edits and public metadata', () => {
     expect(settingsChange(saved, { chinaEnabled: true })).toEqual({
       version: 4, globalProvider: 'twelve', autoSync: true, chinaEnabled: true,
     });
     expect(settingsChange(saved, { autoSync: false })).not.toHaveProperty('keys');
+    expect(settingsChange({ ...saved, chinaWealthAvailable: true }, { chinaWealthEnabled: true })).toEqual({
+      version: 4, globalProvider: 'twelve', autoSync: true, chinaEnabled: false, chinaWealthEnabled: true,
+    });
+    expect(settingsChange({ ...saved, chinaWealthEnabled: true }, { autoSync: false }))
+      .not.toHaveProperty('chinaWealthEnabled');
   });
 
   it('sends an entered key only to the intended provider and reuses saved credentials implicitly', () => {
@@ -23,6 +160,7 @@ describe('administrator market settings', () => {
     expect(globalChange(saved, 'twelve', '', false)).not.toHaveProperty('keys');
     expect(globalChange(saved, 'off', 'unsaved', false)).not.toHaveProperty('keys');
     expect(testInput('eastmoney', 'unsaved', false)).toEqual({ provider: 'eastmoney' });
+    expect(testInput('chinawealth', 'unsaved', true)).toEqual({ provider: 'chinawealth' });
     expect(testInput('alpha', '', false)).toEqual({ provider: 'alpha' });
     expect(testInput('custom', ' separate ', false)).toEqual({ provider: 'custom', apiKey: 'separate' });
   });

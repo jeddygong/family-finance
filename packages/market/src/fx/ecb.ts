@@ -6,7 +6,7 @@ const CACHE_MS = 15 * 60_000;
 const RETRY_MS = 60_000;
 const EUR_UNIT = 100_000_000n;
 
-interface UsdRate {
+export interface UsdRate {
   rate: string;
   date: string;
   source: 'ECB';
@@ -56,8 +56,8 @@ function crossRate(table: RateTable, from: CurrencyCode, to: CurrencyCode): FxRa
   return { from, to, rate: digits.slice(0, -6) + '.' + digits.slice(-6), date: table.date, source: 'ECB' };
 }
 
-async function download(now: Date): Promise<RateTable | null> {
-  const response = await fetch(DAILY_RATES, {
+async function download(now: Date, fetcher: typeof fetch): Promise<RateTable | null> {
+  const response = await fetcher(DAILY_RATES, {
     redirect: 'error',
     credentials: 'omit',
     signal: AbortSignal.timeout(5_000),
@@ -79,12 +79,12 @@ async function download(now: Date): Promise<RateTable | null> {
 
 // One lazy cache per server instance. A failed refresh must not quietly return
 // an expired quote for a new purchase.
-export function createFxRateLookup() {
+export function createFxRateLookup(fetcher: typeof fetch = fetch) {
   let cached: { expires: number; table: RateTable | null } | undefined;
   let pending: Promise<RateTable | null> | undefined;
   const loadTable = async (now: Date): Promise<RateTable | null> => {
     if (cached && now.getTime() < cached.expires) return cached.table;
-    pending ??= download(now).catch(() => null).then((table) => {
+    pending ??= download(now, fetcher).catch(() => null).then((table) => {
       cached = { table, expires: now.getTime() + (table ? CACHE_MS : RETRY_MS) };
       pending = undefined;
       return table;
@@ -98,8 +98,8 @@ export function createFxRateLookup() {
   };
 }
 
-export function createUsdRateLookup() {
-  const lookup = createFxRateLookup();
+export function createUsdRateLookup(fetcher: typeof fetch = fetch) {
+  const lookup = createFxRateLookup(fetcher);
   return async (now: Date): Promise<UsdRate | null> => {
     const quote = await lookup('USD', 'CNY', now);
     return quote ? { rate: quote.rate, date: quote.date, source: quote.source } : null;

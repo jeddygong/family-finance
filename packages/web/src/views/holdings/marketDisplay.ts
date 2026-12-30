@@ -27,7 +27,7 @@ export function marketPresentation(market: HoldingMarketStatus, type: HoldingTyp
     return { label: t('quotes.fetchFailed'), tone: 'failed', action: 'sync', button: t('quotes.retry') } as const;
   }
   if (market.error === 'no_data' || (market.quoteDate && market.quoteDate < today)) {
-    return { label: t(type === 'fund' ? 'quotes.waitingNav' : 'quotes.waitingPrice'),
+    return { label: t(type === 'fund' || type === 'bank_wealth' ? 'quotes.waitingNav' : 'quotes.waitingPrice'),
       tone: 'pending', action: 'sync', button: t('quotes.retry') } as const;
   }
   return { label: t('quotes.connected'), tone: 'ready', action: 'sync', button: t('quotes.refreshOne') } as const;

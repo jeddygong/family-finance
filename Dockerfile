@@ -15,6 +15,7 @@ RUN apt-get update \
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
+COPY packages/market/package.json ./packages/market/
 COPY packages/server/package.json ./packages/server/
 COPY packages/web/package.json ./packages/web/
 
@@ -22,6 +23,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
   pnpm install --frozen-lockfile --store-dir /pnpm/store
 
 COPY packages/shared ./packages/shared
+COPY packages/market ./packages/market
 COPY packages/server ./packages/server
 COPY packages/web ./packages/web
 
