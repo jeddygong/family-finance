@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { HOLDING_TYPES, type HoldingType } from '@family-finance/shared';
+import { type HoldingType } from '@family-finance/shared';
+import { productTypes } from '../../views/holdings/holdingFilters';
 import { holdingTypeLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 
 const props = defineProps<{ editing?: boolean }>();
 const type = defineModel<HoldingType>({ required: true });
 const { currencyCode } = useMoney();
-const options = computed(() => HOLDING_TYPES.filter(key => {
-  if (props.editing) return (type.value === 'usd_wealth') === (key === 'usd_wealth');
-  return key !== 'usd_wealth' || currencyCode.value === 'CNY';
-}));
+const options = computed(() => productTypes(currencyCode.value, props.editing ? type.value : undefined));
 </script>
 
 <template>

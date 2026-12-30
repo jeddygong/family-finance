@@ -7,6 +7,8 @@ import {
   computeHoldingReturns,
   computeHoldingSummary,
   countChars,
+  dailyGainBasis,
+  dailyGainPlan,
   decimalUnits,
   getBackdatedBeforeValuationHint,
   holdingTypeSchema,
@@ -1067,6 +1069,68 @@ export function appendHoldingEvent(
     holdingsRepo.touchHoldingHistory(tx, holding, actor.id, nowIso);
   }
   return created;
+}
+
+const dailyGainSchema = zod.object({
+  version: zod.number().int().positive(),
+  today: zod.string().refine(isIsoDate),
+  gain: zod.string().trim().max(32),
+  previousValue: zod.string().trim().max(32).optional(),
+  previousRate: rateSchema,
+  usdCnyRate: rateSchema,
+}).strict();
+
+export function setDailyGain(
+  dbClient: DatabaseClient, auth: AuthContext, holdingId: string, input: unknown, now: Date,
+) {
+  const parsed = parseOrThrow(dailyGainSchema, input);
+  const actor = auth.user;
+  const nowIso = now.toISOString();
+  return dbClient.transactionImmediate(tx => {
+    const { family, today } = getFamilyToday(tx, actor.familyId, now);
+    const holding = holdingsRepo.findFamilyHolding(tx, family.id, holdingId);
+    if (!holding) throw new NotFoundError('理财产品不存在');
+    assertCanEditHolding(actor, holding);
+    if (parsed.version !== holding.version || parsed.today !== today) throw new ConflictError();
+    const currency = family.currency;
+    const usd = holding.type === 'usd_wealth';
+    let activeEvents = holdingsRepo.listActiveHoldingEvents(tx, holdingId);
+    const basis = dailyGainBasis(activeEvents, today, currency);
+    const plan = dailyGainPlan(basis, parsed, currency, usd);
+    if ('error' in plan) throw new ValidationError('请核对当日收益、昨日市值和汇率');
+    if (!usd && (parsed.previousRate || parsed.usdCnyRate)) throw new ValidationError(MESSAGES.usdRateUnexpected);
+    const ctx = { holding, currency, today, actor, nowIso };
+    if (!basis.hasClose) {
+      appendHoldingEvent(tx, {
+        ...ctx, activeEvents,
+        draft: { type: 'valuation', occurredOn: basis.yesterday, amount: parsed.previousValue!, usdCnyRate: parsed.previousRate },
+      });
+      activeEvents = holdingsRepo.listActiveHoldingEvents(tx, holdingId);
+    }
+    const latest = sortHoldingEventsNewestFirst(activeEvents)[0];
+    // Only replace a trailing manual total. Preserve price, quantity and provider history.
+    if (latest?.type === 'valuation' && latest.occurredOn === today && !latest.provider &&
+        !latest.unitPrice && !latest.quantity) {
+      const updated = holdingsRepo.updateHoldingEventWithOptimisticLock(tx, {
+        id: latest.id, holdingId, expectedVersion: latest.version, occurredOn: today,
+        ...settlementAmounts(plan.amount, undefined, parsed.usdCnyRate),
+        quantity: null, unitPrice: null, updatedAt: nowIso,
+      });
+      if (!updated) throw new ConflictError();
+      holdingsRepo.touchHoldingHistory(tx, holding, actor.id, nowIso);
+    } else {
+      appendHoldingEvent(tx, {
+        ...ctx, activeEvents,
+        draft: { type: 'valuation', occurredOn: today, amount: plan.amount, usdCnyRate: parsed.usdCnyRate },
+      });
+    }
+    const events = holdingsRepo.listActiveHoldingEvents(tx, holdingId);
+    const summary = computeHoldingSummary(holding, events, today, currency);
+    if (summary.dailyGainCents !== plan.dailyGainCents || summary.currentMarketCents !== plan.marketCents) {
+      throw new ConflictError();
+    }
+    return { summary };
+  });
 }
 
 export function createBatchValuations(

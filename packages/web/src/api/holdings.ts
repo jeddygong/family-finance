@@ -1,4 +1,5 @@
 import type {
+  DailyGainInput,
   HoldingComputedSummary,
   HoldingFundingDraft,
   HoldingReturnPoint,
@@ -153,6 +154,12 @@ export function batchValuateHoldings(payload: {
     method: 'POST',
     body: payload,
     suppressUnauthorizedHandler: true,
+  });
+}
+
+export function setDailyGain(id: string, input: DailyGainInput & { today: string; version: number }) {
+  return apiRequest<{ summary: HoldingComputedSummary }>(`/api/holdings/${encodeURIComponent(id)}/daily-gain`, {
+    method: 'PUT', body: input, suppressUnauthorizedHandler: true,
   });
 }
 

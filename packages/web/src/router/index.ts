@@ -83,6 +83,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, navKey: 'holdings' },
   },
   {
+    path: '/holdings/list',
+    name: 'holdings-list',
+    component: () => import('../views/holdings/HoldingsTableView.vue'),
+    meta: { requiresAuth: true, navKey: 'holdings' },
+  },
+  {
     path: '/holdings/:id',
     name: 'holding-detail',
     component: () => import('../views/holdings/HoldingDetailView.vue'),

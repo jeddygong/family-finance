@@ -8,6 +8,7 @@ export * from './ledger';
 export * from './csv';
 export * from './holding';
 export * from './performance';
+export * from './dailyGain';
 export { decimalUnits, unitValueCents } from './valuation';
 export * from './market-data';
 export * from './instruments';

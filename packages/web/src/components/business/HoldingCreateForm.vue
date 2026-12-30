@@ -39,6 +39,7 @@ const { currencyCode, currencySymbol, amountPlaceholder, amountInputMode, format
 
 const loading = ref(true);
 const submitting = ref(false);
+defineExpose({ submitting });
 const errorSummary = ref('');
 const errors = ref<FieldError[]>([]);
 const fields = computed(() => mapFieldErrors(errors.value));

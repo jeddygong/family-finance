@@ -61,6 +61,7 @@ export const useUiStore = defineStore('ui', () => {
         type: options.danger ? 'warning' : 'info',
         confirmButtonClass: options.danger ? 'el-button--danger' : '',
         closeOnClickModal: false,
+        closeOnPressEscape: true,
       });
       return true;
     } catch {

@@ -83,6 +83,14 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
     return holdingsService.createBatchValuations(app.dbClient, auth, request.body, app.now());
   });
 
+  app.put<{ Params: { id: string } }>(
+    '/api/holdings/:id/daily-gain',
+    { preHandler: requireAuthPreHandler },
+    async request => holdingsService.setDailyGain(
+      app.dbClient, requireAuth(request), request.params.id, request.body, app.now(),
+    ),
+  );
+
   app.get<{ Params: { id: string } }>(
     '/api/holdings/:id',
     { preHandler: requireAuthPreHandler },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../../components/common/AppDialog.vue';
 import { computed, ref, watch } from 'vue';
 import { ChevronRight } from 'lucide-vue-next';
 import type { WealthPoint } from '@family-finance/shared';
@@ -78,7 +79,7 @@ const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
     :model-value="true"
     :title="title"
     width="500px"
@@ -162,7 +163,7 @@ const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
       <RouterLink v-else-if="detail.kind === 'holdings'" class="more" to="/holdings">{{ t('overview.manageHoldings') }}</RouterLink>
       <RouterLink v-else class="more" :to="{ path: '/accounts', query: memberQuery }">{{ t('accounts.title') }}</RouterLink>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

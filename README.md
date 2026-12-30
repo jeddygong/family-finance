@@ -93,6 +93,8 @@ Existing holdings keep their history and can still use a total market value.
 
 **Cumulative gain** equals market value plus net redemption proceeds and net cash dividends, less purchase costs including fees. Cumulative return divides this gain by total purchase costs.
 
+Open the portfolio from the market value, cumulative gain, purchases or alerts card. Filter by holder, product type and institution together. Choose **Update daily gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
+
 **Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
 
 For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.

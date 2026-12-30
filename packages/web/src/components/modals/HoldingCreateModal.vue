@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import AppDialog from '../common/AppDialog.vue';
+import { ref } from 'vue';
 import { TrendingUp } from 'lucide-vue-next';
 import HoldingCreateForm from '../business/HoldingCreateForm.vue';
 import { useI18n } from '../../i18n';
 import { useModalsStore } from '../../stores/modals';
 
+const form = ref<InstanceType<typeof HoldingCreateForm>>();
 const modals = useModalsStore();
 const { t } = useI18n();
 
@@ -14,7 +17,8 @@ function handleSaved() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
+    :busy="form?.submitting"
     v-model="modals.holdingCreateOpen"
     width="620px"
     align-center
@@ -32,8 +36,8 @@ function handleSaved() {
         </div>
       </div>
     </template>
-    <HoldingCreateForm modal @cancel="modals.closeHoldingCreate()" @saved="handleSaved" />
-  </el-dialog>
+    <HoldingCreateForm ref="form" modal @cancel="modals.closeHoldingCreate()" @saved="handleSaved" />
+  </AppDialog>
 </template>
 
 <style scoped>

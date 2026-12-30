@@ -48,6 +48,54 @@ describe('holding cash flows', () => {
     return { ...family, bank, draft, list, detail, wealth, open, create };
   }
 
+  it('records a missing close and daily result together, then replaces the result without moving cash', async () => {
+    const { admin, member, draft, bank, detail, today, create } = await setup();
+    const { path, append } = await create(draft);
+    await append({ type: 'buy_more', amount: '50', fee: '1', accountId: bank });
+    await append({ type: 'redeem_part', amount: '20', fee: '0.5', accountId: bank });
+    await append({ type: 'dividend', amount: '4', fee: '0.5', accountId: bank });
+    const before = await detail(bank);
+    const read = async () => (await admin.get(path)).json();
+    const url = path + '/daily-gain';
+    const record = (payload: object) => admin.request({ method: 'PUT', url, payload });
+    const original = await read();
+    const data = { today, version: original.holding.version, gain: '-2.75' };
+    expect((await member.request({ method: 'PUT', url, payload: data })).statusCode).toBe(403);
+    expect((await record(data)).statusCode).toBe(400);
+    expect((await record({ ...data, previousValue: '310', gain: '-1000' })).statusCode).toBe(400);
+    expect((await record({ ...data, today: '2026-05-09' })).statusCode).toBe(409);
+    expect((await read()).events).toEqual(original.events);
+    const saved = await record({ ...data, previousValue: '310' });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json().summary).toMatchObject({ dailyGainCents: -275, currentMarketCents: 33525 });
+    expect((await record({ ...data, previousValue: '310' })).statusCode).toBe(409);
+    const updated = await read();
+    expect(updated.events).toHaveLength(original.events.length + 2);
+    const changed = await record({ today, version: updated.holding.version, gain: '+1.20' });
+    expect(changed.json().summary).toMatchObject({ dailyGainCents: 120, currentMarketCents: 33920 });
+    const final = await read();
+    expect(final.events).toHaveLength(updated.events.length);
+    expect(final.events[0].id).toBe(updated.events[0].id);
+    expect(await detail(bank)).toMatchObject({ account: before.account, items: before.items });
+  });
+
+  it('keeps first-day, settled and NAV history intact during daily updates', async () => {
+    const { admin, draft, today, create } = await setup();
+    const { path, append } = await create({ ...draft, firstBoughtOn: '2026-05-09', initialQuantity: '30' });
+    const record = async (target: string, gain: string) => {
+      const { holding } = (await admin.get(target)).json();
+      return admin.request({ method: 'PUT', url: target + '/daily-gain', payload: { today, gain, version: holding.version } });
+    };
+    await append({ type: 'valuation', unitPrice: '10.1' });
+    const result = await record(path, '0');
+    expect(result.json().summary).toMatchObject({ dailyGainCents: 0, currentMarketCents: 30000, quantity: '30' });
+    expect((await admin.get(path)).json().events[1].unitPrice).toBe('10.1');
+    await append({ type: 'redeem_all', amount: '300', accountId: draft.accountId });
+    expect((await record(path, '1')).statusCode).toBe(400);
+    const fresh = await create({ ...draft, id: randomUUID(), firstBoughtOn: today });
+    expect((await record(fresh.path, '1')).statusCode).toBe(400);
+  });
+
   it('requires a default account when creating an existing holding, without posting cash', async () => {
     const { admin, draft, bank, detail, create } = await setup();
     const entry = { ...draft, accountId: null, funding: 'historical' };

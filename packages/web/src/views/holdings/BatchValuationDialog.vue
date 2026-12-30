@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../../components/common/AppDialog.vue';
 import { computed, ref, shallowRef, watch } from 'vue';
 import {
   formatISODate,
@@ -177,7 +178,8 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
+    :busy="saving"
     v-model="open"
     :title="t('batch.title')"
     width="min(800px, 95vw)"
@@ -185,8 +187,6 @@ async function save() {
     align-center
     destroy-on-close
     :close-on-click-modal="false"
-    :close-on-press-escape="!saving"
-    :show-close="!saving"
   >
     <div class="stack-sm">
       <div class="row-between batch-date">
@@ -283,7 +283,7 @@ async function save() {
         </div>
       </div>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

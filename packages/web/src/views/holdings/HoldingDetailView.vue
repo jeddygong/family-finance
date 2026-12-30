@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../../components/common/AppDialog.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
@@ -51,6 +52,10 @@ import { useUndoStore } from '../../stores/undo';
 
 const route = useRoute();
 const router = useRouter();
+const backToList = computed(() => {
+  const { from, ...query } = route.query;
+  return from === 'list' ? { name: 'holdings-list', query } : null;
+});
 const auth = useAuthStore();
 const dict = useDictionaryStore();
 const modals = useModalsStore();
@@ -302,10 +307,10 @@ onMounted(() => {
   <section class="stack-lg">
     <header class="page-header">
       <div class="row-wrap">
-        <RouterLink to="/holdings">
+        <RouterLink :to="backToList ?? '/holdings'">
           <el-button text>
             <ArrowLeft :size="16" :stroke-width="1.75" class="btn-ico" />
-            {{ t('nav.holdings') }}
+            {{ t(backToList ? 'holdings.listTitle' : 'nav.holdings') }}
           </el-button>
         </RouterLink>
         <div v-if="holding">
@@ -631,7 +636,8 @@ onMounted(() => {
     />
 
     <!-- Edit Holding Info ElDialog -->
-    <el-dialog
+    <AppDialog
+      :busy="infoSubmitting"
       v-model="infoModalOpen"
       :title="t('holdingDetail.editInfoTitle')"
       width="500px"
@@ -747,7 +753,7 @@ onMounted(() => {
           </el-button>
         </div>
       </template>
-    </el-dialog>
+    </AppDialog>
   </section>
 </template>
 

@@ -99,6 +99,19 @@ describe('USD wealth products in a CNY ledger', () => {
     expect((await detail()).summary).toEqual(result.json().summary);
   });
 
+  it('converts a USD daily result with the actual rates on each day', async () => {
+    const { admin, today, path, create, account } = await setup();
+    const { holding } = await create();
+    const before = await account();
+    const result = await admin.request({
+      method: 'PUT', url: path + '/daily-gain',
+      payload: { version: holding.version, today, previousValue: '102', previousRate: '7.10', gain: '1.25', usdCnyRate: '7.20' },
+    });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json().summary).toMatchObject({ usdMarketCents: 10325, currentMarketCents: 74340, dailyGainCents: 1920 });
+    expect((await account()).account).toEqual(before.account);
+  });
+
   it('preserves omitted USD fields on edits and never reprices unrelated historical events', async () => {
     const { admin, create, path, account, detail } = await setup();
     const purchase = (await create()).events[0];

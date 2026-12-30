@@ -4,6 +4,8 @@ import {
   aggregateHoldingReturns,
   computeHoldingReturns,
   computeHoldingSummary,
+  dailyGainBasis,
+  dailyGainPlan,
   investmentCashDelta,
   quoteToValuation,
   replayHoldingEvents,
@@ -20,6 +22,19 @@ import {
 } from '../src/index';
 
 const holding = { id: 'h', firstBoughtOn: '2026-01-01', type: 'fund', maturityOn: null } as const;
+it('requires a real previous close, skips deleted marks and respects whole currency precision', () => {
+  const basis = dailyGainBasis([
+    event(1, 1, 'buy_initial', 10000),
+    { ...event(2, 2, 'valuation', 10500), deletedAt: '2026-01-03' },
+    event(3, 2, 'buy_more', 1000),
+  ], '2026-01-03', 'JPY');
+  expect(basis.hasClose).toBe(false);
+  expect(dailyGainPlan(basis, { gain: '5' }, 'JPY', false)).toEqual({ error: 'previous' });
+  expect(dailyGainPlan(basis, { gain: '-1.5', previousValue: '110' }, 'JPY', false)).toEqual({ error: 'gain' });
+  expect(dailyGainPlan(basis, { gain: '−5', previousValue: '110' }, 'JPY', false))
+    .toMatchObject({ amount: '105', dailyGainCents: -500 });
+});
+
 function event(
   seq: number,
   day: number,

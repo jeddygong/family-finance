@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import {
   AlertTriangle,
+  ChevronRight,
   Building2,
   ListChecks,
   CheckCircle2,
@@ -14,21 +15,9 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-vue-next';
-import {
-  MESSAGES,
-  type HoldingEventType,
-  type HoldingType,
-} from '@family-finance/shared';
-import { ApiError } from '../../api/client';
-import {
-  fetchHoldingsOverview,
-  type EnrichedHolding,
-  type HoldingInstitutionGroup,
-} from '../../api/holdings';
-import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
-import HoldingGain from './HoldingGain.vue';
-import { useHoldingRefresh } from './useHoldingRefresh';
-import MarketLabel from './MarketLabel.vue';
+import { MESSAGES } from '@family-finance/shared';
+import type { EnrichedHolding, HoldingInstitutionGroup } from '../../api/holdings';
+import { useHoldingsOverview } from './useHoldingsOverview';
 import MarketSummary from './MarketSummary.vue';
 import PerformancePanel from './PerformancePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
@@ -39,7 +28,6 @@ import { useMoney } from '../../i18n/money';
 import { useI18n } from '../../i18n';
 import {
   demoAwareLabel,
-  holdingTypeLabel,
   institutionLabel,
   localizeMessage,
 } from '../../i18n/domain';
@@ -51,35 +39,19 @@ const auth = useAuthStore();
 const modals = useModalsStore();
 const { t } = useI18n();
 const {
-  formatMoney,
-  formatUsd,
-  formatSignedProfit,
-  formatRate,
-  currencySymbol,
+  formatMoney, formatSignedProfit, formatRate, currencySymbol,
 } = useMoney();
 
-const loading = ref(true);
-const loadError = ref('');
-const hideAmounts = ref(false);
-
-const totals = ref({ totalMarketCents: 0, totalGainCents: 0 });
-const maturingOrOverdue = ref<EnrichedHolding[]>([]);
-const staleValuation = ref<EnrichedHolding[]>([]);
-const groups = ref<HoldingInstitutionGroup[]>([]);
-const settled = ref<EnrichedHolding[]>([]);
-
-type FilterKey = 'all' | HoldingType | 'settled';
-const activeFilter = ref<FilterKey>('all');
-
-const activeItems = computed(() => groups.value.flatMap((group) => group.items));
-const linkedMarket = computed(() => activeItems.value.find((item) => item.market?.mode === 'ready')?.market);
+const batchOpen = ref(false);
+const {
+  activeItems, allHoldings, groups, settled, maturingOrOverdue, staleValuation, linkedMarket,
+  loading, loadError, totals, hideAmounts, loadOverview,
+} = useHoldingsOverview(() => batchOpen.value);
 const pricingMode = computed(() =>
   t(!linkedMarket.value ? 'holdings.liveCalc' : linkedMarket.value.autoSync ? 'market.daily' : 'quotes.market'),
 );
 
-const allHoldings = computed(() => [...activeItems.value, ...settled.value]);
 const canBatch = computed(() => activeItems.value.some((item) => item.canEdit));
-const batchOpen = ref(false);
 
 const totalBoughtActiveCents = computed(() =>
   activeItems.value.reduce((sum, item) => sum + item.summary.totalBoughtCents, 0),
@@ -91,20 +63,13 @@ const overallYieldPct = computed(() => {
   return formatRate(pct);
 });
 
-const attentionCount = computed(
-  () => maturingOrOverdue.value.length + staleValuation.value.length,
-);
+const attentionItems = computed(() => [
+  ...maturingOrOverdue.value,
+  ...staleValuation.value.filter(item => !item.summary.isMaturingSoonOrOverdue),
+]);
+const attentionCount = computed(() => attentionItems.value.length);
 
 const typeDonutSegments = computed(() => holdingAllocation(activeItems.value));
-
-const filterOptions = computed(() => [
-  { label: t('holdings.filterAll', { count: activeItems.value.length }), value: 'all' },
-  ...typeDonutSegments.value.map(({ key, label, count }) => ({
-    label: `${label} (${count})`,
-    value: key,
-  })),
-  { label: t('holdings.filterSettled', { count: settled.value.length }), value: 'settled' },
-]);
 
 const gainDirection = computed(() => {
   if (totals.value.totalGainCents > 0) return 'up';
@@ -112,38 +77,7 @@ const gainDirection = computed(() => {
   return 'neutral';
 });
 
-const filteredHoldings = computed(() => {
-  if (activeFilter.value === 'settled') return settled.value;
-  if (activeFilter.value === 'all') return activeItems.value;
-  return activeItems.value.filter((item) => item.type === activeFilter.value);
-});
-
 const isEmpty = computed(() => activeItems.value.length === 0 && settled.value.length === 0);
-
-function holdingPositionPct(item: EnrichedHolding): string {
-  if (item.summary.status !== 'active' || totals.value.totalMarketCents <= 0) return '0.0%';
-  return `${((item.summary.currentMarketCents / totals.value.totalMarketCents) * 100).toFixed(1)}%`;
-}
-
-function holdingPositionRatio(item: EnrichedHolding): number {
-  if (item.summary.status !== 'active' || totals.value.totalMarketCents <= 0) return 0;
-  return Math.min(
-    100,
-    Math.round((item.summary.currentMarketCents / totals.value.totalMarketCents) * 100),
-  );
-}
-
-const gainColumns = [
-  { label: 'performance.daily', cents: 'dailyGainCents', rate: 'dailyReturnPct' },
-  { label: 'holdings.colGain', cents: 'cumulativeGainCents', rate: 'cumulativeReturnPct' },
-] as const;
-
-const dailyHint = computed(() =>
-  filteredHoldings.value.some(({ summary }) =>
-    summary.status === 'active' && summary.dailyGainCents == null)
-    ? t('performance.dailyMissing', { date: auth.today })
-    : '',
-);
 
 function institutionSharePct(group: HoldingInstitutionGroup): number {
   if (totals.value.totalMarketCents <= 0) return 0;
@@ -163,60 +97,6 @@ function maskOrFormat(cents: number, signed = false): string {
   return signed ? formatSignedProfit(cents) : formatMoney(cents);
 }
 
-type QuickEvent = Exclude<HoldingEventType, 'buy_initial'>;
-const eventModalOpen = ref(false);
-const eventTarget = ref<EnrichedHolding | null>(null);
-const eventType = ref<QuickEvent>('valuation');
-
-function openQuickEvent(item: EnrichedHolding, type: QuickEvent) {
-  eventTarget.value = item;
-  eventType.value = type;
-  eventModalOpen.value = true;
-}
-
-let request = 0;
-const refresh = useHoldingRefresh(
-  () => loading.value || eventModalOpen.value || batchOpen.value,
-  () => linkedMarket.value?.autoSync,
-  () => loadOverview(true),
-);
-async function loadOverview(background = false) {
-  const token = ++request;
-  if (!background) {
-    loading.value = true;
-    loadError.value = '';
-  }
-  try {
-    const res = await fetchHoldingsOverview();
-    if (token !== request || (background && !refresh.available())) return;
-    loadError.value = '';
-    refresh.markLoaded();
-    auth.setToday(res.today);
-    totals.value = res.totals;
-    maturingOrOverdue.value = res.attention.maturingOrOverdue;
-    staleValuation.value = res.attention.staleValuation;
-    groups.value = res.groups;
-    settled.value = res.settled;
-    if (!filterOptions.value.some(({ value }) => value === activeFilter.value)) {
-      activeFilter.value = 'all';
-    }
-  } catch (error) {
-    if (token !== request || background) return;
-    loadError.value = error instanceof ApiError ? error.message : t('holdings.loadError');
-  } finally {
-    if (token === request) loading.value = false;
-  }
-}
-
-watch(
-  () => modals.holdingsVersion,
-  () => {
-    void loadOverview();
-  },
-);
-
-onMounted(() => { void loadOverview(); });
-onBeforeUnmount(() => { request++; });
 </script>
 
 <template>
@@ -226,7 +106,7 @@ onBeforeUnmount(() => { request++; });
       <div class="hero-dark-card">
         <div class="row-between">
           <div class="hero-label-row">
-            <span>{{ t('holdings.h5MarketValue') }}</span>
+            <RouterLink to="/holdings/list">{{ t('holdings.h5MarketValue') }} ›</RouterLink>
             <button
               type="button"
               class="eye-btn"
@@ -237,10 +117,10 @@ onBeforeUnmount(() => { request++; });
               <Eye v-else :size="15" :stroke-width="1.75" />
             </button>
           </div>
-          <span class="hero-pill">{{ pricingMode }}</span>
+          <span class="hero-pill">{{ pricingMode }} · {{ auth.today }}</span>
         </div>
 
-        <div class="hero-main-row">
+        <RouterLink to="/holdings/list" class="hero-main-row">
           <span class="hero-amount mono">{{ maskOrFormat(totals.totalMarketCents) }}</span>
           <span
             v-if="overallYieldPct && !hideAmounts"
@@ -249,21 +129,21 @@ onBeforeUnmount(() => { request++; });
           >
             {{ t('holdings.yieldPrefix', { pct: overallYieldPct }) }}
           </span>
-        </div>
+        </RouterLink>
 
         <div class="mobile-amounts">
-          <div class="hero-dark-subpanel">
+          <RouterLink to="/holdings/list?sort=bought" class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.totalBought') }}</span>
             <strong class="subpanel-value mono">
               {{ maskOrFormat(totalBoughtActiveCents) }}
             </strong>
-          </div>
-          <div class="hero-dark-subpanel">
+          </RouterLink>
+          <RouterLink to="/holdings/list?sort=gain" class="hero-dark-subpanel">
             <span class="subpanel-label">{{ t('holdings.activeGain') }}</span>
             <strong class="subpanel-value mono" :class="`hero-gain-${gainDirection}`">
               {{ maskOrFormat(totals.totalGainCents, true) }}
             </strong>
-          </div>
+          </RouterLink>
         </div>
 
         <div class="hero-footer row-between">
@@ -276,7 +156,9 @@ onBeforeUnmount(() => { request++; });
               })
             }}
           </span>
-          <span class="mono hero-foot-date">{{ auth.today }}</span>
+          <RouterLink to="/holdings/list?status=attention" class="alert-link">
+            <AlertTriangle :size="14" /> {{ t('holdings.kpiAlerts') }} ({{ attentionCount }}) ›
+          </RouterLink>
         </div>
       </div>
 
@@ -314,26 +196,29 @@ onBeforeUnmount(() => { request++; });
           </div>
         </div>
 
-        <div v-if="!isDemo" class="row-wrap">
-          <el-button type="primary" @click="modals.openHoldingCreate()">
-            <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
-            {{ t('holdings.addHolding') }}
-          </el-button>
-          <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
-            <ListChecks :size="16" class="btn-ico" />
-            {{ t('batch.title') }}
-          </el-button>
-          <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
-            <el-button plain type="primary">
-              <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
-              {{ t('holdings.manageInstitutions') }}
+        <div class="row-wrap">
+          <RouterLink to="/holdings/list" class="list-link">{{ t('holdings.listTitle') }} <ChevronRight :size="15" /></RouterLink>
+          <template v-if="!isDemo">
+            <el-button type="primary" @click="modals.openHoldingCreate()">
+              <Plus :size="15" :stroke-width="2.2" class="btn-ico" />
+              {{ t('holdings.addHolding') }}
             </el-button>
-          </RouterLink>
+            <el-button v-if="canBatch" plain type="primary" @click="batchOpen = true">
+              <ListChecks :size="16" class="btn-ico" />
+              {{ t('batch.title') }}
+            </el-button>
+            <RouterLink v-if="auth.isAdmin" to="/settings/institutions">
+              <el-button plain type="primary">
+                <Building2 :size="15" :stroke-width="1.75" class="btn-ico" />
+                {{ t('holdings.manageInstitutions') }}
+              </el-button>
+            </RouterLink>
+          </template>
         </div>
       </header>
 
       <div class="metrics-grid-4">
-        <div class="metric-card">
+        <RouterLink to="/holdings/list" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiMarketValue') }}</span>
             <span class="metric-icon metric-icon-blue">
@@ -349,9 +234,9 @@ onBeforeUnmount(() => { request++; });
               {{ t('investment.cost', { amount: maskOrFormat(totalBoughtActiveCents) }) }}
             </span>
           </div>
-        </div>
+        </RouterLink>
 
-        <div class="metric-card">
+        <RouterLink to="/holdings/list?sort=gain" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiGain') }}</span>
             <span class="metric-icon" :class="`badge-gain-${gainDirection}`">
@@ -368,9 +253,9 @@ onBeforeUnmount(() => { request++; });
               {{ t(auth.preferences?.gainColor === 'green-up' ? 'preferences.greenUp' : 'preferences.redUp') }}
             </span>
           </div>
-        </div>
+        </RouterLink>
 
-        <div class="metric-card">
+        <RouterLink to="/holdings/list?sort=bought" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('investment.bought') }}</span>
             <span class="metric-icon">
@@ -382,9 +267,9 @@ onBeforeUnmount(() => { request++; });
             <span>{{ t('holdings.instCount', { count: groups.length }) }}</span>
             <span>{{ t('holdings.settledCount', { count: settled.length }) }}</span>
           </div>
-        </div>
+        </RouterLink>
 
-        <div class="metric-card">
+        <RouterLink to="/holdings/list?status=attention" class="metric-card">
           <div class="metric-top">
             <span class="metric-label">{{ t('holdings.kpiAlerts') }}</span>
             <span
@@ -406,7 +291,7 @@ onBeforeUnmount(() => { request++; });
               {{ attentionCount > 0 ? t('holdings.alertsHint') : t('holdings.alertsOk') }}
             </el-tag>
           </div>
-        </div>
+        </RouterLink>
       </div>
     </div>
 
@@ -426,7 +311,7 @@ onBeforeUnmount(() => { request++; });
     />
 
     <!-- ==================== ATTENTION BANNER ==================== -->
-    <el-card v-if="attentionCount > 0" shadow="never" class="attention-card">
+    <el-card v-if="attentionCount > 0" shadow="never" id="reminders" class="attention-card">
       <div class="stack-md">
         <div class="row-between">
           <div class="row-wrap">
@@ -441,44 +326,31 @@ onBeforeUnmount(() => { request++; });
 
         <div class="attention-grid">
           <RouterLink
-            v-for="item in maturingOrOverdue"
-            :key="`mat-${item.id}`"
+            v-for="item in attentionItems"
+            :key="item.id"
             :to="`/holdings/${item.id}`"
             class="attention-item"
           >
             <div class="stack-xs">
               <div class="row-wrap">
                 <strong>{{ demoAwareLabel(item.name) }}</strong>
-                <el-tag size="small" type="warning" effect="light" round>
+                <el-tag v-if="item.summary.isMaturingSoonOrOverdue" size="small" type="warning" effect="light" round>
                   {{ maturityBadgeText(item) }}
                 </el-tag>
-              </div>
-              <span class="field-hint">
-                {{ institutionLabel(item.institutionName) }} · {{ t('holdings.dueLabel') }}
-                <span class="mono">{{ item.maturityOn }}</span>
-              </span>
-            </div>
-            <AmountText :masked="hideAmounts" :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
-          </RouterLink>
-
-          <RouterLink
-            v-for="item in staleValuation"
-            :key="`stale-${item.id}`"
-            :to="`/holdings/${item.id}`"
-            class="attention-item"
-          >
-            <div class="stack-xs">
-              <div class="row-wrap">
-                <strong>{{ demoAwareLabel(item.name) }}</strong>
-                <el-tag size="small" type="info" effect="light" round>
+                <el-tag v-if="item.summary.isValuationStale" size="small" type="info" effect="light" round>
                   <Clock :size="11" :stroke-width="1.75" class="tag-ico" />
                   {{ localizeMessage(MESSAGES.holdingValuationStaleBadge) }}
                 </el-tag>
               </div>
               <span class="field-hint">
-                {{ institutionLabel(item.institutionName) }} · {{ t('holdings.lastUpdateLabel') }}
-                <span class="mono">{{ item.summary.lastValueUpdatedOn }}</span>
-                {{ t('holdings.staleDays', { days: item.summary.daysSinceValuationUpdate }) }}
+                {{ institutionLabel(item.institutionName) }}
+                <template v-if="item.summary.isMaturingSoonOrOverdue">
+                  · {{ t('holdings.dueLabel') }} <span class="mono">{{ item.maturityOn }}</span>
+                </template>
+                <template v-if="item.summary.isValuationStale">
+                  · {{ t('holdings.lastUpdateLabel') }} <span class="mono">{{ item.summary.lastValueUpdatedOn }}</span>
+                  {{ t('holdings.staleDays', { days: item.summary.daysSinceValuationUpdate }) }}
+                </template>
               </span>
             </div>
             <AmountText :masked="hideAmounts" :cents="item.summary.currentMarketCents" mode="plain" class="mono-bold" />
@@ -501,7 +373,7 @@ onBeforeUnmount(() => { request++; });
       </el-empty>
     </el-card>
 
-    <!-- ==================== ANALYTICS ROW + TABLE / MOBILE CARDS ==================== -->
+    <!-- ==================== ANALYTICS ==================== -->
     <template v-else>
       <PerformancePanel
         :holdings="allHoldings"
@@ -580,328 +452,6 @@ onBeforeUnmount(() => { request++; });
           </div>
         </el-card>
       </div>
-
-      <!-- PC High-Density Element Plus Table -->
-      <el-card shadow="never" class="portfolio-table">
-        <div class="stack-md">
-          <div class="row-between">
-            <div class="row-wrap">
-              <h2 class="section-title">{{ t('holdings.listTitle') }}</h2>
-              <el-tag size="small" type="info" effect="plain" round>
-                {{ t('holdings.totalRecords', { count: filteredHoldings.length }) }}
-              </el-tag>
-            </div>
-
-            <el-select
-              v-model="activeFilter"
-              :aria-label="t('holdings.colType')"
-              style="width: 230px"
-            >
-              <el-option
-                v-for="option in filterOptions"
-                :key="option.value"
-                :value="option.value"
-                :label="option.label"
-              />
-            </el-select>
-          </div>
-
-          <el-empty
-            v-if="filteredHoldings.length === 0"
-            :description="t('holdings.emptyFilter')"
-            :image-size="60"
-          />
-
-          <el-table v-else :data="filteredHoldings" class="holdings-table">
-            <el-table-column :label="t('holdings.colNameInst')" min-width="165">
-              <template #default="{ row }">
-                <RouterLink :to="`/holdings/${row.id}`" class="table-name-link">
-                  <span class="row-wrap">
-                    <strong>{{ demoAwareLabel(row.name) }}</strong>
-                    <el-tag size="small" effect="light" round>
-                      {{ holdingTypeLabel(row.type as HoldingType) }}
-                    </el-tag>
-                  </span>
-                  <span v-if="row.summary.usdMarketCents != null && !hideAmounts" class="table-sub mono">
-                    {{ formatUsd(row.summary.usdMarketCents) }} × {{ row.summary.lastUsdCnyRate }}
-                  </span>
-                  <span v-if="row.symbol" class="table-sub mono">
-                    {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
-                  </span>
-                  <span class="table-sub">
-                    {{ institutionLabel(row.institutionName) }} ·
-                    {{ demoAwareLabel(row.ownerNickname) }}
-                    <template v-if="row.ownerStatus === 'removed'">
-                      {{ t('common.removedSuffix') }}
-                    </template>
-                  </span>
-                </RouterLink>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdings.colMarket')" align="right" min-width="110">
-              <template #default="{ row }">
-                <AmountText :masked="hideAmounts" :cents="row.summary.currentMarketCents" mode="plain" class="table-amt" />
-
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdings.colBought')" align="right" min-width="106">
-              <template #default="{ row }">
-                <AmountText :masked="hideAmounts"
-                  :cents="row.summary.totalBoughtCents"
-                  mode="plain"
-                  class="table-sub-amt"
-                />
-              </template>
-            </el-table-column>
-
-            <el-table-column
-              v-for="col in gainColumns"
-              :key="col.cents"
-              :label="t(col.label)"
-              align="right"
-              min-width="108"
-            >
-              <template #default="{ row }">
-                <HoldingGain
-                  :masked="hideAmounts"
-                  :cents="row.summary[col.cents]"
-                  :rate="row.summary[col.rate]"
-                />
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdings.colWeight')" width="76" align="center">
-              <template #default="{ row }">
-                <div v-if="row.summary.status === 'active'" class="pos-cell">
-                  <el-progress
-                    :percentage="holdingPositionRatio(row as EnrichedHolding)"
-                    :show-text="false"
-                    :stroke-width="6"
-                    style="width: 58px"
-                  />
-                  <span class="mono pos-pct">{{ holdingPositionPct(row as EnrichedHolding) }}</span>
-                </div>
-                <el-tag v-else size="small" type="info" effect="plain" round>
-                  {{ t('holdings.statusSettled') }}
-                </el-tag>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('holdings.colTermUpdate')" width="148">
-              <template #default="{ row }">
-                <div class="stack-xs">
-                  <span v-if="row.summary.status === 'settled'" class="mono table-sub">
-                    {{ t('holdings.settledOn', { date: row.summary.settledOn ?? '' }) }}
-                  </span>
-                  <span v-else-if="row.maturityOn" class="mono table-maturity">
-                    {{ t('holdings.dueOn', { date: row.maturityOn }) }}
-                  </span>
-                  <span v-else class="table-sub">{{ t('holdings.flexibleTerm') }}</span>
-                  <span
-                    class="mono table-sub"
-                    :class="{ 'stale-text': row.summary.isValuationStale }"
-                  >
-                    {{ t('holdings.updatedOn', { date: row.summary.lastValueUpdatedOn }) }}
-                  </span>
-                  <MarketLabel
-                    v-if="row.market && row.summary.status === 'active'"
-                    :market="row.market"
-                    :type="row.type"
-                    :valuation-date="row.summary.lastValuationOn"
-                  />
-                </div>
-              </template>
-            </el-table-column>
-
-            <el-table-column :label="t('common.actions')" align="center" min-width="120">
-              <template #default="{ row }">
-                <div class="table-actions">
-                  <template v-if="row.canEdit && row.summary.status === 'active'">
-                    <el-button
-                      size="small"
-                      link
-                      type="primary"
-                      @click="openQuickEvent(row as EnrichedHolding, 'buy_more')"
-                    >
-                      {{ t('holdings.actBuyMore') }}
-                    </el-button>
-                    <el-button
-                      size="small"
-                      link
-                      @click="openQuickEvent(row as EnrichedHolding, 'valuation')"
-                    >
-                      {{ t('holdings.actValuation') }}
-                    </el-button>
-                    <el-button
-                      size="small"
-                      link
-                      @click="openQuickEvent(row as EnrichedHolding, 'redeem_part')"
-                    >
-                      {{ t('holdings.actRedeem') }}
-                    </el-button>
-                  </template>
-                  <RouterLink :to="`/holdings/${row.id}`">
-                    <el-button size="small" link>{{ t('holdings.actDetail') }}</el-button>
-                  </RouterLink>
-                </div>
-              </template>
-            </el-table-column>
-          </el-table>
-          <p v-if="dailyHint" class="field-hint">{{ dailyHint }}</p>
-        </div>
-      </el-card>
-
-      <!-- Mobile H5 Holdings Cards -->
-      <section class="portfolio-cards stack-md">
-        <div class="row-between">
-          <div class="row-wrap">
-            <h2 class="section-title">{{ t('holdings.h5ListTitle') }}</h2>
-            <span class="field-hint">
-              {{ t('holdings.h5ListCount', { count: filteredHoldings.length }) }}
-            </span>
-          </div>
-          <el-button
-            v-if="!isDemo"
-            type="primary"
-            size="small"
-            round
-            @click="modals.openHoldingCreate()"
-          >
-            <Plus :size="14" :stroke-width="2.2" class="btn-ico" />
-            {{ t('holdings.addHolding') }}
-          </el-button>
-        </div>
-
-        <div class="h5-filter-scroll">
-          <el-check-tag
-            v-for="opt in filterOptions"
-            :key="opt.value"
-            :checked="activeFilter === opt.value"
-            @change="activeFilter = opt.value as FilterKey"
-          >
-            {{ opt.label }}
-          </el-check-tag>
-        </div>
-
-        <p v-if="dailyHint" class="field-hint">{{ dailyHint }}</p>
-        <el-card v-if="filteredHoldings.length === 0" shadow="never">
-          <el-empty :description="t('holdings.emptyFilter')" :image-size="56" />
-        </el-card>
-
-        <div v-else class="stack-md holding-cards">
-          <el-card v-for="item in filteredHoldings" :key="item.id" shadow="never">
-            <div class="h5-holding-card">
-              <div class="row-between">
-                <RouterLink :to="`/holdings/${item.id}`" class="h5-holding-title">
-                  <strong>{{ demoAwareLabel(item.name) }}</strong>
-                  <el-tag size="small" effect="light" round>
-                    {{ holdingTypeLabel(item.type) }}
-                  </el-tag>
-                </RouterLink>
-                <el-tag
-                  v-if="item.summary.status === 'active'"
-                  size="small"
-                  type="info"
-                  effect="plain"
-                  round
-                  class="mono"
-                >
-                  {{ t('holdings.h5Weight', { pct: holdingPositionPct(item) }) }}
-                </el-tag>
-                <el-tag v-else size="small" type="info" effect="plain" round>
-                  {{ t('holdings.statusSettled') }}
-                </el-tag>
-              </div>
-
-              <div class="h5-holding-meta">
-                <span>
-                  {{ institutionLabel(item.institutionName) }} ·
-                  {{ demoAwareLabel(item.ownerNickname) }}
-                </span>
-                <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
-                <span v-if="item.maturityOn" class="mono">
-                  {{ t('holdings.dueOn', { date: item.maturityOn }) }}
-                </span>
-              </div>
-
-              <MarketLabel
-                v-if="item.market && item.summary.status === 'active'"
-                :market="item.market"
-                :type="item.type"
-                :valuation-date="item.summary.lastValuationOn"
-              />
-
-              <div v-if="item.summary.usdMarketCents != null && !hideAmounts" class="field-hint mono">
-                {{ formatUsd(item.summary.usdMarketCents) }} × {{ item.summary.lastUsdCnyRate }}
-              </div>
-              <div class="mobile-amounts h5-metrics-strip">
-                <div class="stack-xs">
-                  <span class="strip-label">{{ t('holdings.colMarket') }}</span>
-                  <AmountText :masked="hideAmounts"
-                    :cents="item.summary.currentMarketCents"
-                    mode="plain"
-                    class="strip-val"
-                  />
-                </div>
-                <div class="stack-xs">
-                  <span class="strip-label">{{ t('holdings.colBought') }}</span>
-                  <AmountText :masked="hideAmounts"
-                    :cents="item.summary.totalBoughtCents"
-                    mode="plain"
-                    class="strip-val"
-                  />
-                </div>
-                <div v-for="col in gainColumns" :key="col.cents" class="stack-xs">
-                  <span class="strip-label">{{ t(col.label) }}</span>
-                  <HoldingGain
-                    inline
-                    :masked="hideAmounts"
-                    :cents="item.summary[col.cents]"
-                    :rate="item.summary[col.rate]"
-                  />
-                </div>
-
-              </div>
-
-              <div class="row-between h5-card-foot">
-                <span class="field-hint mono">
-                  {{
-                    item.summary.status === 'settled'
-                      ? t('holdings.settledOn', { date: item.summary.settledOn ?? '' })
-                      : t('holdings.updatedOn', { date: item.summary.lastValueUpdatedOn })
-                  }}
-                </span>
-                <div class="row-wrap h5-actions">
-                  <template v-if="item.canEdit && item.summary.status === 'active'">
-                    <el-button size="small" plain @click="openQuickEvent(item, 'valuation')">
-                      {{ t('holdings.actValuation') }}
-                    </el-button>
-                    <el-button
-                      size="small"
-                      plain
-                      @click="openQuickEvent(item, 'redeem_part')"
-                    >
-                      {{ t('holdings.actRedeem') }}
-                    </el-button>
-                    <el-button
-                      size="small"
-                      type="primary"
-                      @click="openQuickEvent(item, 'buy_more')"
-                    >
-                      {{ t('holdings.actBuyMore') }}
-                    </el-button>
-                  </template>
-                  <RouterLink v-else :to="`/holdings/${item.id}`">
-                    <el-button size="small" plain>{{ t('holdings.h5ViewDetail') }}</el-button>
-                  </RouterLink>
-                </div>
-              </div>
-            </div>
-          </el-card>
-        </div>
-      </section>
     </template>
 
     <BatchValuationDialog
@@ -911,15 +461,6 @@ onBeforeUnmount(() => { request++; });
       :today="auth.today"
       :hidden="hideAmounts"
       @saved="loadOverview"
-    />
-    <HoldingEventDialog
-      v-if="eventTarget && eventModalOpen"
-      v-model="eventModalOpen"
-      :holding="eventTarget"
-      :initial-type="eventType"
-      quick
-      @saved="loadOverview"
-      @refresh="loadOverview"
     />
   </section>
 </template>
@@ -1156,196 +697,12 @@ onBeforeUnmount(() => { request++; });
   margin-top: 1px;
 }
 
-/* Leave room for the sidebar and all eight columns. */
-@media (min-width: 1280px) {
-  .portfolio-cards {
-    display: none;
-  }
-}
-
-@media (max-width: 1279px) {
-  .portfolio-table {
-    display: none;
-  }
-}
-
-@media (min-width: 1024px) and (max-width: 1279px) {
-  .holding-cards {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.holdings-table :deep(.cell) {
-  padding-inline: 6px;
-}
-
-.table-name-link {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.table-name-link strong {
-  color: var(--color-ink);
-  font-size: 14px;
-}
-
-.table-name-link:hover strong {
-  color: var(--color-accent);
-}
-
-.table-sub {
-  font-size: 12px;
-  color: var(--color-muted);
-}
-
-.h5-actions { margin-left: auto; }
-
-.table-maturity {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-ink);
-}
-
-.stale-text {
-  color: var(--color-amber);
-}
-
-.table-amt {
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.table-sub-amt {
-  font-size: 12px;
-  color: var(--color-ink-variant);
-}
-
-.pos-cell {
-  display: inline-flex;
-  flex-direction: column-reverse;
-  align-items: center;
-  gap: 0.2rem;
-}
-
-.pos-pct {
-  font-size: 11px;
-  color: var(--color-muted);
-}
-
-.table-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 0.15rem;
-}
-
-.table-actions :deep(.el-button) {
-  padding-inline: 1px;
-}
-
-.table-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-@media (max-width: 1365px) {
-  .holdings-table :deep(.amount-text) {
-    font-size: 12px;
-    letter-spacing: -0.025em;
-  }
-
-  .table-actions {
-    display: inline-grid;
-    grid-template-columns: repeat(2, auto);
-    column-gap: 0.5rem;
-  }
-}
-
-.attention-item,
-.table-name-link,
-.h5-holding-card,
-.inst-bar-row,
-.hero-amount,
-.subpanel-value {
-  overflow-wrap: anywhere;
-}
-
-.inst-bar-row .row-between,
-.h5-holding-card .row-between,
-.metric-foot,
-.mobile-quick-actions {
-  flex-wrap: wrap;
-}
-
-.h5-filter-scroll .el-check-tag {
-  flex-shrink: 0;
-}
-
-.h5-filter-scroll {
-  display: flex;
-  gap: 0.45rem;
-  overflow-x: auto;
-  padding-bottom: 0.15rem;
-}
-
-.h5-holding-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-}
-
-.h5-holding-title {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 15px;
-  color: var(--color-ink);
-}
-
-.h5-holding-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--color-muted);
-}
-
-.h5-metrics-strip {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 0.7rem 0.75rem;
-  border-radius: var(--radius-md);
-  background: var(--color-canvas);
-}
-
-@media (max-width: 520px) {
-  .h5-metrics-strip {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .h5-metrics-strip > .stack-xs {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-  }
-}
-
-.strip-label {
-  font-size: 11px;
-  color: var(--color-muted);
-}
-
-.strip-val {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.h5-card-foot {
-  padding-top: 0.25rem;
-}
+.attention-item, .inst-bar-row, .hero-amount, .subpanel-value { overflow-wrap: anywhere; }
+.inst-bar-row .row-between, .metric-foot, .mobile-quick-actions { flex-wrap: wrap; }
+.list-link { display: inline-flex; align-items: center; font-weight: 600; font-size: 13px; color: var(--color-accent); }
+.metric-card, .hero-main-row, .hero-dark-subpanel, .hero-label-row a, .alert-link { color: inherit; text-decoration: none; }
+.metric-card:is(:hover, :focus-visible) { border-color: var(--color-accent); transform: translateY(-2px); }
+.hero-dark-subpanel { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; }
+.alert-link { display: flex; gap: 0.35rem; align-items: center; color: white; }
+.hero-footer { flex-wrap: wrap; gap: 0.5rem; }
 </style>

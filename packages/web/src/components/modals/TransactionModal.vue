@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../common/AppDialog.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import { ReceiptText, RefreshCw } from 'lucide-vue-next';
 import {
@@ -275,7 +276,8 @@ watch(
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
+    :busy="submitting"
     v-model="modals.transactionOpen"
     width="560px"
     align-center
@@ -433,7 +435,7 @@ watch(
         </div>
       </div>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { HOLDING_TYPES } from '@family-finance/shared';
+import { filterPositions, productTypes } from '../src/views/holdings/holdingFilters';
+
+const filters = { status: 'active', owner: '', type: '', institution: '', sort: 'market' };
+const base = {
+  id: 'a', ownerUserId: 'one', institutionId: 'bank', type: 'fund',
+  summary: {
+    status: 'active', isMaturingSoonOrOverdue: true, isValuationStale: true,
+    currentMarketCents: 100, totalBoughtCents: 90, cumulativeGainCents: 10,
+  },
+} as const;
+const rows = [
+  base,
+  { ...base, id: 'b', ownerUserId: 'two', summary: {
+    ...base.summary, isMaturingSoonOrOverdue: false, isValuationStale: false,
+    currentMarketCents: 200, cumulativeGainCents: -10, totalBoughtCents: 210,
+  } },
+  { ...base, id: 'c', type: 'stock' as const, institutionId: 'wallet' },
+  { ...base, id: 'd', summary: { ...base.summary, status: 'settled' as const } },
+];
+describe('portfolio list', () => {
+  it('uses the creation type choices even when no product of that type is held', () => {
+    expect(productTypes('CNY')).toEqual(HOLDING_TYPES);
+    expect(productTypes('USD')).toEqual(HOLDING_TYPES.filter(type => type !== 'usd_wealth'));
+  });
+  it('combines all three dimensions, separates settled rows and shows each alert once', () => {
+    expect(filterPositions(rows, { ...filters, owner: 'one', type: 'fund', institution: 'bank' })).toEqual([base]);
+    expect(filterPositions(rows, { ...filters, owner: 'two', institution: 'wallet' })).toEqual([]);
+    expect(filterPositions(rows, { ...filters, status: 'settled' }).map(r => r.id)).toEqual(['d']);
+    expect(filterPositions(rows, { ...filters, status: 'attention' }).map(r => r.id)).toEqual(['a', 'c']);
+  });
+  it('orders the active holdings by the selected metric without changing the source', () => {
+    expect(filterPositions(rows, filters)[0]?.id).toBe('b');
+    expect(filterPositions(rows, { ...filters, sort: 'gain' })[0]?.id).toBe('a');
+    expect(filterPositions(rows, { ...filters, sort: 'bought' })[0]?.id).toBe('b');
+    expect(rows[0]?.id).toBe('a');
+  });
+});

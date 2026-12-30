@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../../components/common/AppDialog.vue';
 import { computed, ref, watch } from 'vue';
 import {
   ACCOUNT_TYPES, MESSAGES, centsToDecimalString, countChars, formatISODate, isDebtType,
@@ -150,15 +151,14 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
+    :busy="saving"
     :model-value="true"
     width="500px"
     align-center
     class="responsive-dialog"
     :title="title"
-    :show-close="!saving"
     :close-on-click-modal="false"
-    :close-on-press-escape="!saving"
     @close="emit('close')"
   >
     <el-form label-position="top" :disabled="saving || conflict" @submit.prevent="save">
@@ -280,7 +280,7 @@ async function save() {
         {{ action === 'transfer' ? t('accounts.transfer') : t('common.save') }}
       </el-button>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>

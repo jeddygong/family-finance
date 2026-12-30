@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppDialog from '../common/AppDialog.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -220,7 +221,8 @@ async function save() {
 </script>
 
 <template>
-  <el-dialog
+  <AppDialog
+    :busy="submitting"
     v-model="open"
     width="480px"
     align-center
@@ -368,7 +370,7 @@ async function save() {
         </el-button>
       </div>
     </template>
-  </el-dialog>
+  </AppDialog>
 </template>
 
 <style scoped>
