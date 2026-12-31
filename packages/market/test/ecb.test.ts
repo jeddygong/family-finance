@@ -106,3 +106,13 @@ it('rejects invalid historical tables and never mixes currencies across days', a
     expect(rate('2026-05-08')).toBeUndefined();
   }
 });
+
+it('shares USD history across gold currencies and bank NAVs without substituting unsupported rates', async () => {
+  const request = vi.fn<typeof fetch>(async () => new Response(history));
+  const lookup = createUsdCnyHistoryLookup(request);
+  const [cny, eur, unsupported] = await Promise.all([lookup(now), lookup(now, 'EUR'), lookup(now, 'TWD')]);
+  expect(cny('2026-05-11')).toBe('7.250000');
+  expect(eur('2026-05-11')).toBe('0.833333');
+  expect(unsupported('2026-05-11')).toBeUndefined();
+  expect(request).toHaveBeenCalledOnce();
+});

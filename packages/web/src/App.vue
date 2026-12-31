@@ -37,7 +37,7 @@ const canRenderAppShell = computed(
     </div>
 
     <AppShell v-else-if="canRenderAppShell">
-      <RouterView />
+      <RouterView :key="route.name === 'holding-detail' ? route.path : undefined" />
     </AppShell>
 
     <div v-else class="boot-screen" aria-busy="true" :aria-label="t('common.loading')" />

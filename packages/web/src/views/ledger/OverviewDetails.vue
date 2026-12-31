@@ -9,6 +9,7 @@ import AmountText from '../../components/common/AmountText.vue';
 import { useI18n } from '../../i18n';
 import { categoryLabel, demoAwareLabel, holdingTypeLabel, institutionLabel } from '../../i18n/domain';
 import { useOverviewFormat } from './overviewFormat';
+import { gainBasisLabel } from '../holdings/gainBasis';
 import type { OverviewSlice } from './OverviewDonut.vue';
 
 export interface OverviewDetail {
@@ -125,7 +126,11 @@ const memberQuery = computed(() => ({ memberId: props.memberId || undefined }));
             <AmountText :cents="item.summary.currentMarketCents" :masked="masked" />
             <small class="field-hint">
               {{ t('overview.daily') }}
-              <span class="mono">{{ amount(item.summary.dailyGainCents, { signed: true }) }}</span>
+              <span v-if="!masked && item.summary.dailyGainCents == null">{{ t('returns.pending') }}</span>
+              <span v-else class="mono">{{ amount(item.summary.dailyGainCents, { signed: true }) }}</span>
+            </small>
+            <small v-if="!masked && item.summary.dailyGainCents != null && item.summary.latestGain?.basis" class="field-hint">
+              {{ gainBasisLabel(item.summary.latestGain) }}
             </small>
           </b>
           <ChevronRight :size="16" />

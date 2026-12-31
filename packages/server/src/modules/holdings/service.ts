@@ -276,6 +276,7 @@ function enrichHoldingEvent(
     quantity: event.quantity ?? null,
     unitPrice: event.unitPrice ?? null,
     provider: event.provider ?? null,
+    previousQuoteDate: event.previousQuoteDate ?? null,
     occurredOn: event.occurredOn,
     seq: event.seq,
     createdBy: event.createdBy,
@@ -1266,6 +1267,7 @@ export function appendHoldingEvent(
     nowIso: string;
     initial?: boolean;
     provider?: HoldingEventRow['provider'];
+    previousQuoteDate?: string;
   },
 ) {
   const { holding, activeEvents, draft, currency, today, actor, nowIso } = options;
@@ -1285,6 +1287,7 @@ export function appendHoldingEvent(
     quantity: draft.quantity ?? null,
     unitPrice: draft.unitPrice ?? null,
     provider: options.provider ?? null,
+    previousQuoteDate: options.previousQuoteDate ?? null,
     occurredOn: draft.occurredOn,
     seq: holdingsRepo.getMaxEventSeqForHolding(tx, holding.id) + 1,
     createdBy: actor.id,

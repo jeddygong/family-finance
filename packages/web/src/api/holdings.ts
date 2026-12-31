@@ -78,6 +78,7 @@ export interface EnrichedHoldingEvent {
   feeCents?: number;
   reinvest?: boolean;
   provider?: MarketProviderId | null;
+  previousQuoteDate?: string | null;
   quantity: string | null;
   unitPrice: string | null;
   deletedAt?: string | null;

@@ -325,7 +325,7 @@ describe('gold spot prices', () => {
     expect((await save(admin, { ...selection, version: 2, goldEnabled: false })).json().goldEnabled).toBe(false);
     expect((await admin.post(probe, { provider })).statusCode).toBe(400);
     expect((await admin.post(sync, {})).json().items).toEqual([]);
-    expect(calls).toHaveLength(2);
+    expect(calls.map(c => c.url.pathname)).toEqual(['/api/v1/spot', '/api/v1/spot', '/api/v1/history']);
   });
 
   it('schedules gold alone, shares one per-gram quote and leaves missing units, other currencies and manual marks alone', async () => {
@@ -339,7 +339,7 @@ describe('gold spot prices', () => {
     await save(admin, gold);
     scenario.respond = async () => spot(clock.now);
     await app.market.runScheduled();
-    expect(calls).toHaveLength(1);
+    expect(calls.map(c => c.url.pathname)).toEqual(['/api/v1/spot', '/api/v1/history']);
     expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ currency: 'CNY', unit: 'gram', compact: '1' });
     expect(calls[0]!.headers.has('authorization')).toBe(false);
     expect((await detail(first)).summary.currentMarketCents).toBe(114756);
@@ -349,7 +349,81 @@ describe('gold spot prices', () => {
     expect((await detail(foreign)).holding.market.provider).toBeNull();
     expect((await detail(manual)).summary.currentMarketCents).toBe(120000);
     expect((await detail(manual)).holding.market.quoteApplied).toBe(false);
-    expect((await admin.get(settings)).json().quotas.xaus.used).toBe(1);
+    expect((await admin.get(settings)).json().quotas.xaus.used).toBe(2);
+  });
+
+  it('fills a missing close once at the dated FX rate, preserving manual, deleted and prior intraday prices', async () => {
+    const { admin, create, calls, detail, clock, scenario } = await household();
+    const createGold = () => create({ type: 'gold', symbol: '', initialQuantity: '2' });
+    const first = await createGold();
+    const manual = await createGold();
+    const live = await createGold();
+    const eventUrl = (id: string) => '/api/holdings/' + id + '/events';
+    await admin.post(eventUrl(manual), { type: 'valuation', occurredOn: '2026-05-07', amount: '1480' });
+    await save(admin, gold);
+    clock.now = new Date('2026-05-07T12:30:00Z');
+    scenario.respond = async () => spot(clock.now, 741);
+    await admin.post(sync, { holdingId: live });
+    clock.now = new Date('2026-05-08T12:30:00Z');
+    calls.length = 0;
+    scenario.respond = async url => {
+      if (url.pathname === '/api/v1/history') return Response.json({
+        symbol: 'XAUUSD', currency: 'USD', interval: 'daily', unit: 'troy_oz',
+        first_party_from: '2026-05-01', updated_at: clock.now.toISOString(),
+        data_state: { status: 'fresh', source: 'archive' },
+        points: [{ d: '2026-05-05', c: 3000 }, { d: '2026-05-07', c: 3110.34768 }, { d: '2026-05-08', c: 3333 }],
+      });
+      if (url.hostname === 'www.ecb.europa.eu') return new Response(`<Cube>
+        <Cube time="2026-05-08"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.5"/></Cube>
+        <Cube time="2026-05-07"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.1"/></Cube>
+        <Cube time="2026-05-05"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.0"/></Cube>
+      </Cube>`);
+      return spot(clock.now, 735);
+    };
+    await admin.post(sync, {});
+    const updated = await detail(first);
+    expect(updated.summary).toMatchObject({ currentMarketCents: 147000, dailyGainCents: 5000, cumulativeGainCents: 47000 });
+    expect(updated.events).toHaveLength(3);
+    expect(updated.events[1]).toMatchObject({ provider: 'xaus', amountCents: 142000, unitPrice: '710' });
+    expect((await detail(manual)).summary.dailyGainCents).toBe(-1000);
+    expect((await detail(live)).summary.dailyGainCents).toBe(-1200);
+    await admin.post(sync, {});
+    expect((await detail(first)).events).toEqual(updated.events);
+    await admin.delete(eventUrl(first) + '/' + updated.events[1].id);
+    await admin.post(sync, {});
+    expect((await detail(first)).summary).toMatchObject({
+      dailyGainCents: null, latestGain: { kind: 'interval', fromDate: '2026-05-06', gainCents: 47000 },
+    });
+    expect(calls).toHaveLength(3);
+  });
+
+  it('skips an incompatible historical price without losing the next close or the live price', async () => {
+    const { admin, create, detail, clock, scenario } = await household();
+    const holdingId = await create({ type: 'gold', symbol: '', initialQuantity: '2', firstBoughtOn: '2026-05-01' });
+    const event = await admin.post('/api/holdings/' + holdingId + '/events', {
+      type: 'redeem_part', amount: '900', quantity: '1.8', funding: 'historical', occurredOn: '2026-05-04',
+    });
+    expect(event.statusCode).toBe(201);
+    await save(admin, gold);
+    scenario.respond = async url => {
+      if (url.pathname === '/api/v1/history') return Response.json({
+        symbol: 'XAUUSD', currency: 'USD', interval: 'daily', unit: 'troy_oz',
+        first_party_from: '2026-05-01', updated_at: clock.now.toISOString(),
+        data_state: { status: 'fresh', source: 'archive' },
+        points: [{ d: '2026-05-02', c: 1800 }, { d: '2026-05-07', c: 3110.34768 }],
+      });
+      if (url.hostname === 'www.ecb.europa.eu') return new Response(`<Cube>
+        <Cube time="2026-05-07"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7"/></Cube>
+        <Cube time="2026-05-01"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7"/></Cube>
+      </Cube>`);
+      return spot(clock.now, 750);
+    };
+    expect((await admin.post(sync, { holdingId })).json().items[0].status).toBe('updated');
+    const after = await detail(holdingId);
+    expect(after.events.map((e: { occurredOn: string }) => e.occurredOn)).toEqual([
+      '2026-05-08', '2026-05-07', '2026-05-04', '2026-05-01',
+    ]);
+    expect(after.summary).toMatchObject({ dailyGainCents: 1000, currentMarketCents: 15000, quantity: '0.2' });
   });
 
   it('reuses a spot price for one minute, then updates the same valuation and rejects older intraday observations', async () => {
@@ -375,7 +449,8 @@ describe('gold spot prices', () => {
     expect(await refresh()).toMatchObject({ status: 'failed', error: 'stale' });
     expect(cached()).toEqual(prior);
     expect((await detail(holdingId)).events).toEqual(updated.events);
-    expect(calls).toHaveLength(3);
+    expect(calls.filter(c => c.url.pathname === '/api/v1/spot')).toHaveLength(3);
+    expect(calls.filter(c => c.url.pathname === '/api/v1/history')).toHaveLength(2);
   });
 
   it('uses the weight after same-day trades without changing the earlier spot valuation', async () => {
@@ -421,12 +496,38 @@ describe('gold spot prices', () => {
     }).run();
     scenario.respond = async () => spot(clock.now, 752);
     expect((await admin.post(sync, { holdingId })).json().items[0]).toMatchObject({ status: 'updated', cached: false });
-    expect(calls).toHaveLength(1);
+    expect(calls.map(c => c.url.pathname)).toEqual(['/api/v1/spot', '/api/v1/history']);
     expect((await detail(holdingId)).summary.currentMarketCents).toBe(75200);
   });
 });
 
 describe('confirmed market valuations', () => {
+  it('recognizes a fund trading weekend but does not bridge a known missing NAV', async () => {
+    const { admin, create, clock, detail, scenario } = await household();
+    clock.now = new Date('2026-05-11T12:30:00Z');
+    const holdingId = await create({ ...fund, type: 'fund' });
+    await save(admin, china);
+    const price = (day: string, y: number | null) => ({ x: Date.parse(day + 'T00:00:00+08:00'), y });
+    const rows = [price('2026-05-08', 10), price('2026-05-11', 10.1)];
+    scenario.respond = async () => new Response('var fS_code="018737";var fS_name="测试基金";var Data_netWorthTrend=' +
+      JSON.stringify(rows) + ';');
+    await admin.post(sync, { holdingId });
+    const after = await detail(holdingId);
+    expect(after.events[0].previousQuoteDate).toBe('2026-05-08');
+    expect(after.summary).toMatchObject({ dailyGainCents: 1000, latestGain: { kind: 'daily', basis: 'trading' } });
+    // At a moving window boundary, keep the old link unless the feed explicitly reports a gap.
+    rows.shift();
+    clock.now = new Date('2026-05-11T13:30:00Z');
+    await admin.post(sync, { holdingId });
+    expect((await detail(holdingId)).events).toEqual(after.events);
+    rows.unshift(price('2026-05-10', null));
+    clock.now = new Date('2026-05-11T14:30:00Z');
+    await admin.post(sync, { holdingId });
+    const missing = await detail(holdingId);
+    expect(missing.events[0].previousQuoteDate).toBeNull();
+    expect(missing.summary).toMatchObject({ dailyGainCents: null, latestGain: { kind: 'interval', gainCents: 1000 } });
+  });
+
   it('scopes failed-only retries to editable transient failures and groups identical instruments', async () => {
     const { admin, member, create, scenario, calls, detail, memberUser, memberAccountId } = await household();
     const ok = await create({ symbol: 'OK' });

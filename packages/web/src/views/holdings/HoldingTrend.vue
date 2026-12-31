@@ -5,6 +5,7 @@ import { holdingPeriodGains, type GainPeriod, type HoldingReturnPoint } from '@f
 import { useI18n } from '../../i18n';
 import { useMoney } from '../../i18n/money';
 import GainTrend from './GainTrend.vue';
+import { gainBasisLabel } from './gainBasis';
 
 const props = defineProps<{ points: HoldingReturnPoint[] }>();
 const { t } = useI18n();
@@ -48,6 +49,8 @@ const plot = computed(() => {
 });
 const active = computed(() => plot.value.columns.find(col => col.date === (hovered.value || selected.value))
   ?? plot.value.columns.at(-1));
+const basis = computed(() => period.value === 'day'
+  ? gainBasisLabel(props.points.find(point => point.date === active.value?.date)) : '');
 </script>
 
 <template>
@@ -68,6 +71,7 @@ const active = computed(() => plot.value.columns.find(col => col.date === (hover
               {{ formatSignedProfit(active.cents) }}
             </strong>
             <span class="mono field-hint">{{ active.range }}</span>
+            <span v-if="basis" class="field-hint">{{ basis }}</span>
           </div>
           <div v-if="bars.length > pageSize" class="row-wrap">
             <el-button

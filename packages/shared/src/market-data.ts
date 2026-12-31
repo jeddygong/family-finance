@@ -13,6 +13,8 @@ export interface QuoteRequest {
 }
 
 export interface MarketQuote extends QuoteRequest {
+  /** A prior NAV/trading date in this series. Null marks a known gap, omitted at the window edge. */
+  previousQuoteDate?: string | null;
   /** Confirmed fund or bank product name, when supplied alongside the NAV. */
   fundName?: string;
   /** UTC observation timestamp for intraday spot prices. */
@@ -38,8 +40,11 @@ export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | nul
       request.currency !== quote.currency || request.date !== quote.date ||
       decimalUnits(quote.unitPrice) === null) return null;
   if (quote.provider === 'xaus') {
-    if (quote.kind !== 'spot' || request.symbol !== GOLD_SPOT.symbol || request.exchange !== GOLD_SPOT.exchange ||
-        !quote.asOf || !Number.isFinite(Date.parse(quote.asOf)) || Number(quote.unitPrice) <= 0) return null;
+    if (request.symbol !== GOLD_SPOT.symbol || request.exchange !== GOLD_SPOT.exchange ||
+        Number(quote.unitPrice) <= 0) return null;
+    if (quote.kind === 'spot') {
+      if (!quote.asOf || !Number.isFinite(Date.parse(quote.asOf))) return null;
+    } else if (quote.kind !== 'close' || quote.asOf !== undefined) return null;
   } else if (quote.kind !== 'nav' && quote.kind !== 'close') return null;
   return {
     type: 'valuation' as const,

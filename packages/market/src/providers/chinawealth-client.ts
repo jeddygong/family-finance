@@ -27,7 +27,7 @@ function readData(text: string): unknown {
 
 // Each public lookup uses a fresh session. Never persist or forward cookies,
 // session material or raw responses. Fail closed if the service rejects a request.
-export async function queryChinaWealth(input: ProviderInput, query: Query): Promise<unknown> {
+export async function queryChinaWealth(input: ProviderInput, query: Query, pageSize = 10): Promise<unknown> {
   const signKey = input.chinaWealthSignKey;
   check(signKey, 'unavailable');
   const controller = new AbortController();
@@ -86,7 +86,7 @@ export async function queryChinaWealth(input: ProviderInput, query: Query): Prom
     })();
     check(signingKey.asymmetricKeyType === 'rsa', 'unavailable');
     const path = query.subShareCode ? '/product/getNetValueList' : '/product/getProductDetail';
-    const message = encode({ ...query, ...(query.subShareCode ? { timeType: '1' } : {}), pageNum: 1, pageSize: 10 });
+    const message = encode({ ...query, ...(query.subShareCode ? { timeType: '1' } : {}), pageNum: 1, pageSize });
     const signature = sign('RSA-SHA256', Buffer.from(message.plain), signingKey).toString('base64');
     return readData(await post(path, message.body, { ...message.headers, signature }, 3 * 1024 * 1024));
   } catch (error) {

@@ -120,32 +120,28 @@ export function createFxRateLookup(fetcher: typeof fetch = fetch) {
   };
 }
 
-/** Look up a batch of USD NAVs without ever borrowing a rate from a later day. */
+/** Share one historical table for USD bank NAVs and per-gram gold conversions. */
 export function createUsdCnyHistoryLookup(fetcher: typeof fetch = fetch) {
   const loadHistory = cachedLookup(async now => {
     const xml = await download(HISTORICAL_RATES, MAX_HISTORY_BYTES, fetcher);
     const tables = xml ? parseTables(xml, now) : null;
     if (!tables) return null;
-    const history = new Map<string, string>();
-    for (const table of tables) {
-      const rate = crossRate(table, 'USD', 'CNY')?.rate;
-      if (!rate) return null;
-      history.set(table.date, rate);
-    }
-    return history;
+    return new Map(tables.map(table => [table.date, table]));
   });
-  return async (now: Date) => {
+  return async (now: Date, to: CurrencyCode = 'CNY') => {
     const history = await loadHistory(now);
+    // A missing currency in a published table is not an ECB holiday.
+    const complete = history && [...history.values()].every(t => t.rates.has('USD') && t.rates.has(to));
     const today = todayInTimeZone('Europe/Berlin', now);
     const earliest = addDays(today, -90);
     return (date: string): string | undefined => {
-      if (!history || !isIsoDate(date) || date > today || date < earliest) return;
+      if (!history || !complete || !isIsoDate(date) || date > today || date < earliest) return;
       // TARGET holidays and weekends may leave the NAV date without an ECB observation.
       for (let offset = 0; offset <= 7; offset++) {
         const day = addDays(date, -offset);
         if (day < earliest) return;
-        const rate = history.get(day);
-        if (rate) return rate;
+        const table = history.get(day);
+        if (table) return crossRate(table, 'USD', to)?.rate;
       }
     };
   };

@@ -318,6 +318,7 @@ export const holdingEvents = sqliteTable(
     quantity: text('quantity'),
     unitPrice: text('unit_price'),
     provider: text('provider').$type<MarketProviderId>(),
+    previousQuoteDate: text('previous_quote_date'),
     occurredOn: text('occurred_on').notNull(),
     seq: integer('seq').notNull(),
     createdBy: text('created_by')

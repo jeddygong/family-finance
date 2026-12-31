@@ -1,9 +1,9 @@
 import {
   countChars, isChinaWealthRegCode, isChinaWealthShareCode, isIsoDate, MAX_HOLDING_NAME_LENGTH,
-  type ChinaWealthPreview, type MarketQuote,
+  type ChinaWealthPreview,
 } from '@family-finance/shared';
 import { z } from 'zod';
-import { check, quote, type ProviderInput } from '../provider';
+import { check, quote, type ProviderInput, type QuoteObservation } from '../provider';
 import { queryChinaWealth } from './chinawealth-client';
 
 const name = z.string().trim().min(1).refine(value =>
@@ -47,11 +47,11 @@ export async function previewChinaWealth(input: ProviderInput): Promise<ChinaWea
   return { ok: true, prodRegCode, name: product.prodName, subShareCodes: [...codes] };
 }
 
-export async function chinaWealth(input: ProviderInput): Promise<MarketQuote[]> {
+export async function chinaWealth(input: ProviderInput, limit: number): Promise<QuoteObservation[]> {
   const prodRegCode = registration(input);
   const subShareCode = input.request.exchange;
   check(isChinaWealthShareCode(subShareCode), 'invalid_symbol');
-  const result = history.safeParse(await queryChinaWealth(input, { prodRegCode, subShareCode }));
+  const result = history.safeParse(await queryChinaWealth(input, { prodRegCode, subShareCode }, limit));
   check(result.success);
   return result.data.list.map(row => {
     check(row.prodRegCode === prodRegCode && row.subShareCode === subShareCode, 'invalid_symbol');
@@ -59,7 +59,7 @@ export async function chinaWealth(input: ProviderInput): Promise<MarketQuote[]> 
     check(isIsoDate(row.netValueDate));
     // Accumulated NAV, purchase price, seven-day yield and AUM are not unit NAVs.
     const value = row.shareNetVal?.trim();
-    check(value, 'no_data');
+    if (!value) return { date: row.netValueDate, kind: 'missing' };
     const nav = quote(input, row.netValueDate, value, 'nav');
     return row.prodName ? { ...nav, fundName: row.prodName } : nav;
   });

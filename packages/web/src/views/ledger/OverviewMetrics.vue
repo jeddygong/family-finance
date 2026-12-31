@@ -38,7 +38,7 @@ const metrics = computed(() => {
       caption: gains.length && gains.length < count
         ? t('overview.partial', { covered: gains.length, count })
         : t('overview.daily'),
-      detail: amount(gain, { signed: true }),
+      detail: count && gain == null && !props.masked ? t('returns.pending') : amount(gain, { signed: true }),
       color: props.masked || !gain ? '' : gain > 0 ? 'gain' : 'loss',
     },
     {

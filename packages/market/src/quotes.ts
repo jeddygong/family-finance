@@ -1,8 +1,8 @@
 import {
-  daysBetween, GOLD_SPOT, isIsoDate, mainlandListing, type CurrencyCode, type FundPreview, type HoldingInstrument,
-  type MarketProviderId, type MarketQuota, type MarketQuote, type QuoteRequest,
+  daysBetween, GOLD_SPOT, isIsoDate, mainlandListing, MAX_QUOTE_GAP_DAYS, type CurrencyCode, type FundPreview,
+  type HoldingInstrument, type MarketProviderId, type MarketQuota, type MarketQuote, type QuoteRequest,
 } from '@family-finance/shared';
-import { check, ProviderError, type ProviderInput } from './provider';
+import { check, ProviderError, type ProviderInput, type QuoteObservation } from './provider';
 import { alpha } from './providers/alpha';
 import { chinaWealth } from './providers/chinawealth';
 import { custom } from './providers/custom';
@@ -12,7 +12,7 @@ import { xaus } from './providers/xaus';
 import { yahoo } from './providers/yahoo';
 
 interface Provider {
-  fetch: (input: ProviderInput) => Promise<MarketQuote[]>;
+  fetch: (input: ProviderInput, limit: number) => Promise<QuoteObservation[]>;
   limits: Pick<MarketQuota, 'limit' | 'perMinute'>;
   sample: { symbol: string; currency?: CurrencyCode; exchange?: string };
 }
@@ -58,18 +58,34 @@ export function fundPreview(quotes: readonly MarketQuote[]): FundPreview {
 export async function fetchMarketQuotes(input: ProviderInput): Promise<MarketQuote[]> {
   try {
     check(Object.hasOwn(providers, input.provider), 'unavailable');
-    const { symbol, date } = input.request;
+    const { symbol, exchange, date } = input.request;
     check(isIsoDate(date));
     check(/^[A-Za-z0-9^][A-Za-z0-9._^/-]{0,31}$/.test(symbol), 'invalid_symbol');
-    const rows = await providers[input.provider].fetch(input);
-    const byDate = new Map<string, MarketQuote>();
+    const listed = exchange === 'XSHG' || exchange === 'XSHE';
+    const fund = input.provider === 'eastmoney' && (!listed || !!mainlandListing({ type: 'etf', symbol, exchange }));
+    const usePublicationDates = input.provider === 'chinawealth' || fund;
+    const limit = usePublicationDates ? 30 : 5;
+    const rows = await providers[input.provider].fetch(input, limit);
+    const byDate = new Map<string, QuoteObservation>();
     for (const row of rows) {
       if (row.date > date) continue;
       const prior = byDate.get(row.date);
       check(!prior || (prior.unitPrice === row.unitPrice && prior.kind === row.kind));
       byDate.set(row.date, row);
     }
-    const quotes = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-5);
+    // Only consecutive rows in this instrument's own history establish a
+    // publication interval. Do not bridge explicit gaps or join separate fetches.
+    const ordered = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-limit);
+    const quotes: MarketQuote[] = [];
+    for (const [index, row] of ordered.entries()) {
+      if (row.kind === 'missing') continue;
+      const prior = ordered[index - 1];
+      if (usePublicationDates && prior) {
+        row.previousQuoteDate = prior.kind === row.kind && daysBetween(prior.date, row.date) <= MAX_QUOTE_GAP_DAYS
+          ? prior.date : null;
+      }
+      quotes.push(row);
+    }
     const latest = quotes.at(-1);
     check(latest, 'no_data');
     check(daysBetween(latest.date, date) <= 10, 'stale');

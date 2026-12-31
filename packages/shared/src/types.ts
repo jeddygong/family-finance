@@ -130,6 +130,8 @@ export interface HoldingEventRecord {
   feeCents?: number;
   reinvest?: boolean;
   provider?: import('./market-data').MarketProviderId | null;
+  /** Previous trading or disclosure date confirmed by the same quote provider. */
+  previousQuoteDate?: string | null;
   quantity?: string | null;
   unitPrice?: string | null;
   id: string;
@@ -196,6 +198,8 @@ export interface HoldingComputedSummary {
   totalFeeCents: number;
   dailyGainCents: number | null;
   dailyReturnPct: number | null;
+  /** Most recent measured change, even when today's gain is unknown. */
+  latestGain?: HoldingReturnPoint | null;
   cumulativeReturnPct: number | null;
   status: HoldingStatus;
   /** At least one additional purchase remains in the event history. */
@@ -220,6 +224,8 @@ export interface HoldingReturnPoint {
   date: string;
   fromDate: string | null;
   kind: 'initial' | 'pending' | 'daily' | 'interval';
+  /** Present only for confirmed daily changes spanning multiple calendar days. */
+  basis?: 'trading' | 'disclosure';
   gainCents: number | null;
   returnPct: number | null;
   baseCents: number;

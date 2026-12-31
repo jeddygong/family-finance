@@ -80,20 +80,34 @@ function applyQuotes(
   const points = replayHoldingEvents(activeEvents, family.currency, holding.currency).points;
   const firstUnits = points.find((point) => point.quantity !== null)?.date;
   if (!firstUnits || latest.date < firstUnits) throw new ProviderError('no_data');
+  const datedNav = provider === 'chinawealth' ||
+    (provider === 'eastmoney' && (holding.type === 'fund' || holding.type === 'etf'));
   let updated = false;
-  for (const data of quotes) {
+  for (const [index, data] of quotes.entries()) {
     if (data.date < firstUnits || protectedDates.has(data.date)) continue;
     const valuation = quoteToValuation({ ...request, date: data.date }, data);
     if (data.provider !== provider || !valuation || data.date > request.date || Number(data.unitPrice) <= 0) {
       throw new ProviderError('invalid_data');
     }
     const existing = automatic.get(data.date);
+    // Archive closes fill holes only. A recorded observation may reflect a
+    // different time of day, currency conversion or custom gold feed.
+    if (provider === 'xaus' && data.kind === 'close' && existing) continue;
+    // A rolling history loses its oldest predecessor at each refresh. Retain
+    // a link only at that boundary, never after an explicit missing NAV.
+    let previousQuoteDate: string | null = null;
+    if (datedNav && index === 0 && data.previousQuoteDate === undefined && previous && existing?.provider === provider) {
+      previousQuoteDate = existing.previousQuoteDate;
+    } else if (datedNav && data.previousQuoteDate && data.previousQuoteDate === quotes[index - 1]?.date) {
+      previousQuoteDate = data.previousQuoteDate;
+    }
     // A spot refresh after a trade values the new weight. Keep the pre-trade
     // observation in place and only replace the latest mark for that weight.
     const weightChanged = data.kind === 'spot' && existing && activeEvents.some(event =>
       event.occurredOn === data.date && event.seq > existing.seq && event.quantity != null);
     if (existing && !weightChanged) {
-      if (existing.provider === provider && existing.unitPrice === valuation.unitPrice) continue;
+      if (existing.provider === provider && existing.unitPrice === valuation.unitPrice &&
+          existing.previousQuoteDate === previousQuoteDate) continue;
       // A corrected symbol or revised close may change an automatic mark. Reprice
       // in its original sequence, with the units held at that point in time.
       existing.unitPrice = valuation.unitPrice;
@@ -103,7 +117,7 @@ function applyQuotes(
       existing.amountCents = adjusted.amountCents;
       existing.usdAmountCents = adjusted.usdAmountCents ?? null;
       const changed = updateHoldingEventWithOptimisticLock(db, {
-        ...existing, expectedVersion: existing.version, provider, updatedAt: now.toISOString(),
+        ...existing, expectedVersion: existing.version, provider, previousQuoteDate, updatedAt: now.toISOString(),
       });
       if (!changed) throw new ProviderError('conflict');
       touchHoldingHistory(db, holding, actor.id, now.toISOString());
@@ -115,10 +129,20 @@ function applyQuotes(
       if (data.date === latest.date) throw new ProviderError('fx_unavailable');
       continue;
     }
-    const created = appendHoldingEvent(db, {
-      holding, activeEvents, provider, actor, nowIso: now.toISOString(),
+    const append = (tx: DbExecutor) => appendHoldingEvent(tx, {
+      holding, activeEvents, provider, previousQuoteDate: previousQuoteDate ?? undefined, actor, nowIso: now.toISOString(),
       currency: family.currency, today: request.date, draft: { ...valuation, amount: '', usdCnyRate },
     });
+    // A historical price can make a later partial sale exceed the balance.
+    // Isolate optional backfills so one incompatible date cannot block today's price.
+    const backfill = data.date < latest.date && (datedNav || provider === 'xaus');
+    let created;
+    try {
+      created = backfill ? db.transaction(append) : append(db);
+    } catch (error) {
+      if (backfill && error instanceof ValidationError) continue;
+      throw error;
+    }
     activeEvents.push(created);
     updated = true;
   }
@@ -251,6 +275,11 @@ export class MarketSync {
         // again. Keep the shared request budget and in-flight deduplication.
         const retry = explicitRetry && !!(previous?.error || (previous?.quoteDate && previous.quoteDate < today));
         data = await this.quotes.get(family, config, provider, request, this.clock(), retry);
+        if (provider === 'xaus' && group.some(t => t.holding.firstBoughtOn < today)) {
+          const spot = data.quotes.at(-1)!;
+          const closes = await this.quotes.goldCloses({ ...request, date: spot.date }, this.clock());
+          data = { ...data, quotes: [...closes, spot] };
+        }
         if (provider === 'chinawealth' && request.currency === 'USD' && family.currency === 'CNY') {
           rateFor = await this.quotes.usdCnyHistory(this.clock());
         }

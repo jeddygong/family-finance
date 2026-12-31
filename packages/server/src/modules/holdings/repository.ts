@@ -381,6 +381,7 @@ export function updateHoldingEventWithOptimisticLock(
     quantity: string | null;
     unitPrice: string | null;
     provider?: HoldingEventRow['provider'];
+    previousQuoteDate?: string | null;
     accountId?: string | null;
     feeCents?: number;
     usdAmountCents?: number | null;
@@ -404,6 +405,7 @@ export function updateHoldingEventWithOptimisticLock(
       quantity: options.quantity,
       unitPrice: options.unitPrice,
       ...(options.provider === undefined ? {} : { provider: options.provider }),
+      previousQuoteDate: options.provider === null ? null : options.previousQuoteDate,
       updatedAt: options.updatedAt,
       version: sql`${holdingEvents.version} + 1`,
     })

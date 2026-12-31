@@ -70,6 +70,27 @@ describe('portfolio calendar', () => {
     expect(dailySummary([series], '2024-02-29')).toMatchObject({ expectedCount: 1, gainCents: null });
   });
 
+  it.each(['trading', 'disclosure'] as const)('uses verified %s dates at both month boundaries', basis => {
+    const series = history(
+      ['2026-02-01', 'buy_initial', 10000],
+      ['2026-02-27', 'valuation', 10500],
+      ['2026-03-02', 'valuation', 10710],
+    );
+    const today = '2026-03-02';
+    expect(portfolioPeriod([series], '2026-02', today).partial).toBe(true);
+    expect(portfolioPeriod([series], '2026-03', today).gainCents).toBeNull();
+    series[2] = { ...series[2]!, kind: 'daily', basis };
+    expect(portfolioPeriod([series], '2026-02', today)).toMatchObject({
+      gainCents: 500, returnPct: 5, partial: false,
+    });
+    expect(portfolioPeriod([series], '2026-03', today)).toMatchObject({
+      gainCents: 210, returnPct: 2, partial: false,
+    });
+    // An unpublished close cannot confirm previous coverage ahead of time.
+    expect(portfolioPeriod([series], '2026-02', '2026-03-01').partial).toBe(true);
+    expect(dailySummary([series], '2026-03-01').gainCents).toBeNull();
+  });
+
   it('adds opening principal, costs and top-ups once, includes settled positions and excludes cash flows', () => {
     const active = history(
       ['2026-04-30', 'buy_initial', 10000],

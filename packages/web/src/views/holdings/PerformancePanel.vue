@@ -15,6 +15,7 @@ import { useMoney } from '../../i18n/money';
 import GainTrend from './GainTrend.vue';
 import PortfolioReturns from './PortfolioReturns.vue';
 import { portfolioPeriod } from './portfolioPeriods';
+import { gainBasisLabel } from './gainBasis';
 
 const props = defineProps<{ holdings: EnrichedHolding[]; today: string; hidden: boolean; memberId?: string }>();
 const { t, locale } = useI18n();
@@ -165,7 +166,6 @@ function coverage(point: PortfolioReturnPoint) {
 
 function summary(point?: PortfolioReturnPoint) {
   if (point?.dailyGainCents != null) return formatSignedProfit(point.dailyGainCents);
-  if (point?.intervalCount) return t('performance.interval');
   if (point?.expectedCount === 0) return '—';
   return t('performance.pending');
 }
@@ -174,7 +174,7 @@ function dayDescription(date: string) {
   const point = series.value.byDate.get(date);
   const label = [date, summary(point)];
   if (point && point.expectedCount > 0) label.push(coverage(point));
-  if (point?.dailyGainCents != null && point.intervalCount) label.push(t('performance.interval'));
+  if (point?.intervalCount) label.push(t('performance.interval'));
   return label.join(' · ');
 }
 
@@ -346,6 +346,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                 <strong class="mono">{{ formatSignedProfit(selected.dailyGainCents) }}</strong>
                 <span v-if="selected.dailyReturnPct != null" class="mono"> · {{ pct(selected.dailyReturnPct) }}</span>
               </span>
+              <span v-else-if="dayDetails.length" class="field-hint">{{ t('performance.daily') }} · {{ t('returns.pending') }}</span>
             </div>
             <div v-if="dayDetails.length > 1 || selected?.intervalCount" class="row-wrap field-hint">
               <span>{{ t('performance.coverage', { count: selected?.dailyCount ?? 0, total: dayDetails.length }) }}</span>
@@ -353,6 +354,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                 {{ t('performance.interval') }} · {{ selected.intervalCount }}
               </span>
             </div>
+            <span v-if="selected?.intervalCount" class="field-hint">{{ t('performance.intervalHint') }}</span>
             <span v-if="!dayDetails.length" class="field-hint">{{ t('performance.inactive') }}</span>
             <div v-else>
               <div v-for="{ holding, point } in visibleDetails" :key="holding.id" class="row-between record">
@@ -361,6 +363,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                   <span v-if="point.kind === 'interval'" class="interval">
                     {{ t('performance.interval') }} · {{ point.fromDate }} → {{ point.date }}
                   </span>
+                  <span v-else-if="point.basis" class="field-hint">{{ gainBasisLabel(point) }}</span>
                   <span class="mono" :class="gainClass(point.gainCents)">
                     {{ formatSignedProfit(point.gainCents) }} · {{ pct(point.returnPct) }}
                   </span>

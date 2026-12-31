@@ -25,6 +25,8 @@ import { ApiError } from '../../api/client';
 import { isDemo } from '../../demo-mode';
 import DailyGainDialog from './DailyGainDialog.vue';
 import HoldingTrend from './HoldingTrend.vue';
+import HoldingDailyGain from './HoldingDailyGain.vue';
+import { gainBasisLabel } from './gainBasis';
 import MarketSummary from './MarketSummary.vue';
 import MarketAction from './MarketAction.vue';
 import { useMarketSync } from './useMarketSync';
@@ -113,22 +115,7 @@ const points = computed(() => computeHoldingReturns(
 ));
 const pointsByDay = computed(() => new Map(points.value.map((point) => [point.date, point])));
 const todayPoint = computed(() => pointsByDay.value.get(auth.today));
-const gainPoint = computed(() => {
-  if (todayPoint.value?.gainCents != null) return todayPoint.value;
-  const date = holding.value?.market?.quoteDate;
-  if (date && date === summary.value?.lastValuationOn && summary.value.status === 'active') {
-    return pointsByDay.value.get(date);
-  }
-  return undefined;
-});
-const interval = computed(() => gainPoint.value?.kind === 'interval');
-const gainLabel = computed(() => {
-  if (interval.value) return t('performance.interval');
-  const point = gainPoint.value;
-  return point?.kind === 'daily' && point.date < auth.today
-    ? t('quotes.recent', { date: point.date })
-    : t('performance.today');
-});
+const latestGain = computed(() => points.value.findLast(point => point.gainCents != null));
 
 // The API returns newest first. Show the day's gain once alongside its final event.
 const history = computed(() => events.value.map((event, index, all) => ({
@@ -651,31 +638,16 @@ onMounted(() => {
         </div>
         <div class="metric-card">
           <div class="metric-top gain-head">
-            <span class="metric-label">{{ gainLabel }}</span>
+            <span class="metric-label">{{ t('performance.daily') }}</span>
             <MarketAction
               :holding="holding" :busy="syncing" :disabled="loading"
               @sync="refreshPrice" @units="openCreateEventModal('valuation', true)" @manual="dailyOpen = true"
             />
           </div>
-          <template v-if="gainPoint?.gainCents != null">
-            <AmountText :cents="gainPoint.gainCents" mode="holding-gain" class="metric-value" />
-            <div class="row-wrap field-hint">
-              <span v-if="gainPoint.returnPct != null">
-                {{ t(interval ? 'position.intervalRate' : 'performance.rate') }}
-                <span class="mono">{{ formatRate(gainPoint.returnPct) }}</span>
-              </span>
-              <span v-if="interval" class="field-hint">
-                {{ gainPoint.fromDate }} – {{ gainPoint.date }}
-              </span>
-            </div>
-          </template>
-          <template v-else>
-            <strong class="metric-value">—</strong>
-            <span class="field-hint">
-              {{ summary.status === 'settled' ? t('holdings.statusSettled')
-                : todayPoint?.kind === 'initial' ? t('performance.initial') : t('performance.pending') }}
-            </span>
-          </template>
+          <HoldingDailyGain
+            metric :summary="summary" :today="auth.today" :fallback="latestGain"
+            :first-day="todayPoint?.kind === 'initial'"
+          />
         </div>
         <div class="metric-card">
           <span class="metric-label">{{ t('holdingDetail.kpiGain') }}</span>
@@ -886,6 +858,7 @@ onMounted(() => {
                       {{ t('performance.interval') }} · {{ point.fromDate }} – {{ point.date }}
                     </span>
                     <span v-else class="field-hint">{{ t('performance.daily') }}</span>
+                    <span v-if="point.basis" class="field-hint">{{ gainBasisLabel(point) }}</span>
                     <div class="row-wrap gain-values">
                       <AmountText :cents="point.gainCents" mode="holding-gain" />
                       <span v-if="point.returnPct != null" class="mono field-hint">

@@ -17,6 +17,8 @@ export const MAX_NICKNAME_LENGTH = 12;
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 64;
 export const HOLDING_REMINDER_DAYS = 30;
+/** Maximum calendar span for a provider-confirmed pair of consecutive NAVs. */
+export const MAX_QUOTE_GAP_DAYS = 10;
 export const MAX_CSV_IMPORT_ROWS = 10_000;
 
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai';

@@ -61,6 +61,34 @@ afterEach(async () => {
 });
 
 describe('ChinaWealth registration and share classes', () => {
+  it('upgrades an unchanged legacy NAV with verified disclosure dates and clears them on manual edit', async () => {
+    const { admin, add, save, detail } = await fixture();
+    await save({ chinaWealthEnabled: true });
+    const holdingId = await add({ firstBoughtOn: '2026-05-01' });
+    let adjacent = false;
+    vi.mocked(fetchMarketQuotes).mockImplementation(async ({ provider, request }) => [
+      { ...request, provider, kind: 'nav', date: '2026-05-05', unitPrice: '1' },
+      { ...request, provider, kind: 'nav', date: '2026-05-08', unitPrice: '1.02',
+        ...(adjacent ? { previousQuoteDate: '2026-05-05' } : {}) },
+    ]);
+    await admin.post(sync, { holdingId });
+    const before = await detail(holdingId);
+    expect(before.summary.latestGain.kind).toBe('interval');
+    adjacent = true;
+    await save({ version: 1, autoSync: false });
+    await admin.post(sync, { holdingId });
+    const after = await detail(holdingId);
+    expect(after.summary).toMatchObject({ dailyGainCents: 200, latestGain: { kind: 'daily', basis: 'disclosure' } });
+    const mark = after.events[0];
+    expect(mark).toMatchObject({ id: before.events[0].id, previousQuoteDate: '2026-05-05' });
+    expect(after.events).toHaveLength(before.events.length);
+    await admin.patch(holdings + '/' + holdingId + '/events/' + mark.id, { version: mark.version, amount: '103' });
+    await admin.post(sync, { holdingId });
+    const manual = await detail(holdingId);
+    expect(manual.events[0]).toMatchObject({ provider: null, previousQuoteDate: null, amountCents: 10300 });
+    expect(manual.summary).toMatchObject({ dailyGainCents: null, latestGain: { kind: 'interval', gainCents: 300 } });
+  });
+
   it('requires a separate admin setting, keeps the signing key server-side and respects older client saves', async () => {
     const { app, admin, member, save } = await fixture();
     const guest = createSessionClient(app);

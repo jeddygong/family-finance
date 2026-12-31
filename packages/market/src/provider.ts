@@ -16,6 +16,9 @@ export interface ProviderInput {
   signal?: AbortSignal;
 }
 
+/** A dated omission breaks the chain of published prices. It is never a valuation. */
+export type QuoteObservation = MarketQuote | { date: string; kind: 'missing'; unitPrice?: never };
+
 // Never include a provider response, URL, credentials or nested network error.
 export class ProviderError extends Error {
   constructor(readonly code: MarketFailure) {

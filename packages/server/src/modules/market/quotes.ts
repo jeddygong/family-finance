@@ -4,7 +4,7 @@ import {
   type MarketQuote, type MarketTestResult, type QuoteRequest,
 } from '@family-finance/shared';
 import {
-  createUsdCnyHistoryLookup, fetchMarketQuotes, fundPreview, goldSpotDate, previewChinaWealth, ProviderError, sampleQuoteRequest,
+  createUsdCnyHistoryLookup, fetchGoldHistory, fetchMarketQuotes, fundPreview, goldSpotDate, previewChinaWealth, ProviderError, sampleQuoteRequest,
 } from '@family-finance/market';
 import { and, eq, lt, ne } from 'drizzle-orm';
 import { z } from 'zod';
@@ -34,6 +34,7 @@ const bankInput = z.object({
 export class QuoteClient {
   readonly usdCnyHistory: ReturnType<typeof createUsdCnyHistoryLookup>;
   private readonly pending = new Map<string, Promise<MarketQuote[]>>();
+  private goldHistory?: { key: string; expires: number; result: Promise<MarketQuote[]> };
   private readonly products = new Map<string, { expires: number; result: Promise<ChinaWealthPreview> }>();
   private readonly shutdown = new AbortController();
   constructor(
@@ -48,6 +49,7 @@ export class QuoteClient {
   async close() {
     this.shutdown.abort();
     await Promise.allSettled([...this.pending.values(), ...Array.from(this.products.values(), item => item.result)]);
+    await this.goldHistory?.result;
     this.products.clear();
   }
 
@@ -96,6 +98,24 @@ export class QuoteClient {
       chinaWealthSignKey: provider === 'chinawealth' ? this.chinaWealthSignKey : undefined,
       fetcher: this.fetcher, signal: this.shutdown.signal,
     }));
+  }
+
+  // Do not fold the archive into the intraday cache. An unavailable archive
+  // or missing historical FX rate must never invalidate a fresh spot quote.
+  goldCloses(request: QuoteRequest, now: Date): Promise<MarketQuote[]> {
+    const key = JSON.stringify([request.currency, request.date]);
+    if (this.goldHistory?.key === key && this.goldHistory.expires > now.getTime()) {
+      return this.goldHistory.result;
+    }
+    const result = this.withBudget('xaus', now, () => fetchGoldHistory({
+      provider: 'xaus', request, now, fetcher: this.fetcher, signal: this.shutdown.signal,
+    }, () => this.usdCnyHistory(now, request.currency))).catch(() => []);
+    const entry = { key, expires: now.getTime() + CACHE_MS, result };
+    this.goldHistory = entry;
+    void result.then(rows => {
+      if (!rows.length) entry.expires = now.getTime() + GOLD_CACHE_MS;
+    });
+    return result;
   }
 
   // Tests deliberately bypass the quote cache, but do not bypass request limits.

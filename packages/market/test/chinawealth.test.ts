@@ -70,8 +70,33 @@ it('uses the selected class for the cache identity and only takes dated unit NAV
   expect(quotes.map(row => row.date)).toEqual(['2026-12-28', '2026-12-29']);
   expect(quotes.at(-1)).toEqual({
     provider: 'chinawealth', symbol: prodRegCode, exchange: subShareCode, date: observation.netValueDate,
-    currency: 'CNY', kind: 'nav', unitPrice: '1.0162', fundName: name,
+    currency: 'CNY', kind: 'nav', unitPrice: '1.0162', fundName: name, previousQuoteDate: '2026-12-28',
   });
+});
+
+it('keeps a single bounded window of the selected share disclosures, with no extra requests', async () => {
+  const list = Array.from({ length: 31 }, (_, i) => ({
+    ...observation, netValueDate: new Date(Date.UTC(2026, 11, 30 - i)).toISOString().slice(0, 10),
+  }));
+  const { input, fetcher } = fixture({ list });
+  const quotes = await fetchMarketQuotes(input);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(quotes).toHaveLength(30);
+  expect(quotes[0]?.date).toBe('2026-12-01');
+  expect(quotes[0]).not.toHaveProperty('previousQuoteDate');
+  expect(quotes.at(-1)).toMatchObject({ date: '2026-12-30', previousQuoteDate: '2026-12-29' });
+});
+
+it('only links adjacent valid disclosures from this history, including irregular publication days', async () => {
+  const { input } = fixture({ list: [
+    observation, { ...observation, netValueDate: '2026-12-23' },
+    { ...observation, netValueDate: '2026-12-24', shareNetVal: null },
+    { ...observation, netValueDate: '2026-12-25' }, { ...observation, netValueDate: '2026-12-25' },
+  ] });
+  const quotes = await fetchMarketQuotes(input);
+  expect(quotes.map(q => [q.date, q.previousQuoteDate])).toEqual([
+    ['2026-12-23', undefined], ['2026-12-25', null], ['2026-12-29', '2026-12-25'],
+  ]);
 });
 
 it('accepts USD details and unit NAVs only when the product and every share quote match the requested currency', async () => {

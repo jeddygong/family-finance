@@ -1,0 +1,1 @@
+ALTER TABLE `holding_events` ADD `previous_quote_date` text;

@@ -96,6 +96,106 @@ describe('holding gain chart', () => {
   });
 });
 
+describe('provider-confirmed daily returns', () => {
+  const purchase = event(1, 2, 'buy_initial', 10000, '100');
+  const friday = { ...event(2, 2, 'valuation', 10000, undefined, '1'), provider: 'eastmoney' as const };
+  const monday = {
+    ...event(3, 5, 'valuation', 10100, undefined, '1.01'),
+    provider: 'eastmoney' as const, previousQuoteDate: friday.occurredOn,
+  };
+
+  it('counts one confirmed fund return on Monday and keeps the weekend empty', () => {
+    const events = [monday, friday, purchase];
+    const points = computeHoldingReturns(events);
+    expect(points).toHaveLength(2);
+    expect(points[1]).toMatchObject({
+      date: monday.occurredOn, fromDate: friday.occurredOn, kind: 'daily', basis: 'trading',
+      gainCents: 100, returnPct: 1, cumulativeGainCents: 100,
+    });
+    expect(computeHoldingSummary(holding, events, monday.occurredOn)).toMatchObject({
+      dailyGainCents: 100, dailyReturnPct: 1, latestGain: points[1],
+    });
+    expect(holdingPeriodGains(points, 'day')).toEqual([
+      { periodStart: monday.occurredOn, from: monday.occurredOn, to: monday.occurredOn, gainCents: 100 },
+    ]);
+    expect(holdingPeriodGains(points, 'week')).toEqual(holdingPeriodGains(points, 'day'));
+    expect(aggregateHoldingReturns([points], monday.occurredOn).at(-1)).toMatchObject({
+      dailyCount: 1, intervalCount: 0, dailyGainCents: 100, cumulativeGainCents: 100, dailyReturnPct: 1,
+    });
+    // A manual override still needs a real previous calendar-day close.
+    expect(dailyGainBasis(events, monday.occurredOn, 'CNY').hasClose).toBe(false);
+    const after = [...events, event(4, 6, 'dividend', 20)];
+    expect(computeHoldingSummary(holding, after, '2026-01-06')).toMatchObject({
+      dailyGainCents: null, dailyReturnPct: null, latestGain: points[1], cumulativeGainCents: 120,
+    });
+  });
+
+  it('books the full bank disclosure on its NAV date across a year boundary, including same-day trades and FX', () => {
+    const baseline = '2025-12-30';
+    const points = computeHoldingReturns([
+      { ...purchase, occurredOn: baseline, amountCents: 70000, usdAmountCents: 10000, usdCnyRate: '7' },
+      { ...friday, provider: 'chinawealth', occurredOn: baseline, usdAmountCents: 10000, usdCnyRate: '7' },
+      { ...event(4, 5, 'buy_more', 7100, '10'), usdAmountCents: 1000, usdCnyRate: '7.1', feeCents: 10 },
+      { ...monday, seq: 5, provider: 'chinawealth', previousQuoteDate: baseline, usdCnyRate: '7.1' },
+    ], 'CNY', 'USD');
+    // 110 units × USD 1.01 × 7.1, less CNY 700 opening value and CNY 71.10 purchase.
+    expect(points.at(-1)).toMatchObject({
+      kind: 'daily', basis: 'disclosure', fromDate: baseline, marketCents: 78881, baseCents: 77110, gainCents: 1771,
+    });
+    for (const period of ['day', 'week', 'month', 'year'] as const) {
+      expect(holdingPeriodGains(points, period)).toMatchObject([
+        { from: monday.occurredOn, to: monday.occurredOn, gainCents: 1771 },
+      ]);
+    }
+  });
+
+  it('never infers a daily gain from gaps, provider switches, overridden marks or unpriced trades', () => {
+    const gapCases: HoldingEventRecord[][] = [
+      [friday, { ...monday, previousQuoteDate: undefined }],
+      [friday, { ...monday, previousQuoteDate: '2026-01-04' }],
+      [friday, { ...monday, occurredOn: '2026-01-13' }],
+      [friday, { ...monday, provider: 'chinawealth' }],
+      [friday, { ...monday, usdCnyRate: '7' }],
+      [{ ...friday, provider: null }, monday],
+      [friday, monday, event(4, 5, 'valuation', 10080)],
+      [friday, event(4, 3, 'buy_more', 1000, '10'), monday],
+      [friday, { ...event(4, 4, 'valuation', 10050), deletedAt: '2026-01-05' },
+        { ...monday, previousQuoteDate: '2026-01-04' }],
+      [{ ...friday, provider: 'xaus' }, { ...monday, provider: 'xaus' }],
+    ];
+    for (const items of gapCases) {
+      const events = [purchase, ...items];
+      const point = computeHoldingReturns(events).at(-1)!;
+      expect(point.kind).toBe('interval');
+      expect(point.basis).toBeUndefined();
+      expect(holdingPeriodGains([point], 'day')).toEqual([]);
+      expect(computeHoldingSummary(holding, events, point.date)).toMatchObject({
+        dailyGainCents: null, dailyReturnPct: null, latestGain: point,
+      });
+    }
+    const zero = { ...monday, occurredOn: '2026-01-12', unitPrice: '1' };
+    expect(computeHoldingSummary(holding, [purchase, friday, zero], zero.occurredOn)).toMatchObject({
+      dailyGainCents: 0, dailyReturnPct: 0, latestGain: { basis: 'trading', gainCents: 0 },
+    });
+  });
+
+  it('splits a gold interval only after the missing quote is recorded and preserves cumulative gain', () => {
+    const gold = { ...holding, type: 'gold' } as const;
+    const events = [
+      event(1, 1, 'buy_initial', 996270, '10'),
+      event(2, 29, 'valuation', 775482),
+      { ...event(3, 31, 'valuation', 767419, undefined, '767.419'), provider: 'xaus' as const },
+    ];
+    expect(computeHoldingSummary(gold, events, '2026-01-31')).toMatchObject({
+      dailyGainCents: null, latestGain: { kind: 'interval', gainCents: -8063 }, cumulativeGainCents: -228851,
+    });
+    const filled = [...events, { ...event(4, 30, 'valuation', 770000, undefined, '770'), provider: 'xaus' as const }];
+    expect(computeHoldingSummary(gold, filled, '2026-01-31')).toMatchObject({
+      dailyGainCents: -2581, latestGain: { kind: 'daily', fromDate: '2026-01-30' }, cumulativeGainCents: -228851,
+    });
+  });
+});
+
 describe('unit valuations', () => {
   it('rounds only after multiplying exact decimals, including whole currencies', () => {
     expect(unitValueCents('3', '0.335')).toBe(101);

@@ -13,6 +13,7 @@ import { demoAwareLabel, holdingTypeLabel, institutionLabel, localizeMessage, un
 import AmountText from '../../components/common/AmountText.vue';
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
 import HoldingGain from './HoldingGain.vue';
+import HoldingDailyGain from './HoldingDailyGain.vue';
 import HoldingProductCodes from './HoldingProductCodes.vue';
 import DailyGainDialog from './DailyGainDialog.vue';
 import MarketLabel from './MarketLabel.vue';
@@ -307,10 +308,13 @@ const dailyHint = computed(() =>
               </button>
             </template>
             <template #default="{ row }">
+              <HoldingDailyGain
+                v-if="col.sort === 'daily'"
+                :summary="row.summary" :today="auth.today" :masked="hideAmounts"
+              />
               <HoldingGain
-                :masked="hideAmounts"
-                :cents="row.summary[col.cents]"
-                :rate="row.summary[col.rate]"
+                v-else :masked="hideAmounts"
+                :cents="row.summary[col.cents]" :rate="row.summary[col.rate]"
               />
             </template>
           </el-table-column>
@@ -487,11 +491,13 @@ const dailyHint = computed(() =>
               </div>
               <div v-for="col in gainColumns" :key="col.cents" class="stack-xs">
                 <span class="strip-label">{{ t(col.label) }}</span>
+                <HoldingDailyGain
+                  v-if="col.sort === 'daily'" inline
+                  :summary="item.summary" :today="auth.today" :masked="hideAmounts"
+                />
                 <HoldingGain
-                  inline
-                  :masked="hideAmounts"
-                  :cents="item.summary[col.cents]"
-                  :rate="item.summary[col.rate]"
+                  v-else inline :masked="hideAmounts"
+                  :cents="item.summary[col.cents]" :rate="item.summary[col.rate]"
                 />
               </div>
             </div>

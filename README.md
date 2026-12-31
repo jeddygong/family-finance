@@ -69,12 +69,12 @@ Use **Export report** for a summary of the selected member or household. The ori
 ## Bank wealth products, USD investments, gold and exchanges
 
 - Choose **Bank Wealth Product** to enter the total value or the units and unit price manually. Existing holdings and stand-alone product codes stay local. CNY households can optionally link a share class using [ChinaWealth](#daily-market-data).
-- The holdings list shows **Daily gain** and the daily return when today’s and yesterday’s values are available. The first purchase sets the baseline. A dash means the daily gain is unavailable. Changes across multiple days still count toward cumulative gain.
+- The holdings list and details show **Daily gain**. A missing valuation or baseline shows **Awaiting data**. Earlier daily gains and period gains appear separately with their dates. A confirmed zero is displayed as zero.
 - In a CNY household, choose **USD Investment** to enter the purchase cost in CNY or USD and subsequent transactions and valuations in USD. Review the CNY equivalent next to each amount. A new purchase debits the CNY principal and fee, each rounded to the nearest fen. An existing holding does not move cash. For a past purchase you can set a separate rate for today's valuation.
 - USD forms request the latest [ECB daily reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) via the server, without sending ledger data. The displayed rate is CNY per USD. Enter the bank's actual rate to reconcile a trade or when offline. Each transaction keeps its original USD amounts and rate. Subsequent valuations reprice the USD balance without rewriting earlier account activity.
 - Choose **Gold** for physical gold or a gold savings plan. Record the weight in grams and the current price per gram in the household currency, or enter a total value. To update prices automatically, an administrator can enable **Settings → Market Data → Gold prices**. Only use a custom feed that returns a price per gram. Changing a holding’s type does not convert historical quantities. Keep gold ETFs under **ETF**.
 - For stocks, ETFs and funds, search for the exchange by name or code, enter a custom code, or leave it blank. Suggestions prioritize your household currency. For supported mainland China instruments, use `SH` or `SZ` for listings and `CN` for OTC funds, or leave the market blank. For US stocks, examples include `NASDAQ` and `NYSE`. Suggestions do not guarantee price coverage.
-- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.7.0 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
+- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.7.1 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
 
 ## International settings
 
@@ -105,9 +105,11 @@ Open a holding’s **Gain history** to switch between daily, weekly, monthly, ye
 
 Choose **Enter gain** to enter the full day's result, using a negative amount for a loss. Supply yesterday’s closing value if missing. The app calculates today’s market value from the result and trades without moving cash. Saving again replaces the day’s result. Enter USD holdings in dollars. The list shows the gain in CNY including exchange rate changes.
 
-**Daily gain** is the change in cumulative gain between consecutive calendar days. The first purchase sets the baseline. A valuation or full redemption establishes a closing value. Daily return divides the gain by the previous close plus the day's purchase costs including fees, treating redemptions as end-of-day flows. These rates are not annualized.
+**Daily gain** is the change in cumulative gain since the baseline. The first purchase establishes an opening value. Gold and manual valuations use the preceding calendar day. Funds, mainland ETFs and bank products can use consecutive trading or disclosure dates confirmed in the same response. Both automatic valuations must use the same source and currency, be at most ten days apart and have no intervening unpriced transactions. The gain counts on the later quote date, including across weeks, months and years.
 
-For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
+Daily return divides the gain by the baseline value plus subsequent purchases including fees. Redemptions are treated as end-of-day flows. These rates are not annualized.
+
+For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. An unconfirmed gap produces a period gain excluded from daily totals. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
 
 ## Daily market data
 
@@ -122,7 +124,9 @@ The server bundles the [market package](./packages/market) into the single `app`
 3. In **Sync settings**, select **Sync now** to refresh all linked holdings you can edit, even with daily sync off. Save or cancel provider changes first. The last attempt time includes unsuccessful requests. With daily sync on, the server checks for new links every minute and syncs at 21:00 in the household time zone, even with the browser closed. Disable all price sources to stop automatic price requests.
 4. In **Holdings**, use **Refresh prices** beside the owner filter to narrow the refresh to one member. Select **Update gain** in a position’s details to refresh just that position. Administrators can also open **Market Data** next to **Institutions**.
 
-**Gold prices** are off by default, including after an upgrade. Enable the switch, then choose **Test connection** or **Sync now**. For gold in the household currency, enter the weight in grams. No code is needed. XAUS supplies a spot reference price per gram, which can differ from a bank buyback price. If a custom feed is enabled, it takes priority for gold holdings with a code. The server sends only the currency and request options to XAUS. It records each quote on its observation date in the household time zone, with no historical backfill.
+**Gold prices** are off by default. Upgrades preserve the existing setting. Enable the switch, then choose **Test connection** or **Sync now**. For gold in the household currency, enter the weight in grams. No code is needed. XAUS supplies a spot reference price per gram, which can differ from a bank buyback price. If a custom feed is enabled, it takes priority for gold holdings with a code. The server records the spot observation in the household time zone. Sync can also fill gaps from the latest 30 [XAUS historical observations](https://xaus.com/api/) using the published closing dates. The spot and history requests each use one quota unit, shared across eligible gold positions.
+
+Historical prices use 31.1034768 grams per troy ounce. Non-USD ledgers use the ECB reference rate on the closing date or up to seven days earlier. Only completed spot sessions with known weights and conversion rates can fill gaps. Existing valuations take priority. A missing archive does not block the current spot price.
 
 With Tiantian Fund / Eastmoney enabled in a CNY ledger, select **Fund** and enter a six-digit mainland fund code. Leave the market blank or choose CN. The form looks up the fund name, latest confirmed NAV and NAV date before saving. Enter your confirmed units from the fund statement. A NAV that predates the first purchase is shown for reference only. For an existing position, choose **Add units** to record the units and price together.
 
@@ -130,7 +134,7 @@ With Tiantian Fund / Eastmoney enabled in a CNY ledger, select **Fund** and ente
 
 1. As a CNY household administrator, enable **ChinaWealth** under **Settings → Market Data → Mainland China**. Use **Test connection** to verify the sample share class.
 2. Add or edit a **Bank Wealth Product** or **USD Investment**, enter the registration code from the product disclosure and select **Look up**. For example, [`Z7001626000529`](https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=Z7001626000529) has multiple share classes. Match the exact code on your bank statement. The share class code `133064A` alone cannot retrieve the product and has a different NAV from `133064AM`.
-3. Check the name, NAV and observation date, then enter the confirmed units. Use **Add units** for existing holdings. Product lookup sends the registration code. NAV lookup also sends the selected share class code. Sync uses the published NAV date. Gaps between valuations produce period gains. Unlinking preserves the reference code and previous valuations.
+3. Check the name, NAV and observation date, then enter the confirmed units. Use **Add units** for existing holdings. Product lookup sends the registration code. NAV lookup also sends the selected share class code. Sync uses the published NAV date and identifies the previous disclosure when a break separates two consecutive NAVs. Unlinking preserves the reference code and previous valuations.
 
 **USD valuations** require a USD share class. Select **USD Investment** or a **Bank Wealth Product** denominated in USD. Sync multiplies the units by the USD NAV and converts that value to CNY using the [ECB reference rate](https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml) for the NAV date or the most recent observation up to seven days earlier. Missing rates leave the last valuation intact. Changing a CNY holding to **USD Investment** preserves past entries and account balances. Future entries use USD even if you later change the product type. Check the registration and share class again after switching currencies.
 
@@ -142,7 +146,7 @@ Administrators can search, delete, import and export saved links under **Setting
 |---|---|---|
 | [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 500 |
 | [ChinaWealth](https://xinxipilu.chinawealth.com.cn/) | CNY and USD bank products with a confirmed share class and a unit NAV in CNY households. Requires a server signing key and a separate opt-in. Each product lookup, NAV lookup or connection test counts as one query including session setup. | 4 / 500 |
-| [XAUS](https://xaus.com/api/) | Gold spot price per gram in the household currency. No key required. | 4 / 500 |
+| [XAUS](https://xaus.com/api/) | Spot gold per gram and historical closes. No key required. | 4 / 500 |
 | [Twelve Data](https://twelvedata.com/docs/market-data/time-series) | Recommended global source. Supply your key and a supported symbol, optionally an exchange or MIC. Check [data permissions](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data). | 8 / 800 |
 | [Alpha Vantage](https://www.alphavantage.co/documentation/#daily) | Your key, US tickers in USD households only. | 5 / 25 |
 | [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | Unofficial, no key. Requires prior permission for automated access. Use the Yahoo ticker, including its exchange suffix where applicable. | 10 / 200 |
@@ -150,7 +154,7 @@ Administrators can search, delete, import and export saved links under **Setting
 
 Tiantian Fund takes priority for matching mainland funds. Global providers cover supported stocks, ETFs and funds. A custom provider can also quote other coded assets such as gold. Bank wealth products and USD investments use only explicitly linked ChinaWealth share classes. Unofficial services can change or stop working. Use them only when authorized. Your account may have stricter limits.
 
-Gold spot prices are cached for one minute. Other successful lookups are cached for 15 minutes. **Check again** on a delayed or failed quote requests a fresh price. Failed requests also count toward the quota. NAV and closing-price feeds can fill up to five recent observations using the actual price dates and historical units. It ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Weekends and other gaps use the period-gain rules above.
+Gold spot prices are cached for one minute. Other successful lookups are cached for 15 minutes. **Check again** on a delayed or failed quote requests a fresh price. Failed requests also count toward the quota. Sync processes up to 30 recent observations for Eastmoney funds, mainland ETFs and ChinaWealth products, and up to five for other securities. It uses the units held on each quote date and ignores estimates, mismatched currencies, future dates and series with no price in the last ten days. Revised prices can update automatic entries. Editing an entry makes it manual. Manual values and deliberate deletions take priority. When a feed fails, the previous value and its date remain visible. Unconfirmed gaps are never spread across individual days.
 
 **Keys and backups** — Use HTTPS outside localhost. The server encrypts saved keys with a separate file next to SQLite, normally `/data/family-finance.db.market.key`. The online SQLite backup excludes this file. Store it separately with restricted access or replace the API keys in Settings after restoring. Back up and verify your ledger before upgrading.
 
@@ -166,20 +170,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.7.1 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.7.1/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.7.2 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.7.2/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.7.1/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.7.2/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.7.1`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.7.1). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.7.2`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.7.2). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.7.1-linux-amd64.tar.gz
+docker load -i family-finance-1.7.2-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -244,7 +248,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. At startup, v1.7.1 adds the gold price switch, which defaults to off. Upgrades from versions before v1.7.0 also add a bank sales code field and a local mapping table. Existing codes, registered share classes and provider settings are preserved. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
+[Back up](#back-up) and verify the database before upgrading. At startup, v1.7.2 adds a nullable previous quote date to holding events. The next manual or scheduled sync checks for missing historical values and baselines. Upgrades from before v1.7.1 also add the gold price switch, which defaults to off. Upgrades from versions before v1.7.0 also add a bank sales code field and a local mapping table. Existing codes, registered share classes and provider settings are preserved. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

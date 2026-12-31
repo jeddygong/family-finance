@@ -1,6 +1,6 @@
 import { quoteToValuation, unitValueCents } from '@family-finance/shared';
-import { expect, it, vi } from 'vitest';
-import { fetchMarketQuotes, providerLimits, quoteIdentity, sampleQuoteRequest, type ProviderInput } from '../src';
+import { describe, expect, it, vi } from 'vitest';
+import { fetchGoldHistory, fetchMarketQuotes, providerLimits, quoteIdentity, sampleQuoteRequest, type ProviderInput } from '../src';
 
 const now = new Date('2026-01-10T01:00:00.000Z');
 const request = sampleQuoteRequest('xaus', 'CNY', '2026-01-10');
@@ -69,4 +69,51 @@ it('rejects old and future observations even with fresh flags', async () => {
   const wrong = run({}, { request: { ...request, symbol: 'XAG' } });
   await expect(wrong.quotes).rejects.toMatchObject({ code: 'invalid_symbol' });
   expect(wrong.fetcher).not.toHaveBeenCalled();
+});
+
+describe('confirmed gold history', () => {
+  const body = {
+    symbol: 'XAUUSD', currency: 'USD', interval: 'daily', unit: 'troy_oz',
+    first_party_from: '2026-01-08', updated_at: asOf,
+    data_state: { status: 'fresh', source: 'archive' },
+    points: [
+      { d: '2026-01-07', c: 3333 }, // pre-archive futures
+      { d: '2026-01-09', c: 3110.34768 },
+      { d: '2026-01-08', c: 3172.5546336 },
+      { d: '2026-01-10', c: 3200 }, // incomplete session
+    ],
+  };
+  const rates = vi.fn(async () => (date: string) => date === '2026-01-09' ? '7.1' : '7.0');
+  function history(data = body, currency: 'USD' | 'CNY' = 'CNY', load: () => Promise<(date: string) => string | undefined> = rates) {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json(data));
+    const rows = fetchGoldHistory({ provider: 'xaus', request: { ...request, currency }, now, fetcher }, load);
+    return { rows, fetcher };
+  }
+
+  it('uses dated rates and troy ounces, omitting futures and unfinished sessions', async () => {
+    const { rows, fetcher } = history();
+    expect(await rows).toEqual([
+      { ...request, provider: 'xaus', kind: 'close', date: '2026-01-08', unitPrice: '714' },
+      { ...request, provider: 'xaus', kind: 'close', date: '2026-01-09', unitPrice: '710' },
+    ]);
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://xaus.com/api/v1/history?days=30&compact=1');
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error', headers: {} });
+    const beforeClose = history({ ...body, updated_at: '2026-01-09T21:59:59Z' });
+    expect((await beforeClose.rows).map(row => row.date)).toEqual(['2026-01-08']);
+  });
+
+  it('requires no FX for USD and skips unavailable FX instead of borrowing a later rate', async () => {
+    const noRates = vi.fn(async () => () => undefined);
+    expect((await history(body, 'USD', noRates).rows).map(q => q.unitPrice)).toEqual(['102', '100']);
+    expect(noRates).not.toHaveBeenCalled();
+    expect(await history(body, 'CNY', noRates).rows).toEqual([]);
+  });
+
+  it('rejects ambiguous, stale and mismatched archive responses', async () => {
+    for (const patch of [
+      { currency: 'CNY' }, { unit: 'gram' }, { symbol: 'XAGUSD' }, { first_party_from: '' },
+      { updated_at: '2026-01-08T22:00:00Z' }, { data_state: { status: 'stale', source: 'archive' } },
+      { points: [...body.points, { d: '2026-01-09', c: 1 }] },
+    ]) await expect(history({ ...body, ...patch }).rows).rejects.toMatchObject({ code: expect.any(String) });
+  });
 });

@@ -8,7 +8,7 @@ const { formatRate } = useMoney();
 
 <template>
   <span v-if="cents != null" class="gain-cell" :class="{ inline }">
-    <AmountText :masked="masked" :cents="cents" mode="holding-gain" class="gain-amount" />
+    <AmountText :masked="masked" :cents="cents" :mode="masked ? 'plain' : 'holding-gain'" class="gain-amount" />
     <span v-if="!masked && rate != null" class="gain-pct mono">{{ formatRate(rate) }}</span>
   </span>
   <span v-else class="gain-missing">—</span>

@@ -26,8 +26,8 @@ export function dailySummary(histories: Histories, date: string, point?: Portfol
   };
 }
 
-/** Use the same unsplit intervals as the individual holding chart. A complete
- * portfolio period requires a real opening and closing value for each position. */
+/** A confirmed trading or disclosure day belongs to its quote date.
+ * Retain the calendar boundary rule for every unconfirmed gap. */
 export function portfolioPeriod(histories: Histories, period: string, today: string): ReturnSummary {
   const annual = period.length === 4;
   const firstMonth = annual ? period + '-01' : period;
@@ -51,9 +51,15 @@ export function portfolioPeriod(histories: Histories, period: string, today: str
     const closing = slice.at(-1);
     const bar = holdingPeriodGains(slice, annual ? 'year' : 'month')[0];
     if (bar) gainCents = (gainCents ?? 0) + bar.gainCents;
+    // When a month ends during a trading break, only a subsequent confirmed
+    // quote can establish that no later price belonged to the earlier month.
+    const following = closing && closing.date < end && end < today
+      ? points.find(point => point.date > end && point.date <= today && point.kind !== 'pending')
+      : undefined;
+    const confirmedClose = following?.basis && following.fromDate === closing?.date;
     if (!bar || !opening || !closing ||
-        (opening.kind !== 'initial' && opening.fromDate !== previous) ||
-        (!closing.settled && closing.date !== end)) {
+        (opening.kind !== 'initial' && opening.fromDate !== previous && !opening.basis) ||
+        (!closing.settled && closing.date !== end && !confirmedClose)) {
       partial = true;
       continue;
     }

@@ -77,7 +77,9 @@ async function load() {
     const result = await fetchHoldingDetail(props.holding.id);
     detail.value = result;
     const { summary } = result;
-    if (summary.dailyGainCents != null && basis.value) {
+    // A return since the last trading or disclosure day may span a weekend.
+    // Manual input always compares against yesterday's actual closing value.
+    if (summary.dailyGainCents != null && basis.value?.hasClose) {
       const cents = isForeign.value && summary.usdMarketCents != null && basis.value.previousUsdCents != null
         ? summary.usdMarketCents + basis.value.usdCash - basis.value.previousUsdCents
         : summary.dailyGainCents;

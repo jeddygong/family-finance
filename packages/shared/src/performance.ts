@@ -1,4 +1,4 @@
-import { DEFAULT_CURRENCY, MAX_CENTS, MESSAGES, type CurrencyCode } from './constants';
+import { DEFAULT_CURRENCY, MAX_CENTS, MAX_QUOTE_GAP_DAYS, MESSAGES, type CurrencyCode } from './constants';
 import { addDays, daysBetween } from './date';
 import { currencyFractionDigits } from './money';
 import { convertForeignCents } from './usd';
@@ -46,6 +46,19 @@ export function sortHoldingEventsNewestFirst(
   return sortHoldingEvents(events).reverse();
 }
 
+/** A gap in the ledger alone says nothing about holidays or disclosure dates.
+ * Both closes must match the reported pair in the same denomination. */
+function quoteBasis(
+  previous: HoldingEventRecord | undefined,
+  current: HoldingEventRecord | undefined,
+): HoldingReturnPoint['basis'] {
+  if (previous?.type !== 'valuation' || current?.type !== 'valuation' ||
+      current.previousQuoteDate !== previous.occurredOn || current.provider !== previous.provider ||
+      !!current.usdCnyRate !== !!previous.usdCnyRate) return;
+  if (current.provider === 'eastmoney') return 'trading';
+  if (current.provider === 'chinawealth') return 'disclosure';
+}
+
 /**
  * Replay in ledger order. A quantity on the first NAV observation lets a legacy
  * amount-only holding start keeping units without inventing earlier transactions.
@@ -74,7 +87,8 @@ export function replayHoldingEvents(
   let cumulativeGainCents = 0;
   let anchor: HoldingReturnPoint | null = null;
   let boughtSinceAnchor = 0;
-  let hasMark = false;
+  let previousMark: HoldingEventRecord | undefined;
+  let mark: HoldingEventRecord | undefined;
 
   function fail(field: string, message: string) {
     if (!errors.length) errors.push({ field, message });
@@ -139,7 +153,7 @@ export function replayHoldingEvents(
       currentMarketCents = 0;
       if (units !== null) units = 0n;
       settledOn = date;
-      hasMark = true;
+      mark = event;
     } else if (type === 'dividend') {
       totalDividendCents += amountCents;
       // A reinvestment stays in the position and is already in subsequent NAVs.
@@ -175,7 +189,7 @@ export function replayHoldingEvents(
       currentMarketCents = value;
       lastUnitPrice = priceText || null;
       lastValuationOn = date;
-      hasMark = true;
+      mark = event;
     }
 
     // A partial sale removes foreign currency, not the household equivalent at the buy rate.
@@ -218,15 +232,18 @@ export function replayHoldingEvents(
     cumulativeGainCents = currentMarketCents + totalRedeemedCents + cashDividendCents - totalBoughtCents;
     // Same-day marks are coalesced. Cash movements alone do not reset the
     // previous close. A purchase is the initial baseline, not a daily return.
+    const span = anchor ? daysBetween(anchor.date, date) : 0;
+    const basis = span > 1 && span <= MAX_QUOTE_GAP_DAYS ? quoteBasis(previousMark, mark) : undefined;
     const kind: HoldingReturnPoint['kind'] = !anchor
       ? 'initial'
-      : !hasMark ? 'pending'
-        : daysBetween(anchor.date, date) === 1 ? 'daily' : 'interval';
-    const gainCents = anchor && hasMark ? cumulativeGainCents - anchor.cumulativeGainCents : null;
+      : !mark ? 'pending'
+        : span === 1 || basis ? 'daily' : 'interval';
+    const gainCents = anchor && mark ? cumulativeGainCents - anchor.cumulativeGainCents : null;
     // Treat purchases as opening flows and withdrawals as closing flows.
     const baseCents: number = (anchor?.marketCents ?? 0) + boughtSinceAnchor;
     const point: HoldingReturnPoint = {
       date, fromDate: anchor?.date ?? null, kind, gainCents, baseCents,
+      ...(basis ? { basis } : {}),
       returnPct: gainCents !== null && baseCents > 0 ? (gainCents * 100) / baseCents : null,
       marketCents: currentMarketCents, cumulativeGainCents,
       quantity: settledOn && units !== null ? '0' : quantity, settled: !!settledOn,
@@ -236,7 +253,10 @@ export function replayHoldingEvents(
       anchor = point;
       boughtSinceAnchor = 0;
     }
-    hasMark = false;
+    // A trade on an unpriced intervening date breaks quote adjacency while
+    // retaining the earlier anchor for the full cash-flow-adjusted interval.
+    previousMark = mark;
+    mark = undefined;
   }
 
   return {
@@ -281,7 +301,9 @@ export function holdingPeriodGains(points: readonly HoldingReturnPoint[], period
       continue;
     }
     if (point.gainCents == null || !point.fromDate) continue;
-    const from = addDays(point.fromDate, 1);
+    // A confirmed trading/disclosure return belongs to its quote date even
+    // when the previous NAV fell in an earlier week, month or year.
+    const from = point.kind === 'daily' ? point.date : addDays(point.fromDate, 1);
     if (from < start) continue;
     const bar = bars.at(-1);
     if (bar?.periodStart === start) {

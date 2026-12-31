@@ -29,27 +29,31 @@ const summaries = computed(() => {
       data: portfolioPeriod(props.histories, today.slice(0, 7), today) },
     { label: t('returns.year'), date: today, annual: true,
       data: portfolioPeriod(props.histories, today.slice(0, 4), today) },
-  ].map(item => ({
-    ...item, amount: item.data.gainCents === null ? '—' : formatSignedProfit(item.data.gainCents),
-  }));
+  ].map(item => {
+    const pending = 'point' in item && item.data.expectedCount > 0 && item.data.gainCents == null;
+    return {
+      ...item, pending,
+      amount: item.data.gainCents == null ? pending ? t('returns.pending') : '—' : formatSignedProfit(item.data.gainCents),
+    };
+  });
 });
 </script>
 
 <template>
   <div class="summaries">
     <button
-      v-for="{ label, date, annual, point, data, amount } in summaries"
+      v-for="{ label, date, annual, point, data, amount, pending } in summaries"
       :key="label" type="button" class="summary"
       :class="{ positive: (data.gainCents ?? 0) > 0, negative: (data.gainCents ?? 0) < 0 }"
       @click="emit('select', date, !!annual)"
     >
       <span class="metric-label">{{ label }} <ChevronRight :size="13" aria-hidden="true" /></span>
-      <strong class="mono" :style="{ '--digits': amount.length }">{{ amount }}</strong>
+      <strong :class="pending ? 'pending' : 'mono'" :style="{ '--digits': amount.length }">{{ amount }}</strong>
       <span class="meta">
         <span v-if="data.returnPct != null" class="mono">{{ formatRate(data.returnPct) }}</span>
         <span v-if="data.partial" class="warning">{{ t(point ? 'performance.partial' : 'returns.partial') }}</span>
         <span v-else-if="point?.intervalCount" class="warning">{{ t('performance.interval') }}</span>
-        <span v-else-if="data.gainCents == null" class="field-hint">
+        <span v-else-if="!pending && data.gainCents == null" class="field-hint">
           {{ t(data.expectedCount ? 'returns.pending' : 'performance.inactive') }}
         </span>
         <span v-if="point && point.expectedCount > 1" class="field-hint" :title="t('performance.coverage', {
@@ -86,6 +90,7 @@ strong {
   font-size: clamp(12px, 160cqw / var(--digits), clamp(16px, 1.5vw, 20px));
 }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.45rem; font-size: 12px; }
+.pending { color: var(--color-muted); font-size: 14px; font-weight: 600; }
 .positive { color: var(--color-holding-gain-up); }
 .negative { color: var(--color-holding-gain-down); }
 .warning { color: var(--color-amber); }

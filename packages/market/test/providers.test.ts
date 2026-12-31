@@ -64,16 +64,52 @@ describe('market providers', () => {
       .rejects.toMatchObject({ code: 'no_data' });
   });
 
+  it('backfills the latest thirty published NAVs in one request even if the history is reversed', async () => {
+    const rows = Array.from({ length: 36 }, (_, i) => ({
+      x: Date.parse('2026-01-09T00:00+08:00') + (1 - i) * 86_400_000, y: 1 + i / 100,
+    }));
+    const body = navFeed.replace(/Data_netWorthTrend = .*?;/, 'Data_netWorthTrend = ' + JSON.stringify(rows) + ';');
+    const { quotes, fetcher } = run('eastmoney', body, { request: eastRequest });
+    const result = await quotes;
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(result).toHaveLength(30);
+    expect(result[0]).toMatchObject({ date: '2025-12-11', unitPrice: '1.3' });
+    expect(result[0]).not.toHaveProperty('previousQuoteDate');
+    expect(result.at(-1)).toMatchObject({ date: '2026-01-09', previousQuoteDate: '2026-01-08', unitPrice: '1.01' });
+  });
+
+  it('links consecutive publication dates across a weekend without bridging a missing NAV or a long interruption', async () => {
+    const rows = ['2025-12-10', '2026-01-02', '2026-01-05', '2026-01-06', '2026-01-08', '2026-01-08']
+      .map(day => ({ x: Date.parse(day + 'T00:00+08:00'), y: day === '2026-01-06' ? null : 1.01 }));
+    const body = navFeed.replace(/Data_netWorthTrend = .*?;/, 'Data_netWorthTrend = ' + JSON.stringify(rows) + ';');
+    const { quotes } = run('eastmoney', body, { request: eastRequest });
+    expect((await quotes).map(q => [q.date, q.previousQuoteDate])).toEqual([
+      ['2025-12-10', undefined], ['2026-01-02', null],
+      ['2026-01-05', '2026-01-02'], ['2026-01-08', null],
+    ]);
+  });
+
   it('checks the mainland venue, requests unadjusted daily prices and excludes intraday bars', async () => {
     const request = { ...eastRequest, exchange: 'XSHG', symbol: '510300' };
     const data = { market: 1, code: request.symbol, klines: ['2026-01-08,4.000,4.015', '2026-01-09,4.011,4.039'] };
     const early = run('eastmoney', { data }, { request, now: new Date('2026-01-09T06:25:00Z') });
     expect(await early.quotes).toEqual([{ ...request, date: '2026-01-08', provider: 'eastmoney', kind: 'close', unitPrice: '4.015' }]);
     const url = new URL(String(early.fetcher.mock.calls[0]![0]));
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ secid: '1.510300', fqt: '0', klt: '101' });
-    expect((await run('eastmoney', { data }, { request }).quotes).at(-1)?.unitPrice).toBe('4.039');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({ secid: '1.510300', fqt: '0', klt: '101', lmt: '31' });
+    expect((await run('eastmoney', { data }, { request }).quotes).at(-1)).toMatchObject({
+      unitPrice: '4.039', previousQuoteDate: '2026-01-08',
+    });
     await expect(run('eastmoney', { data: { ...data, market: 0 } }, { request }).quotes)
       .rejects.toMatchObject({ code: 'invalid_symbol' });
+  });
+
+  it('keeps the five-bar stock window and does not mark stock closes as consecutive ETF quotes', async () => {
+    const request = { ...eastRequest, exchange: 'XSHE' };
+    const klines = Array.from({ length: 8 }, (_, i) => '2026-01-0' + (i + 1) + ',4.011,4.039');
+    const { quotes } = run('eastmoney', { data: { market: 0, code: request.symbol, klines } }, { request });
+    const result = await quotes;
+    expect(result).toHaveLength(5);
+    expect(result.every(q => !q.previousQuoteDate)).toBe(true);
   });
 
   const regularEnd = Date.parse('2026-01-09T21:00Z') / 1000;

@@ -25,8 +25,8 @@ export function computeHoldingSummary(
     lastValuationOn, settledOn, cumulativeGainCents, quantity, lastUnitPrice,
   } = replay;
   const status = settledOn ? 'settled' : 'active';
-  const last = replay.points.at(-1);
-  const daily = last?.date === today && last.kind === 'daily' ? last : null;
+  const latestGain = replay.points.findLast(point => point.date <= today && point.gainCents !== null) ?? null;
+  const daily = latestGain?.date === today && latestGain.kind === 'daily' ? latestGain : null;
   const lastValueUpdatedOn = lastValuationOn ?? holding.firstBoughtOn;
   const daysSinceValuationUpdate = Math.max(0, daysBetween(lastValueUpdatedOn, today));
   const isValuationStale =
@@ -54,6 +54,7 @@ export function computeHoldingSummary(
     lastUnitPrice,
     dailyGainCents: daily?.gainCents ?? null,
     dailyReturnPct: daily?.returnPct ?? null,
+    latestGain,
     cumulativeReturnPct: totalBoughtCents > 0 ? (cumulativeGainCents * 100) / totalBoughtCents : null,
     cumulativeGainCents,
     lastValuationOn,

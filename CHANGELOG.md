@@ -2,6 +2,22 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.7.2 — 2026-12-31
+
+### Historical prices and daily returns
+
+- Manual and scheduled sync can fill missing gold prices from up to 30 recent XAUS sessions. Only completed spot sessions are eligible. Conversions use dated ECB reference rates. Saved gold valuations take priority over historical closes.
+- Eastmoney funds and mainland ETFs, along with ChinaWealth bank products, now use up to 30 recent observations per lookup. Consecutive trading or disclosure dates confirmed by the same source can establish a daily return across breaks of up to ten days. Results count on the quote date.
+- A historical price that would invalidate a later redemption is skipped so other valid prices can still be recorded.
+- Holding details, lists and calendars distinguish a pending daily gain from an actual zero. Earlier results and period gains show their dates separately in English and Simplified Chinese, including on mobile.
+- Switching directly between holding details reloads the selected holding and its returns.
+
+**Upgrade** — Back up and verify the database first. Startup adds an optional previous quote date to holding events. Existing valuations, manual entries, deletions and provider settings are preserved. The next eligible sync can establish missing baselines without re-entering holdings. Keep the same container configuration, data volume and key files.
+
+**Installation** — The attached Compose file uses `ghcr.io/jeddygong/family-finance:1.7.2` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.7.2/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.7.2/README.zh-CN.md)
+
 ## v1.7.1 — 2026-12-31
 
 ### Gold prices, USD bank products and holding edits
