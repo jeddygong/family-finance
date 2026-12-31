@@ -83,6 +83,32 @@ afterEach(async () => {
 });
 
 describe('bank sales code previews and linked holdings', () => {
+  it('tests the chosen bank without issuing holding references, fetching FX or contacting the registry', async () => {
+    const { app, admin, save, fetcher, add, detail } = await fixture();
+    const lookup = '/api/market/china-lookup';
+    await save(0, true, true);
+    const input = { provider: 'banks', bank: 'cmb', salesCode: ' 133064a ' };
+    const result = await admin.post(lookup, input);
+    expect(result.json()).toEqual({ ok: true, kind: 'bank', product: {
+      ok: true, bank: 'cmb', salesCode, name: 'Bank product', issuer: 'Issuer', risk: 'R2', style: 'Fixed income',
+      prodRegCode: reg, currency: 'CNY', date: '2026-05-08', unitPrice: '1.03', subShareCodes: [],
+    } });
+    expect(result.body).not.toContain(config);
+    expect((await detail(await add())).holding.bankProduct).toBeNull();
+    fetcher.mockResolvedValueOnce(new Response('', { status: 429 }));
+    expect((await admin.post(lookup, input)).json()).toEqual({ ok: false, error: 'restricted' });
+    expect((await admin.post(lookup, input)).json()).toEqual({ ok: false, error: 'restricted' });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const other = await admin.post(lookup, { provider: 'banks', bank: 'icbc', salesCode: icbcCode });
+    expect(other.json()).toMatchObject({ ok: true, kind: 'bank', product: {
+      bank: 'icbc', salesCode: icbcCode, currency: 'USD', date: '2026-05-08', unitPrice: '1.02',
+    } });
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('ecb.europa.eu'))).toBe(false);
+    expect(previewChinaWealth).not.toHaveBeenCalled();
+    expect((await admin.get('/api/market/settings')).json().quotas.banks.used).toBe(3);
+    expect(app.dbClient.sqlite.prepare('SELECT * FROM market_cache').all()).toHaveLength(0);
+  });
+
   it('persists the verified product across restarts and lists it even when both providers are off', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'family-finance-bank-'));
     try {

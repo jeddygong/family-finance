@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ChartNoAxesCombined, Earth, ShieldCheck } from 'lucide-vue-next';
 import type {
   GlobalProvider,
-  MarketProviderId,
   MarketSettings,
   MarketSettingsInput,
   MarketTestResult,
@@ -20,8 +19,8 @@ import GoldMarketSettings from './GoldMarketSettings.vue';
 import MarketConnection from './MarketConnection.vue';
 import MarketSyncSettings from './MarketSyncSettings.vue';
 import {
-  canToggleChinaSource, chinaSources, globalChange, hasChinaSource, hasMarketSource, isChinaProvider, isChinaToggle,
-  keyProvider, removeKey, settingsChange, testInput, type ChinaToggle,
+  canToggleChinaSource, globalChange, hasMarketSource, isChinaToggle,
+  keyProvider, removeKey, settingsChange, testInput, type ChinaToggle, type SampleProvider,
 } from './marketSettings';
 
 type Toggle = 'autoSync' | 'goldEnabled' | ChinaToggle;
@@ -33,12 +32,12 @@ const route = useRoute();
 const saved = ref<MarketSettings>();
 const loading = ref(false);
 const saving = ref<Toggle | 'global' | 'remove'>();
-const testing = ref<MarketProviderId>();
+const testing = ref<SampleProvider>();
 const { syncing, refreshPortfolio } = useMarketSync(refreshActivity);
 const busy = computed(() => loading.value || !!saving.value || !!testing.value || !!syncing.value);
 const activityError = ref(false);
 const saveError = ref<MessageKey>();
-const results = ref<Partial<Record<MarketProviderId, MarketTestResult>>>({});
+const results = ref<Partial<Record<SampleProvider, MarketTestResult>>>({});
 const provider = ref<GlobalProvider>('off');
 const key = ref('');
 const replacing = ref(false);
@@ -126,7 +125,6 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
       provider.value = saved.value.globalProvider;
       resetInput();
     }
-    if (isChinaToggle(action)) delete results.value[chinaSources[action]];
     if (action === 'goldEnabled') delete results.value.xaus;
     ui.showToast(t('market.saved'), 'success');
   } catch (error) {
@@ -160,16 +158,22 @@ async function clearKey() {
   if (confirmed) await save('remove', removeKey(saved.value, target));
 }
 
-// A quote refresh must not reset a draft or advance its optimistic lock.
+// Dialog lookups can overlap a previous quota refresh or a settings save.
+let activityRequest = 0;
+onBeforeUnmount(() => { activityRequest++; });
 async function refreshActivity() {
-  if (!saved.value) return;
+  const current = saved.value;
+  if (!current) return;
+  const request = ++activityRequest;
+  const isCurrent = () => request === activityRequest && current === saved.value;
   try {
     const { quotas, lastSyncAt } = await fetchMarketSettings();
-    saved.value.quotas = quotas;
-    saved.value.lastSyncAt = lastSyncAt;
+    if (!isCurrent()) return;
+    current.quotas = quotas;
+    current.lastSyncAt = lastSyncAt;
     activityError.value = false;
   } catch {
-    activityError.value = true;
+    if (isCurrent()) activityError.value = true;
   }
 }
 
@@ -178,12 +182,9 @@ function syncNow() {
   return refreshPortfolio();
 }
 
-async function test(target: MarketProviderId) {
+async function test(target: SampleProvider) {
   if (busy.value || !saved.value) return;
   if (target === 'xaus' && !saved.value.goldEnabled) return;
-  if (isChinaProvider(target)) {
-    if (!chinaSupported.value || !hasChinaSource(saved.value, target)) return;
-  }
   delete results.value[target];
   testing.value = target;
   try {
@@ -213,10 +214,8 @@ async function test(target: MarketProviderId) {
           :supported="chinaSupported"
           :busy="busy"
           :saving="saving"
-          :testing="testing"
-          :results="results"
           @toggle="toggle"
-          @test="test"
+          @activity="refreshActivity"
         />
         <section class="stack-sm" aria-labelledby="market-global">
           <div class="row-between row-wrap">

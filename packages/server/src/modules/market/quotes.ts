@@ -1,7 +1,8 @@
 import {
-  bankForInstitution, bankSalesCodeSchema, GOLD_SPOT, isChinaWealthRegCode, isChinaWealthShareCode, MARKET_PROVIDERS, marketRoute, quoteToValuation, todayInTimeZone,
-  type BankPreview, type ChinaWealthPreview, type FundPreview, type MarketProviderId,
-  type MarketQuote, type MarketTestResult, type QuoteRequest,
+  BANK_PROVIDERS, bankForInstitution, bankSalesCodeSchema, GOLD_SPOT, isChinaWealthRegCode, isChinaWealthShareCode,
+  mainlandListing, MARKET_PROVIDERS, marketRoute, mergeBankProduct, quoteToValuation, todayInTimeZone,
+  type BankPreview, type BankProvider, type ChinaLookupInput, type ChinaLookupResult, type ChinaWealthPreview,
+  type FundPreview, type MarketProviderId, type MarketQuote, type MarketTestResult, type QuoteRequest,
 } from '@family-finance/shared';
 import {
   createUsdCnyHistoryLookup, fetchGoldHistory, fetchMarketQuotes, fundPreview, goldSpotDate, previewBankProduct, previewChinaWealth, ProviderError, sampleQuoteRequest,
@@ -35,6 +36,18 @@ const bankInput = z.object({
   subShareCode: z.string().trim().refine(isChinaWealthShareCode).optional(),
   currency: z.enum(['CNY', 'USD']).default('CNY'),
 }).strict();
+const chinaLookupInput = z.discriminatedUnion('provider', [
+  z.object({
+    provider: z.literal('eastmoney'), type: z.enum(['fund', 'stock', 'etf']), symbol: fundInput.shape.symbol,
+  }).strict(),
+  z.object({
+    provider: z.literal('banks'), bank: z.enum(BANK_PROVIDERS), salesCode: bankSalesCodeSchema,
+  }).strict(),
+  bankInput.extend({
+    provider: z.literal('chinawealth'), currency: z.enum(['CNY', 'USD']),
+    prodRegCode: z.string().trim().toUpperCase().refine(isChinaWealthRegCode),
+  }),
+]);
 
 export class QuoteClient {
   readonly bankPreviews = new BankPreviews();
@@ -118,6 +131,21 @@ export class QuoteClient {
     }));
   }
 
+  private requestBankProduct(bank: BankProvider, salesCode: string, date: string, now: Date) {
+    return this.withBudget('banks', bank, now, () => previewBankProduct({
+      provider: 'banks', now, fetcher: this.fetcher, signal: this.shutdown.signal,
+      request: { symbol: salesCode, exchange: bank, currency: 'CNY', date },
+      cmbAuthSn: bank === 'cmb' ? this.cmbAuthSn : undefined,
+    }));
+  }
+
+  private requestShareClasses(request: QuoteRequest, now: Date) {
+    return this.withBudget('chinawealth', request.exchange, now, () => previewChinaWealth({
+      provider: 'chinawealth', request, now, chinaWealthSignKey: this.chinaWealthSignKey,
+      fetcher: this.fetcher, signal: this.shutdown.signal,
+    }));
+  }
+
   // Do not fold the archive into the intraday cache. An unavailable archive
   // or missing historical FX rate must never invalidate a fresh spot quote.
   goldCloses(request: QuoteRequest, now: Date): Promise<MarketQuote[]> {
@@ -168,6 +196,57 @@ export class QuoteClient {
     }
   }
 
+  // Admin lookups contact the selected source only. Never seed holding previews,
+  // price caches or valuation records with the results of a settings test.
+  async lookupChina(family: FamilyRow, raw: unknown, now: Date): Promise<ChinaLookupResult> {
+    const input: ChinaLookupInput = parseOrThrow(chinaLookupInput, raw);
+    const config = this.settings.active(family.id);
+    const enabled = { eastmoney: config.chinaEnabled, banks: config.bankEnabled, chinawealth: config.chinaWealthEnabled };
+    if (family.currency !== 'CNY' || !enabled[input.provider] || this.shutdown.signal.aborted) {
+      return { ok: false, error: 'disabled' };
+    }
+    try {
+      const result = await this.requestChinaLookup(input, family.timezone, now);
+      if (this.shutdown.signal.aborted || readConfig(this.client.db, family.id).version !== config.version) {
+        return { ok: false, error: 'conflict' };
+      }
+      return result;
+    } catch (error) {
+      return { ok: false, error: error instanceof ProviderError ? error.code : 'unavailable' };
+    }
+  }
+
+  private async requestChinaLookup(input: ChinaLookupInput, timezone: string, now: Date): Promise<ChinaLookupResult> {
+    const date = todayInTimeZone(timezone, now);
+    if (input.provider === 'banks') {
+      if (input.bank === 'cmb' && !this.cmbAuthSn) return { ok: false, error: 'invalid_key' };
+      const product = await this.requestBankProduct(input.bank, input.salesCode, date, now);
+      return { ok: true, kind: 'bank', product: mergeBankProduct(null, product) };
+    }
+
+    let request: QuoteRequest;
+    const currency = input.provider === 'chinawealth' ? input.currency : 'CNY';
+    if (input.provider === 'chinawealth') {
+      request = { symbol: input.prodRegCode, exchange: input.subShareCode ?? '', currency, date };
+      if (!input.subShareCode) {
+        const product = await this.requestShareClasses(request, now);
+        return product.ok ? { ...product, kind: 'shares' } : product;
+      }
+    } else {
+      const { type, symbol } = input;
+      const exchange = type === 'fund' ? '' : mainlandListing({ type, symbol, exchange: '' });
+      if (exchange === undefined) return { ok: false, error: 'invalid_symbol' };
+      request = { symbol, exchange, currency, date };
+    }
+    const quotes = await this.request(input.provider, request, now, timezone);
+    const latest = quotes.at(-1);
+    if (!latest) return { ok: false, error: 'no_data' };
+    return {
+      ok: true, kind: 'quote', symbol: input.provider === 'chinawealth' ? request.exchange : request.symbol,
+      name: latest.fundName, currency, date: latest.date, unitPrice: latest.unitPrice,
+    };
+  }
+
   async previewFund(family: FamilyRow, raw: unknown, now: Date): Promise<FundPreview> {
     const input = parseOrThrow(fundInput, raw);
     const config = readConfig(this.client.db, family.id);
@@ -183,7 +262,7 @@ export class QuoteClient {
     }
   }
 
-  // Only the server selects a bank, from an institution owned by this household.
+  // For holding previews, only the server selects a bank from a household institution.
   // Neither the institution name nor a household identifier goes to a provider.
   async previewDistributor(family: FamilyRow, raw: unknown, now: Date): Promise<BankPreview> {
     const { institutionId, salesCode } = parseOrThrow(distributorInput, raw);
@@ -206,11 +285,7 @@ export class QuoteClient {
     // should not download the same disclosure PDFs or consume bank quota again.
     let item = this.distributorProducts.get(key);
     if (!item) {
-      const result = this.withBudget('banks', bank, now, () => previewBankProduct({
-        provider: 'banks', now, fetcher: this.fetcher, signal: this.shutdown.signal,
-        request: { symbol: salesCode, exchange: bank, currency: 'CNY', date },
-        cmbAuthSn: bank === 'cmb' ? this.cmbAuthSn : undefined,
-      }));
+      const result = this.requestBankProduct(bank, salesCode, date, now);
       item = { result, expires: now.getTime() + CACHE_MS, revision: this.bankPreviews.nextRevision() };
       this.distributorProducts.set(key, item);
     }
@@ -283,10 +358,7 @@ export class QuoteClient {
     }
     let item = this.products.get(key);
     if (!item) {
-      const result = this.withBudget('chinawealth', request.exchange, now, () => previewChinaWealth({
-        provider: 'chinawealth', request, now, chinaWealthSignKey: this.chinaWealthSignKey,
-        fetcher: this.fetcher, signal: this.shutdown.signal,
-      }));
+      const result = this.requestShareClasses(request, now);
       item = { result, expires: now.getTime() + CACHE_MS };
       this.products.set(key, item);
     }

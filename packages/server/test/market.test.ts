@@ -11,6 +11,7 @@ import { createSessionClient, setupLedger, type SessionClient } from './helpers/
 const settings = '/api/market/settings';
 const capabilities = '/api/market/capabilities';
 const probe = '/api/market/test';
+const lookup = '/api/market/china-lookup';
 const sync = '/api/market/sync';
 const preview = '/api/market/fund-preview';
 const china = { version: 0, globalProvider: 'off', chinaEnabled: true, autoSync: false };
@@ -73,6 +74,76 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('restricts code lookups to admins and enabled sources, rejecting extra data before spending quota', async () => {
+    const { app, admin, member, calls } = await household();
+    const east = { provider: 'eastmoney', type: 'fund', symbol: fund.symbol };
+    const bank = { provider: 'banks', bank: 'cmb', salesCode: '133064A' };
+    const registry = { provider: 'chinawealth', prodRegCode: 'Z7001626000529', currency: 'CNY' };
+    expect((await createSessionClient(app).post(lookup, east)).statusCode).toBe(401);
+    expect((await member.post(lookup, east)).statusCode).toBe(403);
+    for (const request of [east, bank, registry]) {
+      expect((await admin.post(lookup, request)).json()).toEqual({ ok: false, error: 'disabled' });
+    }
+    await save(admin, { ...china, bankEnabled: true });
+    expect((await admin.post(lookup, bank)).json()).toEqual({ ok: false, error: 'invalid_key' });
+    for (const request of [
+      { ...east, symbol: '123' }, { ...east, type: 'bond' }, { ...east, exchange: 'XSHG' },
+      { ...bank, bank: 'unknown' }, { ...bank, salesCode: '../' }, { ...bank, apiKey: 'x' },
+      { ...registry, subShareCode: '' }, { ...registry, currency: 'EUR' }, { ...registry, quantity: 5 },
+    ]) {
+      expect((await admin.post(lookup, request)).statusCode).toBe(400);
+    }
+    expect(calls).toHaveLength(0);
+    expect(app.dbClient.db.select().from(marketRequests).all()).toEqual([]);
+  });
+
+  it('gets a fresh fund NAV or the requested mainland close without replacing cached holding prices', async () => {
+    const { app, admin, calls, scenario } = await household();
+    await save(admin, china);
+    const east = { provider: 'eastmoney', type: 'fund', symbol: fund.symbol };
+    scenario.respond = async () => navFeed('2026-05-07', 1.1234);
+    await admin.post(preview, fund);
+    const cached = () => app.dbClient.db.select().from(marketCache).all();
+    const before = cached();
+    expect(before).toHaveLength(1);
+    scenario.respond = async () => navFeed('2026-05-08', 1.2345);
+    const result = await admin.post(lookup, east);
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.json()).toEqual({
+      ok: true, kind: 'quote', symbol: fund.symbol, name: '测试债券C', currency: 'CNY', unitPrice: '1.2345', date: '2026-05-08',
+    });
+    expect((await admin.post(lookup, { ...east, type: 'etf', symbol: '600519' })).json())
+      .toEqual({ ok: false, error: 'invalid_symbol' });
+    for (const [type, symbol, market] of [['stock', '600519', 1], ['etf', '159915', 0]] as const) {
+      scenario.respond = async () => Response.json({ data: { code: symbol, market, klines: ['2026-05-08,1,2.56'] } });
+      expect((await admin.post(lookup, { ...east, type, symbol })).json()).toEqual({
+        ok: true, kind: 'quote', symbol, currency: 'CNY', unitPrice: '2.56', date: '2026-05-08',
+      });
+      expect(calls.at(-1)?.url.searchParams.get('secid')).toBe(market + '.' + symbol);
+    }
+    expect(calls).toHaveLength(4);
+    expect(cached()).toEqual(before);
+    expect((await admin.get(settings)).json()).toMatchObject({ version: 1, lastSyncAt: null, quotas: { eastmoney: { used: 4 } } });
+  });
+
+  it('discards delayed settings lookups and applies the shared request budget even on failures', async () => {
+    const { app, admin, calls, scenario } = await household();
+    await save(admin, china);
+    const input = { provider: 'eastmoney', type: 'fund', symbol: fund.symbol };
+    scenario.respond = async () => navFeed('2026-04-20', 1.123);
+    expect((await admin.post(lookup, input)).json()).toEqual({ ok: false, error: 'stale' });
+    scenario.respond = async () => {
+      await save(admin, { ...china, version: 1, autoSync: true });
+      return navFeed('2026-05-08', 1.25);
+    };
+    expect((await admin.post(lookup, input)).json()).toEqual({ ok: false, error: 'conflict' });
+    const quota = (await admin.get(settings)).json().quotas.eastmoney;
+    expect(quota.used).toBe(2);
+    for (let i = quota.used; i < quota.perMinute; i++) expect(reserveRequest(app.dbClient, 'eastmoney', app.now())).toBe(true);
+    expect((await admin.post(lookup, input)).json()).toEqual({ ok: false, error: 'quota' });
+    expect(calls).toHaveLength(2);
+  });
+
   it('keeps direct bank quotes independent of ChinaWealth, private keys and older client saves', async () => {
     const { app, admin, member, calls } = await household();
     const disabled = (await admin.get(settings)).json();
@@ -105,6 +176,8 @@ describe('market connections', () => {
       expect(res.body).not.toContain(secret);
     }
     expect((await save(admin, { ...china, chinaEnabled: false, bankEnabled: true })).statusCode).toBe(400);
+    expect((await admin.post(lookup, { provider: 'banks', bank: 'cmb', salesCode: '133064A' })).json())
+      .toEqual({ ok: false, error: 'disabled' });
     expect((await member.get(capabilities)).json().bankEnabled).toBe(false);
   });
 

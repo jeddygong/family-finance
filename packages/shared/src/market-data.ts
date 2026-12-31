@@ -93,6 +93,17 @@ export type BankPreview =
   | (BankProductSnapshot & { shareLookupFailed?: boolean; usdCnyRate?: string; previewId?: string })
   | { ok: false; error: MarketFailure | 'disabled' };
 
+export type ChinaLookupInput =
+  | { provider: 'eastmoney'; type: 'fund' | 'stock' | 'etf'; symbol: string }
+  | { provider: 'banks'; bank: BankProvider; salesCode: string }
+  | { provider: 'chinawealth'; prodRegCode: string; currency: 'CNY' | 'USD'; subShareCode?: string };
+
+export type ChinaLookupResult =
+  | { ok: false; error: MarketFailure | 'disabled' }
+  | { ok: true; kind: 'quote'; symbol: string; name?: string; unitPrice: string; date: string; currency: 'CNY' | 'USD' }
+  | { ok: true; kind: 'bank'; product: BankProductSnapshot }
+  | { ok: true; kind: 'shares'; prodRegCode: string; name: string; subShareCodes: string[] };
+
 /** Only merge observations from the same product. The caller checks institution identity. */
 export function mergeBankProduct(
   previous: BankProductSnapshot | null | undefined,

@@ -10,13 +10,10 @@ import type {
 export const chinaSources = { chinaEnabled: 'eastmoney', chinaWealthEnabled: 'chinawealth', bankEnabled: 'banks' } as const;
 export type ChinaToggle = keyof typeof chinaSources;
 export type ChinaProvider = (typeof chinaSources)[ChinaToggle];
+export type SampleProvider = Exclude<MarketProviderId, ChinaProvider>;
 
 export function isChinaToggle(field: string): field is ChinaToggle {
   return Object.hasOwn(chinaSources, field);
-}
-
-export function isChinaProvider(provider: MarketProviderId): provider is ChinaProvider {
-  return Object.values(chinaSources).some(value => value === provider);
 }
 
 export function canToggleChinaSource(saved: MarketSettings, field: ChinaToggle, supported: boolean) {
@@ -62,7 +59,7 @@ export function removeKey(saved: MarketSettings, provider: MarketKeyProvider) {
   });
 }
 
-export function testInput(provider: MarketProviderId, key: string, authorized: boolean): MarketTestInput {
+export function testInput(provider: SampleProvider, key: string, authorized: boolean): MarketTestInput {
   return {
     provider,
     ...(keyProvider(provider) && key.trim() ? { apiKey: key.trim() } : {}),

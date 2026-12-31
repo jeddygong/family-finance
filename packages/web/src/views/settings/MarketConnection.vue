@@ -6,8 +6,8 @@ import { useI18n } from '../../i18n';
 defineProps<{
   quota: MarketQuota;
   disabled: boolean;
-  testing: boolean;
-  testLabel?: string;
+  testing?: boolean;
+  dialogSource?: string;
   perGram?: boolean;
   result?: MarketTestResult;
 }>();
@@ -18,9 +18,16 @@ const { t } = useI18n();
 <template>
   <div class="stack-xs">
     <div class="row-wrap">
-      <el-button plain :disabled="disabled" :loading="testing" @click="$emit('test')">
+      <el-button
+        plain
+        :disabled="disabled"
+        :loading="testing"
+        :aria-haspopup="dialogSource ? 'dialog' : undefined"
+        :aria-label="dialogSource ? `${t('market.test')} · ${dialogSource}` : undefined"
+        @click="$emit('test')"
+      >
         <PlugZap v-if="!testing" :size="15" style="margin-right: 5px" />
-        {{ testLabel || t('market.test') }}
+        {{ t('market.test') }}
       </el-button>
       <span class="field-hint" :class="{ exhausted: quota.used >= quota.limit }">
         {{ t('market.quota', { used: quota.used, limit: quota.limit, perMinute: quota.perMinute }) }}
@@ -31,7 +38,6 @@ const { t } = useI18n();
         <span>{{ t('market.testOk') }}</span>
         <template v-if="result.symbol">
           <span class="mono">{{ result.symbol }}</span>
-          <span v-if="result.subShareCode" class="mono">({{ result.subShareCode }})</span>
           <span class="mono">
             {{ result.unitPrice }} {{ perGram && result.currency ? t('market.perGram', { currency: result.currency }) : result.currency }}
           </span>

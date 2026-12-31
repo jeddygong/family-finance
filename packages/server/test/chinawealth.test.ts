@@ -61,6 +61,27 @@ afterEach(async () => {
 });
 
 describe('ChinaWealth registration and share classes', () => {
+  it('discovers shares on demand and only prices the selected share in the requested currency', async () => {
+    const { admin, app, save } = await fixture();
+    const path = '/api/market/china-lookup';
+    await save({ chinaWealthEnabled: true });
+    const input = { provider: 'chinawealth', prodRegCode, currency: 'USD' };
+    expect((await admin.post(path, input)).json()).toEqual({ ...product, kind: 'shares' });
+    expect(previewChinaWealth).toHaveBeenCalledTimes(1);
+    expect(fetchMarketQuotes).not.toHaveBeenCalled();
+    const result = await admin.post(path, { ...input, subShareCode: share.subShareCode });
+    expect(result.json()).toEqual({
+      ok: true, kind: 'quote', name: product.name, currency: 'USD', symbol: share.subShareCode,
+      date: '2026-05-08', unitPrice: '1.011',
+    });
+    expect(result.body).not.toContain(key);
+    expect(fetchMarketQuotes).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'chinawealth', request: { symbol: prodRegCode, exchange: share.subShareCode, currency: 'USD', date: '2026-05-08' },
+    }));
+    expect(app.dbClient.sqlite.prepare('SELECT * FROM market_cache').all()).toHaveLength(0);
+    expect((await admin.get(settings)).json().quotas.chinawealth.used).toBe(2);
+  });
+
   it('upgrades an unchanged legacy NAV with verified disclosure dates and clears them on manual edit', async () => {
     const { admin, add, save, detail } = await fixture();
     await save({ chinaWealthEnabled: true });

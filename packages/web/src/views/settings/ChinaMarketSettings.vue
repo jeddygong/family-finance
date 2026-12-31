@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import type { MarketProviderId, MarketSettings, MarketTestResult } from '@family-finance/shared';
+import type { MarketSettings } from '@family-finance/shared';
 import { Landmark } from 'lucide-vue-next';
+import { ref, watchEffect } from 'vue';
 import { useI18n } from '../../i18n';
 import { canToggleChinaSource, chinaSources, hasChinaSource, type ChinaProvider, type ChinaToggle } from './marketSettings';
+import ChinaLookupDialog from './ChinaLookupDialog.vue';
 import MarketConnection from './MarketConnection.vue';
 
-defineProps<{
+const props = defineProps<{
   saved: MarketSettings;
   supported: boolean;
   busy: boolean;
   saving?: string;
-  testing?: MarketProviderId;
-  results: Partial<Record<ChinaProvider, MarketTestResult>>;
 }>();
-defineEmits<{ toggle: [field: ChinaToggle]; test: [provider: ChinaProvider] }>();
+defineEmits<{ toggle: [field: ChinaToggle]; activity: [] }>();
 const { t } = useI18n();
+const selected = ref<ChinaProvider>();
+
+watchEffect(() => {
+  if (selected.value && (!props.supported || !hasChinaSource(props.saved, selected.value))) {
+    selected.value = undefined;
+  }
+});
 </script>
 
 <template>
@@ -65,14 +72,20 @@ const { t } = useI18n();
         <MarketConnection
           v-if="hasChinaSource(saved, provider)"
           :quota="saved.quotas[provider]"
-          :test-label="provider === 'banks' ? t('market.testIcbc') : undefined"
+          :dialog-source="t(`market.provider.${provider}`)"
           :disabled="busy"
-          :testing="testing === provider"
-          :result="results[provider]"
-          @test="$emit('test', provider)"
+          @test="selected = provider"
         />
       </template>
     </div>
+    <ChinaLookupDialog
+      v-if="selected"
+      :key="selected"
+      :provider="selected"
+      :saved="saved"
+      @close="selected = undefined"
+      @activity="$emit('activity')"
+    />
   </section>
 </template>
 

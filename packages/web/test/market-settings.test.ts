@@ -25,14 +25,9 @@ const saved: MarketSettings = {
   },
 };
 
-async function renderChina(state: Partial<MarketSettings>, supported = true) {
+async function renderChina(state: Partial<MarketSettings>, supported = true, busy = false) {
   const app = createSSRApp(ChinaMarketSettings, {
-    saved: { ...saved, ...state }, supported, busy: false,
-    results: {
-      eastmoney: { ok: true, symbol: '000001', unitPrice: '1.0234', currency: 'CNY' },
-      chinawealth: { ok: true, symbol: 'Z7001626000529', subShareCode: '133064A', unitPrice: '1.0123', currency: 'CNY' },
-      banks: { ok: true, symbol: '23GS8689', unitPrice: '1.1348', currency: 'USD' },
-    },
+    saved: { ...saved, ...state }, supported, busy,
   });
   app.use(createRouter({
     history: createMemoryHistory(), routes: [{ path: '/holdings/bank-mappings', component: {} }],
@@ -77,6 +72,7 @@ describe('administrator market settings', () => {
     const on = await renderGold(true);
     expect(on).toContain('aria-checked="true"');
     expect(on).toContain(t('market.test'));
+    expect(on).not.toContain('aria-haspopup="dialog"');
     expect(on).toContain('2/500');
     expect(on).toContain(language === 'en' ? '765.0424 CNY/g' : '765.0424 CNY/克');
     expect(on).toContain('datetime="2026-05-08"');
@@ -115,16 +111,15 @@ describe('administrator market settings', () => {
     expect(off.html).toContain(t('market.provider.banks'));
     expect(off.html).toContain(t('market.banksHint'));
     expect(off.html).toContain('MARKET_CMB_AUTH_SN');
-    expect(off.html).not.toContain(t('market.testIcbc'));
+    expect(off.html).not.toContain('aria-haspopup="dialog"');
 
     const on = await renderChina({ bankEnabled: true });
     expect(on.switches[2]).toContain('aria-checked="true"');
     expect(on.switches[1]).toContain('aria-checked="false"');
-    expect(on.html).toContain(t('market.testIcbc'));
+    expect(on.html).toContain(`${t('market.test')} · ${t('market.provider.banks')}`);
     expect(on.html).toContain('4/500');
-    expect(on.html).toContain('23GS8689');
-    expect(on.html).toContain('1.1348 USD');
-    expect(on.html).not.toContain('Z7001626000529');
+    expect(on.html).not.toContain('23GS8689');
+    expect(on.html).toContain('aria-haspopup="dialog"');
     expect(on.html.match(/<button /g)).toHaveLength(1);
     const both = await renderChina({
       bankEnabled: true, cmbAvailable: true, chinaWealthEnabled: true, chinaWealthAvailable: true,
@@ -136,7 +131,7 @@ describe('administrator market settings', () => {
     expect(sync).not.toMatch(/<button\b[^>]*\sdisabled\b/);
   });
 
-  it.each(['en', 'zh-CN'] as const)('keeps ChinaWealth opt-in, quotas and test results independent in %s', async (language) => {
+  it.each(['en', 'zh-CN'] as const)('offers separate lookup dialogs and quotas for enabled sources in %s', async (language) => {
     setLocale(language);
     const off = await renderChina({ chinaWealthAvailable: true });
     expect(off.switches[1]).toContain('aria-checked="false"');
@@ -151,17 +146,20 @@ describe('administrator market settings', () => {
     expect(html).toContain(t('market.chinaUsage'));
     expect(html).toContain(t('market.chinaWealthHint'));
     expect(html).toContain('3/500');
-    expect(html).toContain('Z7001626000529');
-    expect(html).toContain('133064A');
-    expect(html).toContain('1.0123 CNY');
-    expect(html).not.toContain('000001');
+    expect(html).toContain(`${t('market.test')} · ${t('market.provider.chinawealth')}`);
+    expect(html).not.toContain('Z7001626000529');
     expect(html.match(/<button /g)).toHaveLength(1);
-    const both = await renderChina({ ...enabled, chinaEnabled: true });
-    expect(both.html.match(/<button /g)).toHaveLength(2);
-    expect(both.html).toContain('1/500');
-    expect(both.html).toContain('3/500');
-    expect(both.html).toContain('000001');
-    expect(both.html).toContain('Z7001626000529');
+    const all = await renderChina({ ...enabled, chinaEnabled: true, bankEnabled: true });
+    expect(all.html.match(/aria-haspopup="dialog"/g)).toHaveLength(3);
+    expect(all.html).toContain('1/500');
+    expect(all.html).toContain('3/500');
+    expect(all.html).toContain('4/500');
+    expect(all.html).toContain(`${t('market.test')} · ${t('market.provider.eastmoney')}`);
+    expect(all.html).not.toContain('000001');
+    expect(all.html).not.toContain('role="dialog"');
+    expect(all.html).not.toContain('role="status"');
+    const busy = await renderChina(enabled, true, true);
+    expect(busy.html).toMatch(/<button\b[^>]*\sdisabled\b/);
   });
 
   it('disables mainland sources for a foreign currency and allows turning off an unconfigured saved source', async () => {
@@ -211,14 +209,14 @@ describe('administrator market settings', () => {
     setLocale(locale);
     const app = createSSRApp(MarketConnection, {
       quota, testing: false, disabled: false,
-      result: { ok: true, symbol: '000001', unitPrice: '1.01230001', currency: 'CNY', date: '2026-05-08' },
+      result: { ok: true, symbol: 'MSFT', unitPrice: '400.01230001', currency: 'USD', date: '2026-05-08' },
     });
     app.component('el-button', { render: () => null });
     const html = await renderToString(app);
     expect(html).toContain(locale === 'en' ? 'Connection verified' : '连接成功');
     expect(html).toContain('1/20');
-    expect(html).toContain('000001');
-    expect(html).toContain('1.01230001 CNY');
+    expect(html).toContain('MSFT');
+    expect(html).toContain('400.01230001 USD');
     expect(html).toContain('datetime="2026-05-08"');
   });
 
@@ -246,9 +244,6 @@ describe('administrator market settings', () => {
     expect(globalChange(saved, 'alpha', ' new-key ', false).keys).toEqual({ alpha: 'new-key' });
     expect(globalChange(saved, 'twelve', '', false)).not.toHaveProperty('keys');
     expect(globalChange(saved, 'off', 'unsaved', false)).not.toHaveProperty('keys');
-    expect(testInput('eastmoney', 'unsaved', false)).toEqual({ provider: 'eastmoney' });
-    expect(testInput('chinawealth', 'unsaved', true)).toEqual({ provider: 'chinawealth' });
-    expect(testInput('banks', 'unsaved', true)).toEqual({ provider: 'banks' });
     expect(testInput('xaus', 'unsaved', true)).toEqual({ provider: 'xaus' });
     expect(testInput('alpha', '', false)).toEqual({ provider: 'alpha' });
     expect(testInput('custom', ' separate ', false)).toEqual({ provider: 'custom', apiKey: 'separate' });

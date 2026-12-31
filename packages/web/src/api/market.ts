@@ -1,5 +1,7 @@
 import type {
   BankPreview,
+  ChinaLookupInput,
+  ChinaLookupResult,
   ChinaWealthPreview,
   FundPreview,
   MarketCapabilities,
@@ -25,6 +27,10 @@ export function saveMarketSettings(input: MarketSettingsInput): Promise<MarketSe
 
 export function testMarketProvider(input: MarketTestInput): Promise<MarketTestResult> {
   return apiRequest('/api/market/test', { method: 'POST', body: input });
+}
+
+export function lookupChinaQuote(input: ChinaLookupInput, signal: AbortSignal): Promise<ChinaLookupResult> {
+  return apiRequest('/api/market/china-lookup', { method: 'POST', body: input, signal });
 }
 
 export function previewFund(symbol: string, exchange: string): Promise<FundPreview> {

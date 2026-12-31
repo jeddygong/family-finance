@@ -2,6 +2,22 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.8.1 — 2026-12-31
+
+### Test market data connections with your own product codes
+
+- Administrators of CNY households can open **Settings → Market Data → Mainland China** and select **Test connection** for an enabled source. The dialog supports English and Simplified Chinese on desktop and mobile.
+- For Tiantian Fund / Eastmoney, select Fund, A-share or ETF and enter a six-digit code to see the latest published NAV or closing price and its date.
+- Choose China Merchants Bank or ICBC and enter the bank's sales code to see product details and the latest published NAV when available. The test contacts only the selected bank. China Merchants Bank requires `MARKET_CMB_AUTH_SN` on the server.
+- For ChinaWealth, enter the registration code and select CNY or USD. The dialog fetches the NAV automatically for a single share class. If several classes are available, choose the one you hold.
+- Each test requests fresh data and counts toward the source's quota. ChinaWealth counts share discovery and NAV retrieval separately. Tests leave holdings and saved valuations unchanged. Gold and global providers keep their sample tests.
+
+**Upgrade** — Back up and verify the database first. Upgrading from v1.8.0 requires no database migration or configuration changes. Keep your existing data volume, key files and provider settings.
+
+**Installation** — The single-container Compose file uses `ghcr.io/jeddygong/family-finance:1.8.1` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.8.1/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.8.1/README.zh-CN.md)
+
 ## v1.8.0 — 2026-12-31
 
 ### Bank product lookups and saved product details
