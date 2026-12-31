@@ -38,6 +38,26 @@ it('sends only the registration first and the exact selected class for the NAV',
   ]);
 });
 
+it('sends the USD quote currency for both lookups and discards results after a currency switch', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(product))
+    .mockResolvedValueOnce(Response.json({ ok: false, error: 'no_data' }));
+  vi.stubGlobal('fetch', fetch);
+  const scope = effectScope();
+  const currency = ref<'CNY' | 'USD'>('USD');
+  const editor = scope.run(() => useChinaWealthLink(ref(code), ref('133064A'), ref(true), currency))!;
+  await editor.lookup();
+  await marketApi.previewChinaWealthNav(code, editor.selected.value, currency.value);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    { prodRegCode: code, currency: 'USD' }, { prodRegCode: code, subShareCode: '133064A', currency: 'USD' },
+  ]);
+  currency.value = 'CNY';
+  expect(editor.selected.value).toBe('');
+  expect(editor.unchanged.value).toBe(false);
+  expect(editor.pending.value).toBe(true);
+  scope.stop();
+});
+
 it('looks up only an explicitly submitted registration and leaves multiple classes unselected', async () => {
   const request = vi.spyOn(marketApi, 'previewChinaWealth').mockResolvedValue(product);
   const editor = form();
@@ -46,7 +66,7 @@ it('looks up only an explicitly submitted registration and leaves multiple class
   editor.registration.value = code;
   expect(request).not.toHaveBeenCalled();
   await editor.lookup();
-  expect(request.mock.calls).toEqual([[code]]);
+  expect(request.mock.calls).toEqual([[code, 'CNY']]);
   expect(editor.product.value?.name).toBe(product.name);
   expect(editor.selected.value).toBe('');
   expect(editor.pending.value).toBe(true);
@@ -122,7 +142,7 @@ it.each(['change', 'close', 'disable'])('ignores a late lookup on %s', async (ac
   editor.scope.stop();
 });
 
-it.each(['en', 'zh-CN'] as const)('only offers NAV actions to a linked CNY bank holding in %s', language => {
+it.each(['en', 'zh-CN'] as const)('offers NAV actions to linked CNY and USD bank holdings in %s', language => {
   setLocale(language);
   const bank = { type: 'bank_wealth', symbol: '133064A', exchange: '', chinaWealthRegCode: code } as const;
   const enabled = { chinaEnabled: false, chinaWealthEnabled: true, globalProvider: 'off', autoSync: false } as const;
@@ -130,13 +150,16 @@ it.each(['en', 'zh-CN'] as const)('only offers NAV actions to a linked CNY bank 
   expect(instrumentHint(bank, 'CNY', enabled, true).text).toBe(t('wealth.readyManual'));
   expect(instrumentHint(bank, 'CNY', { ...enabled, autoSync: true }, true).text).toBe(t('wealth.readyAuto'));
   expect(instrumentHint({ ...bank, chinaWealthRegCode: '' }, 'CNY', enabled, false).suggestUnits).toBe(false);
-  expect(instrumentHint({ ...bank, currency: 'USD' }, 'CNY', enabled, false).suggestUnits).toBe(false);
+  expect(instrumentHint({ ...bank, currency: 'USD' }, 'CNY', enabled, false).suggestUnits).toBe(true);
+  expect(instrumentHint({ ...bank, type: 'usd_wealth', currency: 'USD' }, 'CNY', enabled, true).text).toBe(t('wealth.readyManual'));
   const status: HoldingMarketStatus = {
     mode: 'ready', provider: 'chinawealth', autoSync: false, error: null,
     quoteDate: '2026-12-29', lastAttemptAt: null, lastSuccessAt: null,
   };
   expect(marketLabel(status)).toBe(language === 'en' ? 'ChinaWealth' : '中国理财网');
   expect(marketPresentation(status, 'bank_wealth', '2026-12-30', true))
+    .toMatchObject({ label: t('quotes.waitingNav'), action: 'sync' });
+  expect(marketPresentation(status, 'usd_wealth', '2026-12-30', true))
     .toMatchObject({ label: t('quotes.waitingNav'), action: 'sync' });
   expect(marketPresentation({ ...status, mode: 'missing_units' }, 'bank_wealth', '2026-12-30', true))
     .toMatchObject({ action: 'units' });

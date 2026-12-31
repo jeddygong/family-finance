@@ -3,7 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Info } from 'lucide-vue-next';
 import {
   MESSAGES,
+  isWealthType,
   marketRoute,
+  supportsChinaWealth,
   supportsBuiltInPrices,
   supportsMarketQuotes,
   validInstrumentField,
@@ -59,13 +61,18 @@ watch(() => props.type, (next, previous) => {
   marketDrafts.set(previous, exchange.value);
   exchange.value = marketDrafts.get(next) ?? '';
   // Never send a saved share code to another feed when changing product type.
-  if (previous === 'bank_wealth') {
+  if (isWealthType(previous) && !isWealthType(next)) {
     symbol.value = '';
     salesCode.value = '';
   }
 });
-const bank = computed(() => props.type === 'bank_wealth' && currencyCode.value === 'CNY' && !isForeign.value);
-watch(bank, (eligible) => { if (!eligible) registration.value = ''; });
+const bank = computed(() => supportsChinaWealth(props.type, effectiveCurrency.value, currencyCode.value));
+watch([bank, effectiveCurrency], ([eligible, currency], [, previous]) => {
+  if (!eligible || currency !== previous) {
+    if (registration.value) symbol.value = '';
+    registration.value = '';
+  }
+});
 const wealthEnabled = computed(() => !!(bank.value && !isDemo && !props.settled && source.value?.chinaWealthEnabled));
 const wealth = ref<InstanceType<typeof ChinaWealthFields>>();
 
@@ -100,6 +107,7 @@ const hint = computed(() => {
 const suggestUnits = computed(() => hint.value?.suggestUnits ?? false);
 defineExpose({
   suggestUnits, canPreview, wealthEnabled,
+  rememberBankMapping: computed(() => wealth.value?.rememberBankMapping ?? false),
   wealthName: computed(() => wealth.value?.name),
   quote: computed(() => bank.value ? wealth.value?.quote :
     lookup.value && panel.value?.quote?.symbol === instrument.value.symbol ? panel.value?.quote : undefined),
@@ -109,12 +117,13 @@ defineExpose({
 
 <template>
   <ChinaWealthFields
-    v-if="type === 'bank_wealth'"
+    v-if="isWealthType(type)"
     ref="wealth"
     v-model:sales-code="salesCode"
     v-model:symbol="symbol"
     v-model:registration="registration"
     :institution-id="institutionId"
+    :currency="effectiveCurrency === 'USD' ? 'USD' : 'CNY'"
     :enabled="wealthEnabled"
   />
   <div v-else class="form-grid instrument-fields" :class="{ 'form-grid-2': showExchange }">

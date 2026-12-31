@@ -187,7 +187,7 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
         };
       }
       case '/api/market/capabilities':
-        return { chinaEnabled: false, chinaWealthEnabled: false, globalProvider: 'off', autoSync: false };
+        return { chinaEnabled: false, chinaWealthEnabled: false, goldEnabled: false, globalProvider: 'off', autoSync: false };
       case '/api/holdings':
         return holdingsOverview(today, searchParams.get('memberId'));
       case '/api/holdings/performance':

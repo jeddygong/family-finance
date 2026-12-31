@@ -204,6 +204,7 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 
 export function createHolding(payload: HoldingFundingDraft & {
   salesCode?: string;
+  rememberBankMapping?: boolean;
   currency?: CurrencyCode;
   initialAmountCurrency?: CurrencyCode;
   valuationUsdCnyRate?: string;
@@ -240,6 +241,7 @@ export function updateHolding(
   id: string,
   payload: {
     salesCode?: string;
+    rememberBankMapping?: boolean;
     version: number;
     defaultAccountId?: string | null;
     name?: string;
@@ -248,6 +250,7 @@ export function updateHolding(
     chinaWealthRegCode?: string;
     institutionId?: string;
     type?: HoldingType;
+    currency?: CurrencyCode;
     ownerUserId?: string;
     firstBoughtOn?: string;
     initialQuantity?: string | null;

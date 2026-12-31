@@ -92,6 +92,13 @@
       "when": 1798681392424,
       "tag": "0012_bank_sales_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798685856675,
+      "tag": "0013_gold_quotes",
+      "breakpoints": true
     }
   ]
 }

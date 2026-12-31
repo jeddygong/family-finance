@@ -42,7 +42,7 @@ function due(previous: StatusRow | undefined, now: Date, timezone: string) {
   const slot = `${slotDate}T${MARKET_SYNC_TIME}:00`;
   if (last < slot) return true;
   if (previous.error === 'quota') return elapsed >= 60_000;
-  if (previous.error && ['unavailable', 'no_data', 'conflict'].includes(previous.error)) {
+  if (previous.error && ['unavailable', 'fx_unavailable', 'no_data', 'conflict'].includes(previous.error)) {
     return elapsed >= 60 * 60_000;
   }
   return false;
@@ -61,17 +61,21 @@ function writeStatus(db: DbExecutor, target: Target, result: MarketSyncItem, now
 
 function applyQuotes(
   db: DbExecutor, family: FamilyRow, actor: Actor, target: Target,
-  request: QuoteRequest, quotes: MarketQuote[], now: Date,
+  request: QuoteRequest, quotes: MarketQuote[], now: Date, rateFor?: (date: string) => string | undefined,
 ): MarketSyncItem {
   const { holding, provider, previous } = target;
   const holdingId = holding.id;
   const latest = quotes.at(-1)!;
   if (previous?.quoteDate && latest.date < previous.quoteDate) throw new ProviderError('stale');
-  const history = db.select().from(holdingEvents).where(eq(holdingEvents.holdingId, holdingId)).all();
+  const history = db.select().from(holdingEvents).where(eq(holdingEvents.holdingId, holdingId))
+    .orderBy(holdingEvents.seq).all();
   const activeEvents = history.filter((row) => !row.deletedAt);
   // Deliberately deleted observations are also respected on subsequent refreshes.
   const marks = history.filter((row) => row.type === 'valuation');
-  const protectedDates = new Set(marks.filter((row) => !row.provider || row.deletedAt).map((row) => row.occurredOn));
+  const foreign = request.currency !== family.currency;
+  // A holding reclassified as USD may have existing CNY marks. Keep their original denomination.
+  const protectedDates = new Set(marks.filter((row) => !row.provider || row.deletedAt ||
+    (foreign && !row.usdCnyRate)).map((row) => row.occurredOn));
   const automatic = new Map(marks.filter((row) => row.provider && !row.deletedAt).map((row) => [row.occurredOn, row]));
   const points = replayHoldingEvents(activeEvents, family.currency, holding.currency).points;
   const firstUnits = points.find((point) => point.quantity !== null)?.date;
@@ -84,7 +88,11 @@ function applyQuotes(
       throw new ProviderError('invalid_data');
     }
     const existing = automatic.get(data.date);
-    if (existing) {
+    // A spot refresh after a trade values the new weight. Keep the pre-trade
+    // observation in place and only replace the latest mark for that weight.
+    const weightChanged = data.kind === 'spot' && existing && activeEvents.some(event =>
+      event.occurredOn === data.date && event.seq > existing.seq && event.quantity != null);
+    if (existing && !weightChanged) {
       if (existing.provider === provider && existing.unitPrice === valuation.unitPrice) continue;
       // A corrected symbol or revised close may change an automatic mark. Reprice
       // in its original sequence, with the units held at that point in time.
@@ -93,6 +101,7 @@ function applyQuotes(
       const adjusted = replay.events.find((row) => row.id === existing.id);
       if (!adjusted || replay.errors.length) throw new ProviderError('invalid_data');
       existing.amountCents = adjusted.amountCents;
+      existing.usdAmountCents = adjusted.usdAmountCents ?? null;
       const changed = updateHoldingEventWithOptimisticLock(db, {
         ...existing, expectedVersion: existing.version, provider, updatedAt: now.toISOString(),
       });
@@ -101,9 +110,14 @@ function applyQuotes(
       updated = true;
       continue;
     }
+    const usdCnyRate = rateFor?.(data.date);
+    if (foreign && !usdCnyRate) {
+      if (data.date === latest.date) throw new ProviderError('fx_unavailable');
+      continue;
+    }
     const created = appendHoldingEvent(db, {
       holding, activeEvents, provider, actor, nowIso: now.toISOString(),
-      currency: family.currency, today: request.date, draft: { ...valuation, amount: '' },
+      currency: family.currency, today: request.date, draft: { ...valuation, amount: '', usdCnyRate },
     });
     activeEvents.push(created);
     updated = true;
@@ -151,7 +165,8 @@ export class MarketSync {
     const family = findPrimaryFamily(db);
     if (!family) return;
     const config = this.settings.active(family.id);
-    if (!config.autoSync || (!config.chinaEnabled && !config.chinaWealthEnabled && config.globalProvider === 'off')) return;
+    if (!config.autoSync || (!config.chinaEnabled && !config.chinaWealthEnabled &&
+        !config.goldEnabled && config.globalProvider === 'off')) return;
     const admin = listFamilyUsers(db, family.id).find((u) => u.role === 'admin' && u.status === 'active');
     if (admin) await this.sync(family, admin, { automatic: true });
   }
@@ -219,7 +234,7 @@ export class MarketSync {
 
   private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, explicitRetry: boolean) {
     const { holding, provider, previous } = group[0]!;
-    const request = { ...holdingQuoteIdentity(provider, holding), currency: family.currency, date: today };
+    const request = { ...holdingQuoteIdentity(provider, holding), date: today };
     const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
     const current = (db: DbExecutor, target: Target) => {
       const row = findFamilyHolding(db, family.id, target.holding.id);
@@ -228,6 +243,7 @@ export class MarketSync {
         user?.status === 'active' && editable(user, row);
     };
     let data: Awaited<ReturnType<QuoteClient['get']>> | undefined;
+    let rateFor: ((date: string) => string | undefined) | undefined;
     let failure: MarketSyncItem['error'];
     try {
       if (group.some((target) => current(this.client.db, target))) {
@@ -235,6 +251,9 @@ export class MarketSync {
         // again. Keep the shared request budget and in-flight deduplication.
         const retry = explicitRetry && !!(previous?.error || (previous?.quoteDate && previous.quoteDate < today));
         data = await this.quotes.get(family, config, provider, request, this.clock(), retry);
+        if (provider === 'chinawealth' && request.currency === 'USD' && family.currency === 'CNY') {
+          rateFor = await this.quotes.usdCnyHistory(this.clock());
+        }
       }
     } catch (e) {
       failure = e instanceof ProviderError ? e.code : 'unavailable';
@@ -249,7 +268,7 @@ export class MarketSync {
           // and status together only if ownership, settings and version still match.
           return this.client.transactionImmediate((tx) => {
             if (!current(tx, target)) return conflict(id);
-            const result = applyQuotes(tx, family, actor, target, request, data.quotes, now);
+            const result = applyQuotes(tx, family, actor, target, request, data.quotes, now, rateFor);
             writeStatus(tx, target, result, now);
             return { ...result, cached: data.cached };
           });

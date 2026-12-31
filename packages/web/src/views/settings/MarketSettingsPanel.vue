@@ -16,6 +16,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useUiStore } from '../../stores/ui';
 import { useMarketSync } from '../holdings/useMarketSync';
 import ChinaMarketSettings from './ChinaMarketSettings.vue';
+import GoldMarketSettings from './GoldMarketSettings.vue';
 import MarketConnection from './MarketConnection.vue';
 import MarketSyncSettings from './MarketSyncSettings.vue';
 import {
@@ -23,13 +24,15 @@ import {
   type ChinaToggle,
 } from './marketSettings';
 
+type Toggle = 'autoSync' | 'goldEnabled' | ChinaToggle;
+
 const { t } = useI18n();
 const auth = useAuthStore();
 const ui = useUiStore();
 const route = useRoute();
 const saved = ref<MarketSettings>();
 const loading = ref(false);
-const saving = ref<'autoSync' | ChinaToggle | 'global' | 'remove'>();
+const saving = ref<Toggle | 'global' | 'remove'>();
 const testing = ref<MarketProviderId>();
 const { syncing, refreshPortfolio } = useMarketSync(refreshActivity);
 const busy = computed(() => loading.value || !!saving.value || !!testing.value || !!syncing.value);
@@ -124,6 +127,7 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
       resetInput();
     }
     if (action === 'chinaEnabled' || action === 'chinaWealthEnabled') delete results.value[chinaSources[action]];
+    if (action === 'goldEnabled') delete results.value.xaus;
     ui.showToast(t('market.saved'), 'success');
   } catch (error) {
     saveError.value = errorLabel(error);
@@ -132,9 +136,10 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
   }
 }
 
-function toggle(field: 'autoSync' | ChinaToggle) {
+function toggle(field: Toggle) {
   if (!saved.value) return;
-  if (field !== 'autoSync' && !canToggleChinaSource(saved.value, field, chinaSupported.value)) return;
+  if ((field === 'chinaEnabled' || field === 'chinaWealthEnabled') &&
+      !canToggleChinaSource(saved.value, field, chinaSupported.value)) return;
   void save(field, settingsChange(saved.value, { [field]: !saved.value[field] }));
 }
 
@@ -176,6 +181,7 @@ function syncNow() {
 
 async function test(target: MarketProviderId) {
   if (busy.value || !saved.value) return;
+  if (target === 'xaus' && !saved.value.goldEnabled) return;
   if (target === 'eastmoney' || target === 'chinawealth') {
     if (!chinaSupported.value || !hasChinaSource(saved.value, target)) return;
   }
@@ -293,6 +299,16 @@ async function test(target: MarketProviderId) {
           </div>
         </section>
       </div>
+      <GoldMarketSettings
+        :enabled="saved.goldEnabled"
+        :quota="saved.quotas.xaus"
+        :busy="busy"
+        :saving="saving === 'goldEnabled'"
+        :testing="testing === 'xaus'"
+        :result="results.xaus"
+        @toggle="toggle('goldEnabled')"
+        @test="test('xaus')"
+      />
       <MarketSyncSettings
         :saved="saved"
         :timezone="auth.family?.timezone"

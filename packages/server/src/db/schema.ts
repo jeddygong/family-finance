@@ -346,6 +346,7 @@ export const marketSettings = sqliteTable('market_settings', {
   version: integer('version').notNull(),
   chinaEnabled: integer('china_enabled', { mode: 'boolean' }).notNull(),
   chinaWealthEnabled: integer('china_wealth_enabled', { mode: 'boolean' }).notNull().default(false),
+  goldEnabled: integer('gold_enabled', { mode: 'boolean' }).notNull().default(false),
   globalProvider: text('global_provider').$type<GlobalProvider>().notNull(),
   autoSync: integer('auto_sync', { mode: 'boolean' }).notNull(),
   credentials: text('credentials', { mode: 'json' })

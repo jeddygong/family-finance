@@ -141,6 +141,7 @@ describe('database layer & schema constraints', () => {
 
   const releases = [
     '1.0', '1.1', '1.2', '1.3', '1.4', '1.5.0', '1.5.1', '1.5.2-bank-preview', '1.5.2-gold-preview', '1.5.4', '1.5.5', '1.6.0',
+    '1.7.0',
   ];
   it.each(releases)('upgrades a v%s file without losing financial records or user preferences', (version) => {
     const migration = releases.indexOf(version);
@@ -261,6 +262,9 @@ describe('database layer & schema constraints', () => {
         legacy.sqlite.exec("UPDATE holdings SET type='bank_wealth',currency='CNY',china_wealth_reg_code='Z7001626000529',symbol='133064A' WHERE id='b'");
         legacy.sqlite.exec('UPDATE market_settings SET china_wealth_enabled=1');
       }
+      if (migration >= 12) {
+        legacy.sqlite.exec("UPDATE holdings SET sales_code='BANK-123' WHERE id='b'");
+      }
       before = records(legacy);
     } finally {
       legacy.close();
@@ -279,7 +283,7 @@ describe('database layer & schema constraints', () => {
           usd_amount_cents: null, usd_fee_cents: null, usd_cny_rate: null, ...row,
         })),
         market: before.market && {
-          ...before.market, settings: { china_wealth_enabled: 0, ...before.market.settings },
+          ...before.market, settings: { china_wealth_enabled: 0, gold_enabled: 0, ...before.market.settings },
         },
         transactions: before.transactions.map((row) => ({ account_id: null, ...row })),
       });
@@ -292,7 +296,7 @@ describe('database layer & schema constraints', () => {
       );
       if (migration >= 3) {
         expect(upgraded.db.select().from(marketSettings).get()).toMatchObject({
-          globalProvider: 'yahoo', autoSync: true, version: 4, chinaWealthEnabled: migration >= 11,
+          globalProvider: 'yahoo', autoSync: true, version: 4, chinaWealthEnabled: migration >= 11, goldEnabled: false,
         });
       }
       expect(upgraded.db.select().from(families).get()?.currency).toBe(migration >= 1 ? 'USD' : 'CNY');

@@ -12,10 +12,12 @@ import {
   dailyGainPlan,
   decimalUnits,
   getBackdatedBeforeValuationHint,
+  holdingEventCurrency,
   holdingTypeSchema,
   institutionNameSchema,
   isChinaWealthLink,
   isIsoDate,
+  isWealthType,
   normalizeAmountText,
   replayHoldingEvents,
   resolveHoldingCurrency,
@@ -106,6 +108,7 @@ const createHoldingSchema = zod.object({
   exchange: exchangeSchema.default(''),
   chinaWealthRegCode: registrationSchema.default(''),
   salesCode: salesCodeSchema.default(''),
+  rememberBankMapping: zod.boolean().optional(),
   institutionId: zod.string().trim().optional().default(''),
   type: holdingTypeSchema.optional().default('demand'),
   ownerUserId: zod.string().trim().optional(),
@@ -137,6 +140,7 @@ const updateHoldingSchema = zod.object({
   exchange: exchangeSchema.optional(),
   chinaWealthRegCode: registrationSchema.optional(),
   salesCode: salesCodeSchema.optional(),
+  rememberBankMapping: zod.boolean().optional(),
   institutionId: zod.string().trim().optional(),
   type: holdingTypeSchema.optional(),
   ownerUserId: zod.string().trim().optional(),
@@ -763,7 +767,7 @@ export function createHolding(
     throwIfFieldErrors(errors);
     const holdingCurrency = resolveHoldingCurrency({ type: draft.type, currency: draft.currency }, family.currency);
     validateBankLink(draft.chinaWealthRegCode, draft.symbol, draft.type, holdingCurrency, family);
-    if (draft.salesCode && draft.type !== 'bank_wealth') throw new ValidationError(MESSAGES.invalidSymbol);
+    if (draft.salesCode && !isWealthType(draft.type)) throw new ValidationError(MESSAGES.invalidSymbol);
     const initialAmountCurrency = draft.initialAmountCurrency ?? holdingCurrency;
 
     const funding = resolveFunding('buy_initial', parsed);
@@ -842,7 +846,8 @@ export function createHolding(
       );
     }
 
-    rememberBankMapping(tx, createdHolding);
+    // v1.7.0 clients omit this flag and confirm new mappings before submission.
+    if (parsed.rememberBankMapping !== false) rememberBankMapping(tx, createdHolding);
     holdingsRepo.upsertLastInstitutionPreference(tx, authContext.user.id, draft.institutionId);
 
     const summary = computeHoldingSummary(createdHolding, createdEvents, today, family.currency);
@@ -892,22 +897,32 @@ export function updateHolding(
     const nextName = (parsed.name !== undefined ? parsed.name : existing.name).trim();
     const nextInstitutionId = parsed.institutionId ?? existing.institutionId;
     const nextType = parsed.type ?? existing.type;
-    const nextSymbol = parsed.symbol ?? existing.symbol;
-    // Preserve links on partial edits. Never carry a link to an instrument
-    // changed by an older client that cannot confirm the new share class.
+    const nextCurrency = parsed.currency ?? existing.currency;
+    // Only a deliberate move from ledger currency to a USD product can change
+    // future entry currency. Historical postings retain their original amounts.
+    const switchToUsd = nextType === 'usd_wealth' && parsed.currency === 'USD' &&
+      existing.currency === family.currency && family.currency !== 'USD';
+    if (nextType === 'usd_wealth' && family.currency === 'USD') {
+      throw new ValidationError(MESSAGES.usdCnyOnly);
+    }
+    if ((nextCurrency !== existing.currency && !switchToUsd) ||
+      (nextType === 'usd_wealth' && nextCurrency !== 'USD')) {
+      throw new ValidationError(MESSAGES.usdTypeLocked);
+    }
+    // A USD bank product may be relabelled without changing the instrument.
+    // Never infer a share class across quote currencies or unrelated types.
+    const sameInstrument = nextCurrency === existing.currency &&
+      (nextType === existing.type || (isWealthType(nextType) && isWealthType(existing.type)));
+    const resetShare = !sameInstrument && (existing.chinaWealthRegCode || parsed.chinaWealthRegCode);
+    const nextSymbol = parsed.symbol ?? (resetShare ? '' : existing.symbol);
     const nextRegCode = parsed.chinaWealthRegCode ??
-      (nextType === existing.type && nextSymbol === existing.symbol ? existing.chinaWealthRegCode : '');
-    const sameProduct = nextType === existing.type && nextInstitutionId === existing.institutionId &&
+      (sameInstrument && nextSymbol === existing.symbol ? existing.chinaWealthRegCode : '');
+    const sameProduct = sameInstrument && nextInstitutionId === existing.institutionId &&
       nextSymbol === existing.symbol && nextRegCode === existing.chinaWealthRegCode;
-    const nextSalesCode = parsed.salesCode ?? (sameProduct ? existing.salesCode : '');
-    if (nextSalesCode && nextType !== 'bank_wealth') throw new ValidationError(MESSAGES.invalidSymbol);
-    validateBankLink(nextRegCode, nextSymbol, nextType, existing.currency, family);
-    if (parsed.currency !== undefined && parsed.currency !== existing.currency) {
-      throw new ValidationError(MESSAGES.usdTypeLocked);
-    }
-    if ((nextType === 'usd_wealth') !== (existing.type === 'usd_wealth')) {
-      throw new ValidationError(MESSAGES.usdTypeLocked);
-    }
+    const keepSalesCode = sameProduct || (switchToUsd && nextInstitutionId === existing.institutionId);
+    const nextSalesCode = parsed.salesCode ?? (keepSalesCode ? existing.salesCode : '');
+    if (nextSalesCode && !isWealthType(nextType)) throw new ValidationError(MESSAGES.invalidSymbol);
+    validateBankLink(nextRegCode, nextSymbol, nextType, nextCurrency, family);
     const nextOwnerUserId = parsed.ownerUserId ?? existing.ownerUserId;
     const nextFirstBoughtOn = parsed.firstBoughtOn !== undefined ? parsed.firstBoughtOn : existing.firstBoughtOn;
     const rawMaturity =
@@ -1006,7 +1021,7 @@ export function updateHolding(
     if (editsById.size > 0) {
       throwIfFieldErrors(
         validateResultingEventSequence(
-          { type: nextType, currency: existing.currency, firstBoughtOn: nextFirstBoughtOn, maturityOn: nextMaturityOn },
+          { type: nextType, currency: nextCurrency, firstBoughtOn: nextFirstBoughtOn, maturityOn: nextMaturityOn },
           candidateEvents,
           today,
           MESSAGES.holdingMutationNegativeMarket,
@@ -1045,7 +1060,7 @@ export function updateHolding(
         tx,
         candidateEvents,
         family.currency,
-        existing.currency,
+        nextCurrency,
         nowIso,
         new Set(editsById.keys()),
       );
@@ -1080,6 +1095,7 @@ export function updateHolding(
       salesCode: nextSalesCode,
       institutionId: nextInstitutionId,
       type: nextType,
+      currency: nextCurrency,
       ownerUserId: nextOwnerUserId,
       defaultAccountId,
       firstBoughtOn: nextFirstBoughtOn,
@@ -1093,7 +1109,10 @@ export function updateHolding(
       throw new ConflictError(MESSAGES.versionConflict);
     }
 
-    if (!sameProduct || nextSalesCode !== existing.salesCode) rememberBankMapping(tx, updated);
+    // An explicit opt-in can share an unchanged holding. Legacy edits only
+    // remember changed combinations so a note edit cannot restore a deleted link.
+    const mappingChanged = !sameProduct || nextSalesCode !== existing.salesCode;
+    if (parsed.rememberBankMapping ?? mappingChanged) rememberBankMapping(tx, updated);
     const latestEvents = holdingsRepo.listActiveHoldingEvents(tx, updated.id);
     const summary = computeHoldingSummary(updated, latestEvents, today, family.currency);
 
@@ -1326,6 +1345,7 @@ export function setDailyGain(
     const latest = sortHoldingEventsNewestFirst(activeEvents)[0];
     // Only replace a trailing manual total. Preserve price, quantity and provider history.
     if (latest?.type === 'valuation' && latest.occurredOn === today && !latest.provider &&
+        holdingEventCurrency(latest, currency, holdingCurrency) === holdingCurrency &&
         !latest.unitPrice && !latest.quantity) {
       const updated = holdingsRepo.updateHoldingEventWithOptimisticLock(tx, {
         id: latest.id, holdingId, expectedVersion: latest.version, occurredOn: today,
@@ -1504,18 +1524,11 @@ export function updateHoldingEvent(
     const quantity = parsed.quantity !== undefined
       ? parsed.quantity
       : useTotal ? null : target.quantity;
-    const isForeign = holding.currency !== family.currency;
-    const baseCurrencyInitial =
-      isForeign &&
-      target.type === 'buy_initial' &&
-      target.usdAmountCents == null &&
-      target.usdCnyRate == null &&
-      parsed.usdCnyRate === undefined;
-    const entryCurrency = isForeign && !baseCurrencyInitial ? holding.currency : family.currency;
+    const entryCurrency = holdingEventCurrency(target, family.currency, holding.currency);
     const nextAmount = parsed.amount ??
       (unitPrice || target.unitPrice ? '' : centsToDecimalString(target.usdAmountCents ?? target.amountCents, entryCurrency));
     const nextFee = parsed.fee ?? centsToDecimalString(target.usdFeeCents ?? target.feeCents, entryCurrency);
-    const usdCnyRate = baseCurrencyInitial ? undefined : (parsed.usdCnyRate ?? target.usdCnyRate ?? undefined);
+    const usdCnyRate = parsed.usdCnyRate ?? target.usdCnyRate ?? undefined;
 
     const errors = validateEditHoldingEvent({
       holding,

@@ -91,7 +91,7 @@ const { t } = useI18n();
   }
 
   .shell-container {
-    max-width: 1200px;
+    max-width: 1400px;
   }
 
   .shell-tabbar {

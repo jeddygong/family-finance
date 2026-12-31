@@ -44,6 +44,43 @@ describe('bank sales codes', () => {
     expect(await lookup()).toHaveLength(2);
   });
 
+  it('saves a sales code on a linked holding without sharing it, then lets the same codes be shared once', async () => {
+    const { admin, draft, lookup } = await setup();
+    const original = await admin.post(holdings, { ...draft, salesCode: '' });
+    expect(original.statusCode).toBe(201);
+    const url = holdings + '/' + draft.id;
+    const saved = await admin.patch(url, {
+      version: original.json().holding.version, salesCode: link.salesCode, rememberBankMapping: false,
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await admin.get(url)).json().holding).toMatchObject(link);
+    expect(await lookup()).toEqual([]);
+
+    const share = (version: number) => admin.patch(url, { version, rememberBankMapping: true });
+    const shared = await share(saved.json().holding.version);
+    expect(shared.statusCode).toBe(200);
+    expect(await lookup()).toMatchObject([link]);
+    expect((await share(shared.json().holding.version)).statusCode).toBe(200);
+    expect(await lookup()).toHaveLength(1);
+  });
+
+  it('respects the sharing choice on creation and leaves existing mappings alone on later edits', async () => {
+    const { admin, draft, lookup } = await setup();
+    const first = await admin.post(holdings, { ...draft, rememberBankMapping: false });
+    expect(first.statusCode).toBe(201);
+    expect(first.json().holding).toMatchObject(link);
+    expect(await lookup()).toEqual([]);
+    const second = await admin.post(holdings, { ...draft, id: randomUUID(), rememberBankMapping: true });
+    expect(second.statusCode).toBe(201);
+    const mappings = await lookup();
+    expect(mappings).toMatchObject([link]);
+    const changed = await admin.patch(holdings + '/' + draft.id, {
+      version: first.json().holding.version, ...link, symbol: '26G2085F', rememberBankMapping: false,
+    });
+    expect(changed.json().holding).toMatchObject({ ...link, symbol: '26G2085F' });
+    expect(await lookup()).toEqual(mappings);
+  });
+
   it('respects manual and legacy codes, records an explicit edit and preserves partial updates', async () => {
     const { admin, draft, lookup } = await setup();
     const invalid = { ...draft, salesCode: 'bad code' };
@@ -83,6 +120,10 @@ describe('bank sales codes', () => {
     expect((await member.delete(path + '/' + items[0].id)).statusCode).toBe(403);
     expect((await admin.delete(path + '/' + items[0].id)).statusCode).toBe(200);
     expect(await lookup()).toEqual([]);
-    expect((await admin.get(holdings + '/' + draft.id)).json().holding).toMatchObject(link);
+    const url = holdings + '/' + draft.id;
+    const { holding } = (await admin.get(url)).json();
+    expect(holding).toMatchObject(link);
+    expect((await admin.patch(url, { version: holding.version, note: 'Legacy edit' })).statusCode).toBe(200);
+    expect(await lookup()).toEqual([]);
   });
 });

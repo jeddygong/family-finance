@@ -151,7 +151,28 @@ const east = { chinaEnabled: true, globalProvider: 'off', autoSync: false } as c
 const bank = { type: 'bank_wealth', symbol: '133064A', exchange: '' } as const;
 const etf = { type: 'etf', symbol: '510300', exchange: 'SH' } as const;
 
-it('keeps gold manual for built-in feeds and explains per-gram pricing on custom feeds', () => {
+it.each(['en', 'zh-CN'] as const)('explains gold quotes and missing weight without requiring a product code in %s', locale => {
+  setLocale(locale);
+  const gold = { type: 'gold', symbol: '', exchange: '' } as const;
+  const enabled = { ...east, chinaEnabled: false, goldEnabled: true };
+  expect(instrumentHint(gold, 'CNY', enabled, false))
+    .toEqual({ text: t('gold.spotWeight', { currency: 'CNY' }), suggestUnits: true });
+  expect(instrumentHint(gold, 'USD', enabled, true).text).toBe(t('gold.spotManual', { currency: 'USD' }));
+  expect(instrumentHint(gold, 'USD', { ...enabled, autoSync: true }, true).text)
+    .toBe(t('gold.spotAuto', { currency: 'USD' }));
+  const custom = { ...enabled, globalProvider: 'custom' } as const;
+  expect(instrumentHint({ ...gold, symbol: 'CUSTOM-G' }, 'CNY', custom, true).text).toContain(t('gold.codePriority'));
+  expect(instrumentHint(gold, 'CNY', null, false).text).toBe(t('gold.sourceUnknown'));
+  const status: HoldingMarketStatus = {
+    mode: 'missing_units', provider: 'xaus', autoSync: false, error: null,
+    quoteDate: null, lastAttemptAt: null, lastSuccessAt: null,
+  };
+  expect(marketLabel(status, 'gold')).toBe(t('quotes.missingWeight'));
+  expect(marketPresentation(status, 'gold', '2026-01-10', false)).toMatchObject({ action: 'units', button: t('quotes.fillWeight') });
+  expect(marketPresentation({ ...status, mode: 'ready' }, 'gold', '2026-01-10', false)).toMatchObject({ action: 'sync' });
+});
+
+it('keeps gold manual with the switch off and explains per-gram pricing on custom feeds', () => {
   const gold = { type: 'gold', symbol: 'GOLD-G', exchange: '' } as const;
   const custom = { ...east, globalProvider: 'custom' } as const;
   expect(instrumentHint(gold, 'USD', { ...east, globalProvider: 'yahoo' }, false))

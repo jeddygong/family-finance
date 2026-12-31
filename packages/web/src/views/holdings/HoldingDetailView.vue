@@ -8,8 +8,10 @@ import {
   MESSAGES,
   computeHoldingReturns,
   formatISODate,
+  holdingEventCurrency,
   investmentCashDelta,
   isIsoDate,
+  isWealthType,
   replayHoldingEvents,
   resolveHoldingCurrency,
   validateResultingEventSequence,
@@ -86,6 +88,10 @@ const holdingCurrency = computed<CurrencyCode>(() =>
   holding.value ? resolveHoldingCurrency(holding.value, currencyCode.value) : currencyCode.value,
 );
 const isForeign = computed(() => holdingCurrency.value !== currencyCode.value);
+const lastPriceCurrency = computed(() => {
+  const latest = events.value.find(event => event.type === 'valuation');
+  return latest?.unitPrice ? holdingEventCurrency(latest, currencyCode.value, holdingCurrency.value) : holdingCurrency.value;
+});
 const hasLinkedAccounts = computed(() => events.value.some(event => event.accountId));
 const ownerLocked = computed(() => hasLinkedAccounts.value || (
   !!holding.value?.defaultAccountId && !auth.isAdmin && auth.user?.id !== holding.value.ownerUserId
@@ -167,6 +173,8 @@ const infoForm = reactive({
   note: '',
 });
 
+const switchingToUsd = computed(() => infoForm.type === 'usd_wealth' && !isForeign.value && currencyCode.value !== 'USD');
+const editCurrency = computed(() => switchingToUsd.value ? 'USD' : holdingCurrency.value);
 const buyInitialEvent = computed(() => events.value.find((event) => event.type === 'buy_initial') ?? null);
 const anchorValuationEvent = computed(() =>
   events.value.find((event) => event.type === 'valuation' && event.quantity != null) ?? null,
@@ -253,7 +261,7 @@ const infoCandidateEvents = computed(() => {
 });
 
 const projectedReplay = computed(() =>
-  replayHoldingEvents(infoCandidateEvents.value, currencyCode.value, holdingCurrency.value),
+  replayHoldingEvents(infoCandidateEvents.value, currencyCode.value, editCurrency.value),
 );
 const projectedQuantity = computed(() =>
   projectedReplay.value.errors.length === 0 ? projectedReplay.value.quantity : null,
@@ -469,7 +477,7 @@ async function handleSaveInfo() {
 
   if (firstBoughtChanged || initialQtyChanged || eventEdits.length > 0) {
     const seqErrors = validateResultingEventSequence(
-      { type: infoForm.type, currency: holding.value.currency, firstBoughtOn, maturityOn },
+      { type: infoForm.type, currency: editCurrency.value, firstBoughtOn, maturityOn },
       infoCandidateEvents.value,
       auth.today,
       MESSAGES.holdingMutationNegativeMarket,
@@ -488,7 +496,9 @@ async function handleSaveInfo() {
     await updateHolding(holding.value.id, {
       version: holding.value.version,
       name: infoForm.name.trim(),
-      salesCode: infoForm.type === 'bank_wealth' ? infoForm.salesCode.trim().toUpperCase() : undefined,
+      salesCode: isWealthType(infoForm.type) ? infoForm.salesCode.trim().toUpperCase() : undefined,
+      rememberBankMapping: isWealthType(infoForm.type) ? instrument.value?.rememberBankMapping ?? false : undefined,
+      currency: switchingToUsd.value ? 'USD' : undefined,
       symbol: infoForm.symbol.trim(),
       exchange: infoForm.exchange.trim(),
       chinaWealthRegCode: infoForm.chinaWealthRegCode,
@@ -566,7 +576,7 @@ onMounted(() => {
         <div v-if="holding">
           <p class="eyebrow">
             {{ institutionLabel(holding.institutionName) }} · {{ holdingTypeLabel(holding.type) }}
-            <span v-if="holding.type !== 'bank_wealth' && (holding.symbol || holding.exchange)" class="mono">
+            <span v-if="!isWealthType(holding.type) && (holding.symbol || holding.exchange)" class="mono">
               · {{ [holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
             </span>
             <span v-else-if="holding.exchange && !holding.chinaWealthRegCode" class="mono"> · {{ holding.exchange }}</span>
@@ -596,7 +606,7 @@ onMounted(() => {
               }}
             </el-tag>
           </div>
-          <div v-if="holding.type === 'bank_wealth'" class="row-wrap bank-codes field-hint">
+          <div v-if="isWealthType(holding.type)" class="row-wrap bank-codes field-hint">
             <span v-if="holding.salesCode">{{ t('bankSales.code') }} <b class="mono">{{ holding.salesCode }}</b></span>
             <span v-if="holding.chinaWealthRegCode">
               {{ t('bankSales.registration') }} <b class="mono">{{ holding.chinaWealthRegCode }}</b>
@@ -745,7 +755,7 @@ onMounted(() => {
             <dd class="mono">{{ summary.quantity ?? '—' }}</dd>
           </div>
           <div v-if="!isForeign || summary.quantity != null || summary.lastUnitPrice != null">
-            <dt>{{ unitLabel(holding.type, 'unitPrice', holdingCurrency) }}</dt>
+            <dt>{{ unitLabel(holding.type, 'unitPrice', lastPriceCurrency) }}</dt>
             <dd class="mono">{{ summary.lastUnitPrice ?? '—' }}</dd>
           </div>
           <div>
@@ -860,7 +870,7 @@ onMounted(() => {
                   </span>
                   <span v-if="event.unitPrice != null" class="field-hint">
                     {{ unitLabel(holding.type, 'price') }}
-                    <strong class="mono">{{ isForeign ? `${event.unitPrice} ${holdingCurrency}` : event.unitPrice }}</strong>
+                    <strong class="mono">{{ isForeign ? `${event.unitPrice} ${holdingEventCurrency(event, currencyCode, holdingCurrency)}` : event.unitPrice }}</strong>
                   </span>
                   <span v-if="event.usdAmountCents == null && event.quantity == null && event.unitPrice == null">—</span>
                 </td>
@@ -964,7 +974,7 @@ onMounted(() => {
           </el-form-item>
 
           <div class="form-grid form-grid-2">
-            <el-form-item :label="t(infoForm.type === 'bank_wealth' ? 'mapping.bank' : 'holdingCreate.instLabel')" required>
+            <el-form-item :label="t(isWealthType(infoForm.type) ? 'mapping.bank' : 'holdingCreate.instLabel')" required>
               <el-select v-model="infoForm.institutionId" style="width: 100%">
                 <el-option
                   v-for="inst in dict.institutions"
@@ -976,7 +986,7 @@ onMounted(() => {
             </el-form-item>
 
             <el-form-item :label="t('holdingCreate.typeLabel')" required>
-              <HoldingTypeSelect v-model="infoForm.type" editing />
+              <HoldingTypeSelect v-model="infoForm.type" :saved-currency="holdingCurrency" />
             </el-form-item>
           </div>
 
@@ -987,10 +997,10 @@ onMounted(() => {
           >
             {{ t('gold.changeType') }}
           </p>
-          <div v-if="holding && isForeign" class="row-wrap edit-currency-note">
+          <div v-if="holding && (isForeign || switchingToUsd)" class="row-wrap edit-currency-note" role="status">
             <span class="field-hint">{{ t('usd.currencyLabel') }}</span>
-            <el-tag size="small" type="success" effect="plain" round class="mono">{{ holdingCurrency }}</el-tag>
-            <span class="field-hint">{{ localizeMessage(MESSAGES.usdTypeLocked) }}</span>
+            <el-tag size="small" type="success" effect="plain" round class="mono">{{ editCurrency }}</el-tag>
+            <span class="field-hint">{{ switchingToUsd ? t('usd.switchCurrency', { base: currencyCode }) : localizeMessage(MESSAGES.usdTypeLocked) }}</span>
           </div>
           <HoldingInstrumentFields
             ref="instrument"
@@ -1000,7 +1010,7 @@ onMounted(() => {
             v-model:registration="infoForm.chinaWealthRegCode"
             :institution-id="infoForm.institutionId"
             :type="infoForm.type"
-            :currency="holding?.currency"
+            :currency="editCurrency"
             :has-units="hasProjectedUnits"
             :settled="summary?.status === 'settled'"
           />
@@ -1186,7 +1196,7 @@ onMounted(() => {
         <div class="row-wrap justify-end">
           <el-button @click="infoModalOpen = false">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" :loading="infoSubmitting" :disabled="instrument?.pending" @click="handleSaveInfo">
-            {{ t('common.save') }}
+            {{ t(switchingToUsd ? 'usd.switchSave' : 'common.save') }}
           </el-button>
         </div>
       </template>

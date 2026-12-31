@@ -132,6 +132,7 @@ onMounted(load);
       <template v-else-if="basis && detail">
         <el-alert v-if="basis.closed || !detail.holding.canEdit" type="info" :closable="false" :title="t('positions.unavailable')" />
         <el-alert v-else-if="basis.firstDay" type="info" :closable="false" :title="t('positions.firstDay')" />
+        <el-alert v-else-if="basis.missingForeignCash" type="info" :closable="false" :title="t('usd.mixedFlows')" />
         <el-form v-else label-position="top" @submit.prevent="save">
           <div v-if="basis.hasClose" class="row-between reference">
             <span>{{ t('positions.previous', { date: basis.yesterday }) }}</span>
@@ -170,7 +171,7 @@ onMounted(load);
     <template #footer>
       <el-button :disabled="saving" @click="emit('close')">{{ t('common.cancel') }}</el-button>
       <el-button v-if="conflict || (!detail && error)" type="primary" @click="load">{{ t('positions.reload') }}</el-button>
-      <el-button v-else-if="basis?.firstDay && detail?.holding.canEdit && !basis.closed" type="primary" @click="emit('value')">
+      <el-button v-else-if="(basis?.firstDay || basis?.missingForeignCash) && detail?.holding.canEdit && !basis.closed" type="primary" @click="emit('value')">
         {{ t('positions.valuation') }}
       </el-button>
       <el-button v-else type="primary" :disabled="!detail?.holding.canEdit || preview?.marketCents == null" :loading="saving" @click="save">

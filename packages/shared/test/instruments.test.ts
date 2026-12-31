@@ -6,14 +6,34 @@ const custom = { ...east, globalProvider: 'custom' } as const;
 const us = { chinaEnabled: false, globalProvider: 'alpha' } as const;
 
 describe('price source selection', () => {
-  it('requires an explicit CNY bank link and never falls through to a global provider', () => {
+  it('routes gold by explicit opt-in, keeping coded custom feeds and other products independent', () => {
+    const gold = { type: 'gold', symbol: '', exchange: '' } as const;
+    const coded = { ...gold, symbol: '000001' };
+    const enabled = { chinaEnabled: false, globalProvider: 'off', goldEnabled: true } as const;
+    expect(marketRoute(enabled, gold, 'CNY')).toEqual({ mode: 'ready', provider: 'xaus' });
+    expect(marketRoute({ ...enabled, globalProvider: 'yahoo' }, coded, 'USD').provider).toBe('xaus');
+    expect(marketRoute({ ...custom, goldEnabled: true }, gold, 'EUR').provider).toBe('xaus');
+    expect(marketRoute({ ...custom, goldEnabled: true }, coded, 'CNY').provider).toBe('custom');
+    expect(marketRoute({ ...enabled, goldEnabled: false }, gold, 'CNY').provider).toBeNull();
+    expect(marketRoute(enabled, { ...gold, currency: 'USD' }, 'CNY').provider).toBeNull();
+    expect(marketRoute(enabled, { ...coded, type: 'etf' }, 'CNY').provider).toBeNull();
+  });
+
+  it('requires an explicit CNY or USD bank link in a CNY household and never falls through to a global provider', () => {
     const config = { ...custom, chinaEnabled: false, chinaWealthEnabled: true };
     const linked = { type: 'bank_wealth', symbol: '133064A', chinaWealthRegCode: 'Z7001626000529', exchange: '' } as const;
     expect(marketRoute(config, linked, 'CNY')).toEqual({ mode: 'ready', provider: 'chinawealth' });
     expect(marketRoute(custom, linked, 'CNY')).toEqual({ mode: 'off', provider: null });
     expect(marketRoute(config, linked, 'USD').mode).toBe('manual');
+    for (const type of ['usd_wealth', 'bank_wealth'] as const) {
+      const usd = { ...linked, type, currency: 'USD' } as const;
+      expect(marketRoute(config, usd, 'CNY')).toEqual({ mode: 'ready', provider: 'chinawealth' });
+      expect(marketRoute(custom, usd, 'CNY').mode).toBe('off');
+      expect(marketRoute(config, usd, 'EUR').mode).toBe('manual');
+      expect(marketRoute(config, { ...usd, chinaWealthRegCode: '' }, 'CNY').mode).toBe('manual');
+    }
     for (const change of [{ chinaWealthRegCode: '' }, { chinaWealthRegCode: '133064A' },
-      { symbol: '' }, { symbol: '133064A?' }, { currency: 'USD' }, { type: 'usd_wealth' }] as const) {
+      { symbol: '' }, { symbol: '133064A?' }, { currency: 'EUR' }, { type: 'usd_wealth', currency: 'CNY' }] as const) {
       expect(marketRoute(config, { ...linked, ...change }, 'CNY')).toEqual({ mode: 'manual', provider: null });
     }
   });

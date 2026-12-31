@@ -22,11 +22,15 @@ pnpm --filter @family-finance/market test:watch  # Rerun tests while editing ada
 
 Tests use local fixtures. Keep provider requests independent of holdings, balances, account names and user data.
 
+### Gold
+
+The [XAUS adapter](./src/providers/xaus.ts) requests the [spot price](https://xaus.com/api/) in the household currency per gram. All eligible gold holdings share the same `XAU` / `GRAM` identity. The server maps the observation timestamp to the household date locally and caches the result for one minute. The adapter rejects stale gold or conversion rates, mismatched units or currencies, and prices older than 15 minutes. It supplies one spot observation per refresh. Coded custom feeds keep priority.
+
 ### ChinaWealth
 
 [previewChinaWealth](./src/providers/chinawealth.ts) looks up a registration code and returns the product name and available classes. For a bank holding, `chinaWealthRegCode` stores the registration and `symbol` stores the selected share class. `quoteIdentity` maps that pair to `request.symbol` and `request.exchange` so both identifiers participate in caching and deduplication.
 
-The [client](./src/providers/chinawealth-client.ts) uses a short-lived session per query. Only enable this unofficial source with authorization for automated access. Set `MARKET_CHINAWEALTH_SIGN_KEY` privately on the server. Each product or NAV lookup uses a separate quota unit. The adapter checks the registration, share class, CNY currency, actual NAV date and `shareNetVal` on every observation. It never substitutes the default class, accumulated NAV or yield.
+The [client](./src/providers/chinawealth-client.ts) uses a short-lived session per query. Only enable this unofficial source with authorization for automated access. Set `MARKET_CHINAWEALTH_SIGN_KEY` privately on the server. Each product or NAV lookup uses a separate quota unit. The adapter checks the registration, share class, requested currency (CNY or USD), actual NAV date and `shareNetVal` on every observation. It never substitutes the default class, accumulated NAV or yield.
 
 ## 中文开发说明
 
@@ -44,8 +48,12 @@ pnpm --filter @family-finance/market test:watch  # 修改行情源时自动重�
 - [http.ts](./src/http.ts) 和 [provider.ts](./src/provider.ts) 统一限制响应大小和请求时长、校验价格及处理错误。[fx/ecb.ts](./src/fx/ecb.ts) 负责欧洲央行汇率。
 - [后端行情模块](../server/src/modules/market) 保留权限、密钥、限额、报价缓存、同步任务和入账逻辑。请求中不要传入账户、持仓数量、余额或用户信息。
 
+### 黄金
+
+[XAUS 适配器](./src/providers/xaus.ts)按家庭币种请求[每克黄金现货参考价](https://xaus.com/api/)。符合条件的黄金持仓共用 `XAU` / `GRAM` 标识，服务端在本地按家庭时区确定报价日期，缓存 1 分钟。若行情源标记金价或所用汇率过期、单位或币种不符，或报价时间超过 15 分钟，系统会拒绝该报价。每次刷新仅取一条现货报价。已启用自定义行情源且填写了代码的黄金持仓继续走自定义源。
+
 ### 中国理财网
 
 [previewChinaWealth](./src/providers/chinawealth.ts) 通过登记编码查询产品名称和子份额列表。银行理财的 `chinaWealthRegCode` 保存登记编码，`symbol` 保存确认的子份额代码。`quoteIdentity` 将两者映射到行情请求的 `symbol` 和 `exchange`，缓存和去重同时匹配两个标识。
 
-[客户端](./src/providers/chinawealth-client.ts) 每次查询使用独立的临时会话。仅在获得自动访问授权时启用此非官方接口，在服务端私下配置 `MARKET_CHINAWEALTH_SIGN_KEY`。产品查询和净值查询各占用一次额度。逐条核对登记编码、子份额代码、人民币币种、净值日期和单位净值 `shareNetVal`。默认份额、累计净值和收益率均不能替代所选份额的单位净值。
+[客户端](./src/providers/chinawealth-client.ts) 每次查询使用独立的临时会话。仅在获得自动访问授权时启用此非官方接口，在服务端私下配置 `MARKET_CHINAWEALTH_SIGN_KEY`。产品查询和净值查询各占用一次额度。逐条核对登记编码、子份额代码、请求币种（人民币或美元）、净值日期和单位净值 `shareNetVal`。默认份额、累计净值和收益率均不能替代所选份额的单位净值。

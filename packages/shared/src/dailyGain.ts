@@ -37,6 +37,9 @@ export function dailyGainBasis(
   }
   return {
     yesterday, firstDay: !last, hasClose, cash, usdCash,
+    // A local-currency trade made before a USD reclassification has no
+    // original USD cash flow from which to infer a USD closing balance.
+    missingForeignCash: foreign && current.some(e => e.usdAmountCents == null && investmentCashDelta(e) !== 0),
     closed: !!prior.settledOn || current.some(e => e.type === 'redeem_all'),
     previousCents: hasClose ? prior.currentMarketCents : null,
     previousUsdCents: hasClose ? prior.usdMarketCents : null,
@@ -51,6 +54,7 @@ export function dailyGainPlan(
 ) {
   if (basis.closed) return { error: 'closed' } as const;
   if (basis.firstDay) return { error: 'firstDay' } as const;
+  if (basis.missingForeignCash) return { error: 'mixedFlows' } as const;
   const holdingCurrency: CurrencyCode = typeof foreignOrCurrency === 'boolean'
     ? (foreignOrCurrency ? 'USD' : currency)
     : foreignOrCurrency;

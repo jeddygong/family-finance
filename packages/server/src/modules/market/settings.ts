@@ -1,9 +1,9 @@
 import {
-  MARKET_PROVIDERS, marketRoute, type HoldingComputedSummary, type HoldingMarketStatus,
+  GOLD_SPOT, MARKET_PROVIDERS, holdingEventCurrency, marketRoute, type HoldingComputedSummary, type HoldingMarketStatus,
   type MarketProviderId, type MarketSettings,
 } from '@family-finance/shared';
 import { providerLimits, quoteIdentity } from '@family-finance/market';
-import { eq, gt, lte } from 'drizzle-orm';
+import { eq, gt, lte, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
 import {
@@ -20,6 +20,7 @@ const inputSchema = z.object({
   version: z.number().int().nonnegative(),
   chinaEnabled: z.boolean(),
   chinaWealthEnabled: z.boolean().optional(),
+  goldEnabled: z.boolean().optional(),
   globalProvider: z.enum(['off', 'yahoo', 'alpha', 'twelve', 'custom']),
   yahooAuthorized: z.boolean().optional(),
   autoSync: z.boolean(),
@@ -28,7 +29,7 @@ const inputSchema = z.object({
 
 export function readConfig(db: DbExecutor, familyId: string): Config {
   return db.select().from(marketSettings).where(eq(marketSettings.familyId, familyId)).get() ?? {
-    familyId, version: 0, chinaEnabled: false, chinaWealthEnabled: false, globalProvider: 'off', autoSync: true,
+    familyId, version: 0, chinaEnabled: false, chinaWealthEnabled: false, goldEnabled: false, globalProvider: 'off', autoSync: true,
     credentials: {}, lastSyncAt: null,
   };
 }
@@ -96,6 +97,7 @@ export class MarketPreferences {
     return {
       version, chinaEnabled, autoSync, globalProvider, lastSyncAt,
       chinaWealthEnabled: config.chinaWealthEnabled,
+      goldEnabled: config.goldEnabled,
       chinaWealthAvailable: this.chinaWealthAvailable,
       customAvailable: !!this.customUrl,
       keys: {
@@ -123,7 +125,8 @@ export class MarketPreferences {
         ...(pausedUntil ? { pausedUntil } : {}),
         ...(state?.quoteDate ? {
           quoteApplied: events.some(event => event.type === 'valuation' && !event.deletedAt &&
-            event.provider === provider && event.occurredOn === state.quoteDate),
+            event.provider === provider && event.occurredOn === state.quoteDate &&
+            holdingEventCurrency(event, family.currency, holding.currency) === holding.currency),
         } : {}),
       };
     };
@@ -136,6 +139,7 @@ export class MarketPreferences {
       const current = readConfig(db, family.id);
       if (version !== current.version) throw new ConflictError();
       const chinaWealthEnabled = input.chinaWealthEnabled ?? current.chinaWealthEnabled;
+      const goldEnabled = input.goldEnabled ?? current.goldEnabled;
       if (input.chinaWealthEnabled && !this.chinaWealthAvailable) throw new ValidationError('unavailable');
       if (globalProvider === 'yahoo' && current.globalProvider !== 'yahoo' && !input.yahooAuthorized) {
         throw new ValidationError('authorization_required');
@@ -155,11 +159,15 @@ export class MarketPreferences {
           !this.vault.read(globalProvider, credentials[globalProvider])) {
         throw new ValidationError('invalid_key');
       }
-      const record = { ...current, version: version + 1, chinaEnabled, chinaWealthEnabled, globalProvider, autoSync, credentials };
+      const record = {
+        ...current, version: version + 1, chinaEnabled, chinaWealthEnabled, goldEnabled, globalProvider, autoSync, credentials,
+      };
       db.insert(marketSettings).values(record)
         .onConflictDoUpdate({ target: marketSettings.familyId, set: record }).run();
-      // Never reuse the previous account's cached response. Quota counters survive changes.
-      db.delete(marketCache).run();
+      // Account-specific quotes must expire after settings changes. When gold remains enabled,
+      // retain its public timestamp to prevent stale prices after unrelated changes.
+      db.delete(marketCache).where(current.goldEnabled && goldEnabled
+        ? ne(marketCache.instrument, instrument('xaus', GOLD_SPOT, family)) : undefined).run();
     });
     return this.get(family, now);
   }
@@ -167,12 +175,12 @@ export class MarketPreferences {
 
 // Keep the ledger record on the server. Only these public instrument fields
 // are needed to resolve a provider's identifier.
-export function holdingQuoteIdentity(provider: MarketProviderId, { type, symbol, exchange, chinaWealthRegCode }: HoldingRow) {
-  return quoteIdentity(provider, { type, symbol, exchange, chinaWealthRegCode });
+export function holdingQuoteIdentity(provider: MarketProviderId, { type, symbol, exchange, chinaWealthRegCode, currency }: HoldingRow) {
+  return { ...quoteIdentity(provider, { type, symbol, exchange, chinaWealthRegCode }), currency };
 }
 
-export function instrument(provider: MarketProviderId, holding: Pick<HoldingRow, 'symbol' | 'exchange'>, family: FamilyRow) {
-  return JSON.stringify([provider, holding.symbol.trim(), holding.exchange.trim(), family.currency]);
+export function instrument(provider: MarketProviderId, holding: Pick<HoldingRow, 'symbol' | 'exchange'> & { currency?: HoldingRow['currency'] }, family: FamilyRow) {
+  return JSON.stringify([provider, holding.symbol.trim(), holding.exchange.trim(), holding.currency ?? family.currency]);
 }
 
 export function eligibility(config: Config, holding: HoldingRow, family: FamilyRow,

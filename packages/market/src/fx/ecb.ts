@@ -1,7 +1,9 @@
 import { addDays, decimalUnits, isIsoDate, todayInTimeZone, type CurrencyCode } from '@family-finance/shared';
 
 const DAILY_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
+const HISTORICAL_RATES = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml';
 const MAX_BYTES = 64 * 1024;
+const MAX_HISTORY_BYTES = 256 * 1024;
 const CACHE_MS = 15 * 60_000;
 const RETRY_MS = 60_000;
 const EUR_UNIT = 100_000_000n;
@@ -22,16 +24,8 @@ interface RateTable {
   rates: Map<string, bigint>;
 }
 
-// Only read one dated set of ECB daily observations. Never combine different
-// days or evaluate XML entities. Allow for weekends and TARGET holidays.
-function parseDailyTable(xml: string, now: Date): RateTable | null {
-  if (xml.includes('<!') || xml.match(/<Cube\s+time=/g)?.length !== 1) return null;
-  const observation = /<Cube\s+time=['"]([\d-]+)['"]\s*>([\s\S]*?)<\/Cube>/.exec(xml);
-  const date = observation?.[1];
-  const rows = observation?.[2];
-  const today = todayInTimeZone('Europe/Berlin', now);
-  if (!rows || !isIsoDate(date) || date > today || date < addDays(today, -7)) return null;
-
+// Both legs of a cross rate must belong to the same ECB observation.
+function parseTable(date: string, rows: string): RateTable | null {
   const rates = new Map<string, bigint>();
   for (const match of rows.matchAll(/<Cube\s+currency=['"]([A-Z]{3})['"]\s+rate=['"]([^'"]+)['"]\s*\/>/g)) {
     const currency = match[1]!;
@@ -42,6 +36,25 @@ function parseDailyTable(xml: string, now: Date): RateTable | null {
   if (rates.size === 0) return null;
   rates.set('EUR', EUR_UNIT);
   return { date, rates };
+}
+
+function parseTables(xml: string, now: Date): RateTable[] | null {
+  if (xml.includes('<!')) return null;
+  const count = xml.match(/<Cube\s+time=/g)?.length ?? 0;
+  if (!count || count > 100) return null;
+  const today = todayInTimeZone('Europe/Berlin', now);
+  const tables: RateTable[] = [];
+  const dates = new Set<string>();
+  for (const [, date, rows] of xml.matchAll(/<Cube\s+time=['"]([\d-]+)['"]\s*>([\s\S]*?)<\/Cube>/g)) {
+    if (!rows || !isIsoDate(date) || date > today || dates.has(date)) return null;
+    const table = parseTable(date, rows);
+    if (!table) return null;
+    dates.add(date);
+    tables.push(table);
+  }
+  // A malformed or nested observation must not be mistaken for a holiday.
+  if (tables.length !== count) return null;
+  return tables;
 }
 
 function crossRate(table: RateTable, from: CurrencyCode, to: CurrencyCode): FxRate | null {
@@ -56,13 +69,13 @@ function crossRate(table: RateTable, from: CurrencyCode, to: CurrencyCode): FxRa
   return { from, to, rate: digits.slice(0, -6) + '.' + digits.slice(-6), date: table.date, source: 'ECB' };
 }
 
-async function download(now: Date, fetcher: typeof fetch): Promise<RateTable | null> {
-  const response = await fetcher(DAILY_RATES, {
+async function download(url: string, maxBytes: number, fetcher: typeof fetch): Promise<string | null> {
+  const response = await fetcher(url, {
     redirect: 'error',
     credentials: 'omit',
     signal: AbortSignal.timeout(5_000),
   });
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_BYTES) {
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) {
     await response.body?.cancel();
     return null;
   }
@@ -71,30 +84,70 @@ async function download(now: Date, fetcher: typeof fetch): Promise<RateTable | n
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > MAX_BYTES) return null;
+    if (size > maxBytes) return null;
     chunks.push(chunk);
   }
-  return parseDailyTable(Buffer.concat(chunks, size).toString('utf8'), now);
+  return Buffer.concat(chunks, size).toString('utf8');
 }
 
-// One lazy cache per server instance. A failed refresh must not quietly return
-// an expired quote for a new purchase.
-export function createFxRateLookup(fetcher: typeof fetch = fetch) {
-  let cached: { expires: number; table: RateTable | null } | undefined;
-  let pending: Promise<RateTable | null> | undefined;
-  const loadTable = async (now: Date): Promise<RateTable | null> => {
+// Coalesce concurrent downloads. A failed refresh must not quietly return
+// an expired quote for a new purchase or a historical NAV.
+function cachedLookup<T>(load: (now: Date) => Promise<T | null>) {
+  let cached: { expires: number; table: T | null } | undefined;
+  let pending: Promise<T | null> | undefined;
+  return async (now: Date): Promise<T | null> => {
     if (cached && now.getTime() < cached.expires) return cached.table;
-    pending ??= download(now, fetcher).catch(() => null).then((table) => {
+    pending ??= load(now).catch(() => null).then((table) => {
       cached = { table, expires: now.getTime() + (table ? CACHE_MS : RETRY_MS) };
       pending = undefined;
       return table;
     });
     return pending;
   };
+}
+
+export function createFxRateLookup(fetcher: typeof fetch = fetch) {
+  const loadTable = cachedLookup(async now => {
+    const xml = await download(DAILY_RATES, MAX_BYTES, fetcher);
+    const tables = xml ? parseTables(xml, now) : null;
+    const table = tables?.length === 1 ? tables[0] : undefined;
+    return table && table.date >= addDays(todayInTimeZone('Europe/Berlin', now), -7) ? table : null;
+  });
   return async (from: CurrencyCode, to: CurrencyCode, now: Date): Promise<FxRate | null> => {
     if (from === to) return null;
     const table = await loadTable(now);
     return table ? crossRate(table, from, to) : null;
+  };
+}
+
+/** Look up a batch of USD NAVs without ever borrowing a rate from a later day. */
+export function createUsdCnyHistoryLookup(fetcher: typeof fetch = fetch) {
+  const loadHistory = cachedLookup(async now => {
+    const xml = await download(HISTORICAL_RATES, MAX_HISTORY_BYTES, fetcher);
+    const tables = xml ? parseTables(xml, now) : null;
+    if (!tables) return null;
+    const history = new Map<string, string>();
+    for (const table of tables) {
+      const rate = crossRate(table, 'USD', 'CNY')?.rate;
+      if (!rate) return null;
+      history.set(table.date, rate);
+    }
+    return history;
+  });
+  return async (now: Date) => {
+    const history = await loadHistory(now);
+    const today = todayInTimeZone('Europe/Berlin', now);
+    const earliest = addDays(today, -90);
+    return (date: string): string | undefined => {
+      if (!history || !isIsoDate(date) || date > today || date < earliest) return;
+      // TARGET holidays and weekends may leave the NAV date without an ECB observation.
+      for (let offset = 0; offset <= 7; offset++) {
+        const day = addDays(date, -offset);
+        if (day < earliest) return;
+        const rate = history.get(day);
+        if (rate) return rate;
+      }
+    };
   };
 }
 

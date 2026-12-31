@@ -23,7 +23,7 @@ const history = z.object({
 
 function registration(input: ProviderInput) {
   check(input.provider === 'chinawealth', 'unavailable');
-  check(input.request.currency === 'CNY', 'currency');
+  check(input.request.currency === 'CNY' || input.request.currency === 'USD', 'currency');
   check(isChinaWealthRegCode(input.request.symbol), 'invalid_symbol');
   return input.request.symbol;
 }
@@ -36,7 +36,7 @@ export async function previewChinaWealth(input: ProviderInput): Promise<ChinaWea
   check(result.success);
   const { prodBasicInfoVo: product, productTypeNetValueVo: nav } = result.data;
   check(product.prodRegCode === prodRegCode, 'invalid_symbol');
-  check(product.collCcy === 'CNY', 'currency');
+  check(product.collCcy === input.request.currency, 'currency');
   const codes = new Set<string>();
   for (const entry of nav.subShareList) {
     check(!entry.prodRegCode || entry.prodRegCode === prodRegCode, 'invalid_symbol');
@@ -55,7 +55,7 @@ export async function chinaWealth(input: ProviderInput): Promise<MarketQuote[]> 
   check(result.success);
   return result.data.list.map(row => {
     check(row.prodRegCode === prodRegCode && row.subShareCode === subShareCode, 'invalid_symbol');
-    check(row.currency === 'CNY', 'currency');
+    check(row.currency === input.request.currency, 'currency');
     check(isIsoDate(row.netValueDate));
     // Accumulated NAV, purchase price, seven-day yield and AUM are not unit NAVs.
     const value = row.shareNetVal?.trim();

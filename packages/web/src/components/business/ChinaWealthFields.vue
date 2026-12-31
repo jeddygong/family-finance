@@ -5,15 +5,15 @@ import { useI18n } from '../../i18n';
 import { useBankSales } from '../../views/holdings/useBankSales';
 import NavPreviewPanel from './NavPreviewPanel.vue';
 
-const props = defineProps<{ enabled: boolean; institutionId: string }>();
+const props = defineProps<{ enabled: boolean; institutionId: string; currency: 'CNY' | 'USD' }>();
 const salesCode = defineModel<string>('salesCode', { required: true });
 const registration = defineModel<string>('registration', { required: true });
 const symbol = defineModel<string>('symbol', { required: true });
 const { t } = useI18n();
 const {
-  link, state, invalid, matches, retry, conflicts, verify, mismatch, verified, existing, pending,
-  needsConfirmation, confirmed, lookup,
-} = useBankSales(toRef(props, 'institutionId'), salesCode, registration, symbol, toRef(props, 'enabled'));
+  link, state, invalid, matches, retry, conflicts, verify, mismatch, verified, saved, pending,
+  canRemember, remember, rememberBankMapping, lookup,
+} = useBankSales(toRef(props, 'institutionId'), salesCode, registration, symbol, toRef(props, 'enabled'), toRef(props, 'currency'));
 const { valid, result, product, selected, loading, unchanged, pending: linkPending } = link;
 const showRegistration = computed(() => props.enabled || !!registration.value);
 const canMoveCode = computed(() => !registration.value && !salesCode.value && isBankSalesCode(symbol.value.trim().toUpperCase()));
@@ -30,6 +30,7 @@ const error = computed(() => {
   return '';
 });
 defineExpose({
+  rememberBankMapping,
   pending: computed(() => pending.value || !!panel.value?.pending),
   name: computed(() => product.value?.name),
   quote: computed(() => selected.value && selected.value === panel.value?.quote?.symbol
@@ -51,15 +52,17 @@ defineExpose({
         {{ t('bankSales.move') }}
       </el-button>
     </el-form-item>
-    <div v-if="enabled && !invalid && !existing" class="field-hint sales-feedback" role="status">
+    <div v-if="enabled && !invalid" class="field-hint sales-feedback" role="status">
       <span v-if="state === 'idle'">{{ t('bankSales.hint') }}</span>
       <span v-else-if="state === 'loading'">{{ t('bankSales.loading') }}</span>
       <div v-else-if="state === 'failed'" class="row-wrap">
         {{ t('bankSales.failed') }}
         <el-button link type="primary" @click="retry++">{{ t('quotes.retry') }}</el-button>
       </div>
-      <span v-else-if="!matches.length">{{ t('bankSales.empty') }}</span>
       <span v-else-if="verified">{{ t('bankSales.verified') }}</span>
+      <span v-else-if="saved && !linkPending">{{ t('bankSales.saved') }}</span>
+      <span v-else-if="canRemember">{{ t(matches.length ? 'bankSales.different' : 'bankSales.holdingOnly') }}</span>
+      <span v-else-if="!matches.length">{{ t('bankSales.empty') }}</span>
       <template v-else>
         <span>{{ t('bankSales.found') }}</span>
         <div class="matches">
@@ -120,13 +123,14 @@ defineExpose({
         {{ t('wealth.unlink') }}
       </el-button>
     </div>
-    <el-checkbox v-if="needsConfirmation" v-model="confirmed" class="confirm-link">
+    <el-checkbox v-if="canRemember" v-model="remember" class="confirm-link">
       {{ t('bankSales.confirm') }}
     </el-checkbox>
     <NavPreviewPanel
       v-if="selected && enabled"
       ref="panel"
       provider="chinawealth"
+      :currency="currency"
       :registration="registration"
       :symbol="selected"
     />

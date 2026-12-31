@@ -21,15 +21,16 @@ export function hasChinaSource(saved: MarketSettings, provider: ChinaProvider) {
 }
 
 export function hasMarketSource(saved: MarketSettings) {
-  return saved.globalProvider !== 'off' || hasChinaSource(saved, 'eastmoney') || hasChinaSource(saved, 'chinawealth');
+  return !!saved.goldEnabled || saved.globalProvider !== 'off' ||
+    hasChinaSource(saved, 'eastmoney') || hasChinaSource(saved, 'chinawealth');
 }
 
 export function keyProvider(provider: MarketProviderId | 'off'): MarketKeyProvider | null {
   return provider === 'alpha' || provider === 'twelve' || provider === 'custom' ? provider : null;
 }
 
-// The server preserves an omitted bank toggle. Never send a draft key or
-// silently re-enable ChinaWealth when saving an unrelated preference.
+// The server preserves omitted optional toggles. Keep unrelated preferences
+// and draft API keys out of one-click updates.
 export function settingsChange(saved: MarketSettings, change: Partial<MarketSettingsInput>): MarketSettingsInput {
   const { version, globalProvider, chinaEnabled, autoSync } = saved;
   return { version, globalProvider, chinaEnabled, autoSync, ...change };

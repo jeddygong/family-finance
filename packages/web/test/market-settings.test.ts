@@ -7,6 +7,7 @@ import type { MarketSettings } from '@family-finance/shared';
 import { setLocale, t } from '../src/i18n';
 import MarketConnection from '../src/views/settings/MarketConnection.vue';
 import ChinaMarketSettings from '../src/views/settings/ChinaMarketSettings.vue';
+import GoldMarketSettings from '../src/views/settings/GoldMarketSettings.vue';
 import MarketSyncSettings from '../src/views/settings/MarketSyncSettings.vue';
 import { globalChange, removeKey, settingsChange, testInput } from '../src/views/settings/marketSettings';
 
@@ -19,6 +20,7 @@ const saved: MarketSettings = {
     twelve: quota, alpha: quota, custom: quota, yahoo: quota,
     eastmoney: { used: 1, perMinute: 10, limit: 500 },
     chinawealth: { used: 3, perMinute: 4, limit: 500 },
+    xaus: { used: 2, perMinute: 4, limit: 500 },
   },
 };
 
@@ -40,6 +42,17 @@ async function renderChina(state: Partial<MarketSettings>, supported = true) {
   return { html, switches: html.match(/<input [^>]*role="switch"[^>]*>/g) ?? [] };
 }
 
+function renderGold(enabled?: boolean) {
+  const app = createSSRApp(GoldMarketSettings, {
+    enabled, quota: saved.quotas.xaus, busy: false, saving: false, testing: false,
+    result: { ok: true, symbol: 'XAU', unitPrice: '765.0424', currency: 'CNY', date: '2026-05-08' },
+  });
+  app.component('el-switch', ElSwitch);
+  app.component('el-button', ElButton);
+  app.component('el-tag', ElTag);
+  return renderToString(app);
+}
+
 function renderSync(state: Partial<MarketSettings>, changed = false, busy = false) {
   const app = createSSRApp(MarketSyncSettings, {
     saved: { ...saved, ...state }, timezone: 'Asia/Shanghai', busy, changed, saving: false, syncing: busy,
@@ -50,6 +63,33 @@ function renderSync(state: Partial<MarketSettings>, changed = false, busy = fals
 }
 
 describe('administrator market settings', () => {
+  it.each(['en', 'zh-CN'] as const)('shows the opt-in gold source and only offers a per-gram test when enabled in %s', async (language) => {
+    setLocale(language);
+    const off = await renderGold();
+    expect(off).toContain(t('market.gold'));
+    expect(off).toContain('https://xaus.com/api/');
+    expect(off).toContain('aria-checked="false"');
+    expect(off).toContain('aria-disabled="false"');
+    expect(off).not.toContain('<button ');
+    expect(off).not.toContain('765.0424');
+    const on = await renderGold(true);
+    expect(on).toContain('aria-checked="true"');
+    expect(on).toContain(t('market.test'));
+    expect(on).toContain('2/500');
+    expect(on).toContain(language === 'en' ? '765.0424 CNY/g' : '765.0424 CNY/克');
+    expect(on).toContain('datetime="2026-05-08"');
+  });
+
+  it('allows gold to enable sync independently and keeps manual refresh available without a schedule', async () => {
+    const state = { globalProvider: 'off', goldEnabled: true } as const;
+    const daily = await renderSync(state);
+    expect(daily).toContain('aria-checked="true"');
+    expect(daily).not.toMatch(/<button\b[^>]*\sdisabled\b/);
+    const manual = await renderSync({ ...state, autoSync: false });
+    expect(manual).toContain('aria-checked="false"');
+    expect(manual).not.toMatch(/<button\b[^>]*\sdisabled\b/);
+  });
+
   it.each(['en', 'zh-CN'] as const)('explains server setup and keeps unconfigured ChinaWealth off in %s', async (language) => {
     setLocale(language);
     const { html, switches } = await renderChina({ chinaEnabled: true });
@@ -161,6 +201,10 @@ describe('administrator market settings', () => {
     });
     expect(settingsChange({ ...saved, chinaWealthEnabled: true }, { autoSync: false }))
       .not.toHaveProperty('chinaWealthEnabled');
+    expect(settingsChange(saved, { goldEnabled: true })).toEqual({
+      version: 4, globalProvider: 'twelve', autoSync: true, chinaEnabled: false, goldEnabled: true,
+    });
+    expect(settingsChange({ ...saved, goldEnabled: true }, { autoSync: false })).not.toHaveProperty('goldEnabled');
   });
 
   it('sends an entered key only to the intended provider and reuses saved credentials implicitly', () => {
@@ -169,6 +213,7 @@ describe('administrator market settings', () => {
     expect(globalChange(saved, 'off', 'unsaved', false)).not.toHaveProperty('keys');
     expect(testInput('eastmoney', 'unsaved', false)).toEqual({ provider: 'eastmoney' });
     expect(testInput('chinawealth', 'unsaved', true)).toEqual({ provider: 'chinawealth' });
+    expect(testInput('xaus', 'unsaved', true)).toEqual({ provider: 'xaus' });
     expect(testInput('alpha', '', false)).toEqual({ provider: 'alpha' });
     expect(testInput('custom', ' separate ', false)).toEqual({ provider: 'custom', apiKey: 'separate' });
   });

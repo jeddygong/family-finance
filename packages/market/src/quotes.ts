@@ -1,5 +1,5 @@
 import {
-  daysBetween, isIsoDate, mainlandListing, type CurrencyCode, type FundPreview, type HoldingInstrument,
+  daysBetween, GOLD_SPOT, isIsoDate, mainlandListing, type CurrencyCode, type FundPreview, type HoldingInstrument,
   type MarketProviderId, type MarketQuota, type MarketQuote, type QuoteRequest,
 } from '@family-finance/shared';
 import { check, ProviderError, type ProviderInput } from './provider';
@@ -8,6 +8,7 @@ import { chinaWealth } from './providers/chinawealth';
 import { custom } from './providers/custom';
 import { eastmoney } from './providers/eastmoney';
 import { twelve } from './providers/twelve';
+import { xaus } from './providers/xaus';
 import { yahoo } from './providers/yahoo';
 
 interface Provider {
@@ -23,6 +24,7 @@ const providers: Record<MarketProviderId, Provider> = {
     fetch: chinaWealth, limits: { limit: 500, perMinute: 4 },
     sample: { symbol: 'Z7001626000529', exchange: '133064A', currency: 'CNY' },
   },
+  xaus: { fetch: xaus, limits: { limit: 500, perMinute: 4 }, sample: GOLD_SPOT },
   yahoo: { fetch: yahoo, limits: { limit: 200, perMinute: 10 }, sample: { symbol: 'IBM', currency: 'USD' } },
   twelve: { fetch: twelve, limits: { limit: 800, perMinute: 8 }, sample: { symbol: 'AAPL', currency: 'USD' } },
   alpha: { fetch: alpha, limits: { limit: 25, perMinute: 5 }, sample: { symbol: 'IBM', currency: 'USD' } },
@@ -39,6 +41,7 @@ export function sampleQuoteRequest(provider: MarketProviderId, currency: Currenc
 }
 
 export function quoteIdentity(provider: MarketProviderId, instrument: HoldingInstrument) {
+  if (provider === 'xaus') return { ...GOLD_SPOT };
   const { symbol, exchange } = instrument;
   // The provider's two-part identity includes the share class in every cache key.
   if (provider === 'chinawealth') return { symbol: instrument.chinaWealthRegCode ?? '', exchange: symbol };

@@ -207,6 +207,11 @@ export function replayHoldingEvents(
         }
         lastUsdCnyRate = currentEvent.usdCnyRate;
       }
+    } else if (currentEvent.usdAmountCents == null && (type !== 'dividend' || reinvest)) {
+      // A backdated foreign mark may precede a trade or valuation recorded in
+      // the original ledger currency. That balance has no known FX equivalent.
+      usdMarketCents = null;
+      lastUsdCnyRate = undefined;
     }
 
     if (ordered[i + 1]?.occurredOn === date) continue;

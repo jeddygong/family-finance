@@ -1,5 +1,5 @@
 import {
-  marketRoute, supportsBuiltInPrices, supportsMarketQuotes, type CurrencyCode, type HoldingInstrument, type MarketCapabilities,
+  isWealthType, marketRoute, supportsBuiltInPrices, supportsMarketQuotes, type CurrencyCode, type HoldingInstrument, type MarketCapabilities,
 } from '@family-finance/shared';
 import { t } from '../../i18n';
 
@@ -10,7 +10,7 @@ export function instrumentHint(
   hasUnits: boolean,
 ) {
   const { type, symbol } = instrument;
-  if (type === 'bank_wealth') {
+  if (isWealthType(type)) {
     if (!config || marketRoute(config, instrument, currency).provider !== 'chinawealth') {
       return { text: '', suggestUnits: false };
     }
@@ -21,7 +21,13 @@ export function instrumentHint(
   if (instrument.currency && instrument.currency !== currency) {
     return { text: t('usd.noMarketAuto'), suggestUnits: false };
   }
-  if (!config) return { text: t('quotes.sourceUnknown'), suggestUnits: false };
+  if (!config) return { text: t(type === 'gold' ? 'gold.sourceUnknown' : 'quotes.sourceUnknown'), suggestUnits: false };
+  const { mode, provider } = marketRoute(config, instrument, currency);
+  if (provider === 'xaus') {
+    const key = !hasUnits ? 'gold.spotWeight' : config.autoSync ? 'gold.spotAuto' : 'gold.spotManual';
+    const custom = config.globalProvider === 'custom' ? ' ' + t('gold.codePriority') : '';
+    return { text: t(key, { currency }) + custom, suggestUnits: !hasUnits };
+  }
   if (type === 'gold' && config.globalProvider !== 'custom') {
     return { text: t('gold.manual'), suggestUnits: false };
   }
@@ -37,12 +43,13 @@ export function instrumentHint(
       : t('quotes.marketHelp');
     return { text: help + ' ' + t('quotes.manualCode'), suggestUnits: false };
   }
-  const { mode, provider } = marketRoute(config, instrument, currency);
   if (!provider) {
     return { text: t(mode === 'off' ? 'quotes.noSource' : 'quotes.noRoute'), suggestUnits: false };
   }
   const key = !hasUnits ? (type === 'gold' ? 'gold.providerHint' : 'quotes.providerHint')
     : config.autoSync ? 'quotes.readyAuto' : 'quotes.readyManual';
   const text = t(key, { provider: t(`market.provider.${provider}`), currency });
-  return { text: type === 'gold' && hasUnits ? text + ' ' + t('gold.custom') : text, suggestUnits: !hasUnits };
+  if (type !== 'gold') return { text, suggestUnits: !hasUnits };
+  const hint = config.goldEnabled ? 'gold.codePriority' : 'gold.custom';
+  return { text: hasUnits || config.goldEnabled ? text + ' ' + t(hint) : text, suggestUnits: !hasUnits };
 }

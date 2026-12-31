@@ -5,27 +5,24 @@ import { useChinaWealthLink } from './useChinaWealthLink';
 
 export function useBankSales(
   institutionId: Readonly<Ref<string>>, salesCode: Ref<string>, registration: Ref<string>,
-  symbol: Ref<string>, enabled: Readonly<Ref<boolean>>,
+  symbol: Ref<string>, enabled: Readonly<Ref<boolean>>, currency: Readonly<Ref<'CNY' | 'USD'>> = ref('CNY' as const),
 ) {
-  const link = useChinaWealthLink(registration, symbol, enabled);
+  const link = useChinaWealthLink(registration, symbol, enabled, currency);
   const invalid = computed(() => !!salesCode.value && !isBankSalesCode(salesCode.value));
   const matches = ref<BankMapping[]>([]);
   const state = ref<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const retry = ref(0);
   const request = ref<BankMapping>();
   onScopeDispose(() => { request.value = undefined; });
-  const confirmed = ref(false);
-  const key = computed(() => JSON.stringify([institutionId.value, salesCode.value, registration.value, symbol.value]));
-  const original = key.value;
-  const existing = computed(() => link.unchanged.value && key.value === original);
-  watch(key, () => { confirmed.value = false; }, { flush: 'sync' });
+  const remember = ref(false);
+  watch([institutionId, salesCode, registration, symbol, currency], () => { remember.value = false; }, { flush: 'sync' });
   watch(registration, value => {
     if (value !== request.value?.chinaWealthRegCode) request.value = undefined;
   }, { flush: 'sync' });
 
   // Typing searches the household only. Changing banks invalidates both the
   // search results and any outstanding verification of a suggested link.
-  watch([institutionId, salesCode, enabled, retry], ([bank, code, canSearch], _, onCleanup) => {
+  watch([institutionId, salesCode, enabled, retry, currency], ([bank, code, canSearch], _, onCleanup) => {
     if (request.value && link.loading.value) link.reset();
     request.value = undefined;
     matches.value = [];
@@ -66,13 +63,16 @@ export function useBankSales(
     request.value.chinaWealthRegCode === registration.value && !link.product.value.subShareCodes.includes(request.value.symbol));
   const verified = computed(() => !!request.value && request.value.chinaWealthRegCode === registration.value &&
     link.selected.value === request.value.symbol);
-  // A prior confirmation applies only to the original bank and all three
-  // codes. Editing any one part requires checking the new combination.
-  const needsConfirmation = computed(() => !!salesCode.value && !invalid.value && !!registration.value &&
-    !!symbol.value && !link.pending.value && !verified.value && !existing.value);
-  const pending = computed(() => invalid.value || link.pending.value || (needsConfirmation.value && !confirmed.value));
+  // Saving a holding and adding its codes to household suggestions are independent.
+  const pending = computed(() => invalid.value || link.pending.value);
+  const saved = computed(() => matches.value.some(item =>
+    item.chinaWealthRegCode === registration.value && item.symbol === symbol.value));
+  const canRemember = computed(() => !!institutionId.value && !!salesCode.value && !!registration.value &&
+    !!symbol.value && !pending.value && !saved.value);
+  const rememberBankMapping = computed(() => canRemember.value && remember.value);
   return {
-    link, state, invalid, matches, retry, conflicts, verify, mismatch, verified, existing, pending, needsConfirmation, confirmed,
+    link, state, invalid, matches, retry, conflicts, verify, mismatch, verified, saved, pending,
+    canRemember, remember, rememberBankMapping,
     lookup: () => link.lookup(request.value?.symbol),
   };
 }

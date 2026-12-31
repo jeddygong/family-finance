@@ -14,6 +14,7 @@ const props = defineProps<{
   saved?: boolean;
   optional?: boolean;
   autoFetch?: boolean;
+  nav?: { date: string; usdCnyRate?: string };
 }>();
 const rate = defineModel<string>({ required: true });
 const { t } = useI18n();
@@ -24,7 +25,7 @@ const loading = ref(false);
 const failed = ref(false);
 const referenceDate = ref('');
 const original = props.saved ? rate.value : '';
-const shouldAutoFetch = computed(() => props.autoFetch || !props.optional);
+const shouldAutoFetch = computed(() => !props.nav && (props.autoFetch || !props.optional));
 let edits = 0;
 let requestToken = 0;
 function onEdit() {
@@ -53,14 +54,29 @@ async function refresh(force = false) {
 }
 watch(from, (next, prev) => {
   if (next === prev) return;
-  edits++;
+  requestToken++;
+  loading.value = false;
+  edits = 0;
   referenceDate.value = '';
   failed.value = false;
   rate.value = '';
   if (shouldAutoFetch.value) void refresh(true);
 });
+// A published NAV is dated. Avoid an outstanding latest-rate response
+// overwriting its rate or a rate the user has entered.
+watch(() => props.nav, (nav, previous) => {
+  if (!nav && !previous) return;
+  requestToken++;
+  loading.value = false;
+  if (edits && !previous) return;
+  edits = 0;
+  referenceDate.value = '';
+  failed.value = !!nav && !nav.usdCnyRate;
+  rate.value = nav?.usdCnyRate ?? '';
+  if (!nav && shouldAutoFetch.value) void refresh();
+}, { immediate: true });
 watch(() => props.optional, (next) => {
-  if (!next && !rate.value) void refresh();
+  if (!next && !props.nav && !rate.value) void refresh();
 });
 onMounted(() => {
   if (shouldAutoFetch.value && !rate.value) void refresh();
@@ -72,6 +88,7 @@ const status = computed(() => {
   if (loading.value) return t('usd.loading');
   if (failed.value) return t('usd.unavailable');
   if (referenceDate.value) return t('usd.reference', { date: referenceDate.value });
+  if (props.nav && rate.value && props.nav.usdCnyRate === rate.value) return t('usd.navRate', { date: props.nav.date });
   if (original && rate.value === original) return t('usd.saved');
   return reusePurchaseHint.value && !rate.value ? t('usd.sameRate') : t('usd.manual');
 });
@@ -79,7 +96,7 @@ const status = computed(() => {
 
 <template>
   <el-form-item
-    :label="label || t(optional ? 'usd.valueRate' : 'usd.rate', { from, to })"
+    :label="nav ? t('usd.navRateLabel') : label || t(optional ? 'usd.valueRate' : 'usd.rate', { from, to })"
     :required="!optional"
     class="fx-rate"
     :error="invalid ? localizeMessage(MESSAGES.usdRateInvalid) : undefined"
@@ -95,7 +112,7 @@ const status = computed(() => {
         <template #prefix><span class="rate-prefix">1 {{ from }} =</span></template>
         <template #suffix>{{ to }}</template>
       </el-input>
-      <el-button plain :loading="loading" :title="t('usd.refresh')" :aria-label="t('usd.refresh')" @click="refresh()">
+      <el-button v-if="!nav" plain :loading="loading" :title="t('usd.refresh')" :aria-label="t('usd.refresh')" @click="refresh()">
         <RefreshCw v-if="!loading" :size="14" />
         <span>{{ t('usd.refresh') }}</span>
       </el-button>

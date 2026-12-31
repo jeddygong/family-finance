@@ -4,6 +4,7 @@ import {
   convertForeignCents,
   dailyGainBasis,
   dailyGainPlan,
+  holdingEventCurrency,
   isUsdCnyRate,
   marketRoute,
   MAX_CENTS,
@@ -168,6 +169,34 @@ describe('USD to CNY settlement', () => {
       holding, existingEvents: events, currency: 'CNY', today: '2026-05-10',
       draft: { type: 'valuation', occurredOn: '2026-05-10', amount: '', unitPrice: '1.08', usdCnyRate: '7.25' },
     })).toEqual([]);
+  });
+
+  it('does not reuse a backdated USD balance after a later legacy base-currency entry', () => {
+    const event = (seq: number, type: HoldingEventRecord['type'], amount: string, rate?: string): HoldingEventRecord => ({
+      id: String(seq), holdingId: 'h', seq, type, ...settlementAmounts(amount, undefined, rate),
+      occurredOn: '2026-05-0' + seq, createdBy: 'u', version: 1, deletedAt: null,
+      createdAt: '2026-05-09T00:00:00Z', updatedAt: '2026-05-09T00:00:00Z',
+    });
+    const cost = event(1, 'buy_initial', '680');
+    const backfill = event(2, 'valuation', '100', '7');
+    const trade = event(3, 'buy_more', '70');
+    const later = event(4, 'buy_more', '5', '7');
+    expect(holdingEventCurrency(trade, 'CNY', 'USD')).toBe('CNY');
+    expect(holdingEventCurrency(backfill, 'CNY', 'USD')).toBe('USD');
+    for (const oldEntry of [trade, event(3, 'valuation', '770')]) {
+      const mixed = [cost, backfill, oldEntry];
+      expect(replayHoldingEvents(mixed, 'CNY', 'USD')).toMatchObject({
+        errors: [], currentMarketCents: 77000, usdMarketCents: null, lastUsdCnyRate: undefined,
+      });
+      expect(replayHoldingEvents([...mixed, later], 'CNY', 'USD')).toMatchObject({
+        errors: [], currentMarketCents: 80500, usdMarketCents: null,
+      });
+      expect(replayHoldingEvents([...mixed, later, event(5, 'valuation', '115', '7.1')], 'CNY', 'USD'))
+        .toMatchObject({ errors: [], currentMarketCents: 81650, usdMarketCents: 11500 });
+    }
+    const dividend = event(3, 'dividend', '70');
+    expect(replayHoldingEvents([cost, backfill, dividend], 'CNY', 'USD').usdMarketCents).toBe(10000);
+    expect(replayHoldingEvents([cost, backfill, { ...dividend, reinvest: true }], 'CNY', 'USD').usdMarketCents).toBeNull();
   });
 
   it('handles multi-currency daily gain and keeps foreign holdings on manual market routing', () => {

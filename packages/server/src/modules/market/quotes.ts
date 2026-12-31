@@ -1,10 +1,12 @@
 import {
-  isChinaWealthRegCode, isChinaWealthShareCode, MARKET_PROVIDERS, marketRoute, quoteToValuation, todayInTimeZone,
+  GOLD_SPOT, isChinaWealthRegCode, isChinaWealthShareCode, MARKET_PROVIDERS, marketRoute, quoteToValuation, todayInTimeZone,
   type ChinaWealthPreview, type FundPreview, type MarketProviderId,
   type MarketQuote, type MarketTestResult, type QuoteRequest,
 } from '@family-finance/shared';
-import { fetchMarketQuotes, fundPreview, previewChinaWealth, ProviderError, sampleQuoteRequest } from '@family-finance/market';
-import { eq, lt } from 'drizzle-orm';
+import {
+  createUsdCnyHistoryLookup, fetchMarketQuotes, fundPreview, goldSpotDate, previewChinaWealth, ProviderError, sampleQuoteRequest,
+} from '@family-finance/market';
+import { and, eq, lt, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DatabaseClient } from '../../db/client';
 import { marketCache, type FamilyRow } from '../../db/schema';
@@ -18,6 +20,7 @@ const testSchema = z.object({
   yahooAuthorized: z.boolean().optional(),
 }).strict();
 const CACHE_MS = 15 * 60_000;
+const GOLD_CACHE_MS = 60_000;
 const fundInput = z.object({
   symbol: z.string().trim().regex(/^\d{6}$/),
   exchange: z.string().trim().regex(/^(CN|EASTMONEY)?$/i).default(''),
@@ -25,9 +28,11 @@ const fundInput = z.object({
 const bankInput = z.object({
   prodRegCode: z.string().trim().refine(isChinaWealthRegCode),
   subShareCode: z.string().trim().refine(isChinaWealthShareCode).optional(),
+  currency: z.enum(['CNY', 'USD']).default('CNY'),
 }).strict();
 
 export class QuoteClient {
+  readonly usdCnyHistory: ReturnType<typeof createUsdCnyHistoryLookup>;
   private readonly pending = new Map<string, Promise<MarketQuote[]>>();
   private readonly products = new Map<string, { expires: number; result: Promise<ChinaWealthPreview> }>();
   private readonly shutdown = new AbortController();
@@ -36,7 +41,9 @@ export class QuoteClient {
     private readonly settings: MarketPreferences,
     private readonly fetcher: typeof fetch,
     private readonly chinaWealthSignKey?: string,
-  ) {}
+  ) {
+    this.usdCnyHistory = createUsdCnyHistoryLookup(fetcher);
+  }
 
   async close() {
     this.shutdown.abort();
@@ -46,6 +53,10 @@ export class QuoteClient {
 
   private credential(config: Config, provider: MarketProviderId, testKey?: string | null) {
     if (this.shutdown.signal.aborted) throw new ProviderError('unavailable');
+    if (provider === 'xaus') {
+      if (!config.goldEnabled) throw new ProviderError('unavailable');
+      return undefined;
+    }
     if (provider === 'chinawealth') {
       if (!config.chinaWealthEnabled || !this.chinaWealthSignKey) throw new ProviderError('unavailable');
       return undefined;
@@ -79,9 +90,9 @@ export class QuoteClient {
     }
   }
 
-  private request(provider: MarketProviderId, request: QuoteRequest, now: Date, apiKey?: string) {
+  private request(provider: MarketProviderId, request: QuoteRequest, now: Date, timezone: string, apiKey?: string) {
     return this.withBudget(provider, now, () => fetchMarketQuotes({
-      provider, request, now, apiKey, customUrl: this.settings.customUrl,
+      provider, request, now, timezone, apiKey, customUrl: this.settings.customUrl,
       chinaWealthSignKey: provider === 'chinawealth' ? this.chinaWealthSignKey : undefined,
       fetcher: this.fetcher, signal: this.shutdown.signal,
     }));
@@ -91,6 +102,10 @@ export class QuoteClient {
   async test(family: FamilyRow, raw: unknown, now: Date): Promise<MarketTestResult> {
     const { provider, apiKey, yahooAuthorized } = parseOrThrow(testSchema, raw);
     const config = this.settings.active(family.id);
+    if (provider === 'xaus') {
+      if (apiKey !== undefined) throw new ValidationError('invalid_key');
+      if (!config.goldEnabled) throw new ValidationError('unavailable');
+    }
     if (provider === 'chinawealth') {
       if (apiKey !== undefined) throw new ValidationError('invalid_key');
       if (!config.chinaWealthEnabled || family.currency !== 'CNY') throw new ValidationError('unavailable');
@@ -100,7 +115,7 @@ export class QuoteClient {
     }
     const sample = sampleQuoteRequest(provider, family.currency, todayInTimeZone(family.timezone, now));
     try {
-      const quotes = await this.request(provider, sample, now, this.credential(config, provider, apiKey));
+      const quotes = await this.request(provider, sample, now, family.timezone, this.credential(config, provider, apiKey));
       const { date, unitPrice, currency, symbol } = quotes.at(-1)!;
       return {
         ok: true, date, unitPrice, currency, symbol,
@@ -127,13 +142,13 @@ export class QuoteClient {
   }
 
   async previewBank(family: FamilyRow, raw: unknown, now: Date): Promise<ChinaWealthPreview | FundPreview> {
-    const { prodRegCode, subShareCode } = parseOrThrow(bankInput, raw);
+    const { prodRegCode, subShareCode, currency } = parseOrThrow(bankInput, raw);
     const config = this.settings.active(family.id);
     if (family.currency !== 'CNY' || !config.chinaWealthEnabled || this.shutdown.signal.aborted) {
       return { ok: false, error: 'disabled' };
     }
     const request = {
-      symbol: prodRegCode, exchange: subShareCode ?? '', currency: family.currency,
+      symbol: prodRegCode, exchange: subShareCode ?? '', currency,
       date: todayInTimeZone(family.timezone, now),
     };
     try {
@@ -141,9 +156,10 @@ export class QuoteClient {
       const { quotes } = await this.get(family, config, 'chinawealth', request, now);
       const latest = quotes.at(-1);
       if (!latest || latest.kind !== 'nav') return { ok: false, error: 'no_data' };
+      const usdCnyRate = currency === 'USD' ? (await this.usdCnyHistory(now))(latest.date) : undefined;
       return {
         ok: true, symbol: subShareCode, name: latest.fundName || subShareCode,
-        date: latest.date, unitPrice: latest.unitPrice,
+        date: latest.date, unitPrice: latest.unitPrice, usdCnyRate,
       };
     } catch (error) {
       return { ok: false, error: error instanceof ProviderError ? error.code : 'unavailable' };
@@ -153,7 +169,7 @@ export class QuoteClient {
   // Cache the list of share classes separately. A product's default NAV is
   // never eligible to populate the price cache for a user-selected class.
   private async bankProduct(config: Config, request: QuoteRequest, now: Date): Promise<ChinaWealthPreview> {
-    const key = JSON.stringify([config.familyId, config.version, request.date, request.symbol]);
+    const key = JSON.stringify([config.familyId, config.version, request.date, request.symbol, request.currency]);
     for (const [id, item] of this.products) {
       if (item.expires <= now.getTime()) this.products.delete(id);
     }
@@ -180,14 +196,17 @@ export class QuoteClient {
   }
 
   async get(family: FamilyRow, config: Config, provider: MarketProviderId, request: QuoteRequest, now: Date, retry = false) {
+    if (provider === 'chinawealth' && family.currency !== 'CNY') throw new ProviderError('currency');
     const apiKey = this.credential(config, provider);
     const key = instrument(provider, request, family) + (provider === 'custom' ? this.settings.customUrl : '');
     const id = JSON.stringify([key, config.version, request.date]);
     const { db } = this.client;
     const row = db.select().from(marketCache).where(eq(marketCache.instrument, key)).get();
-    if (!retry && row && now.getTime() >= row.fetchedAt && now.getTime() - row.fetchedAt < CACHE_MS &&
+    const cacheMs = provider === 'xaus' ? GOLD_CACHE_MS : CACHE_MS;
+    if (!retry && row && now.getTime() >= row.fetchedAt && now.getTime() - row.fetchedAt < cacheMs &&
         todayInTimeZone(family.timezone, new Date(row.fetchedAt)) === request.date &&
         row.quotes.length && row.quotes.every((q) => q.provider === provider &&
+          (provider !== 'xaus' || q.date === goldSpotDate(q.asOf, now, family.timezone)) &&
           (provider !== 'chinawealth' || q.kind === 'nav') &&
           (provider !== 'eastmoney' || q.kind !== 'nav' || q.fundName) &&
           q.date <= request.date && quoteToValuation({ ...request, date: q.date }, q))) {
@@ -195,7 +214,16 @@ export class QuoteClient {
     }
     const ongoing = this.pending.get(id);
     if (ongoing) return { quotes: await ongoing, cached: true };
-    const result = this.request(provider, request, now, apiKey);
+    const result = this.request(provider, request, now, family.timezone, apiKey).then((quotes) => {
+      // Reject a delayed spot price before concurrent refreshes can consume the shared result.
+      const latest = quotes.at(-1);
+      const previous = row?.quotes.at(-1);
+      if (provider === 'xaus' && previous?.kind === 'spot' && previous.asOf && latest?.asOf &&
+          Date.parse(latest.asOf) < Date.parse(previous.asOf)) {
+        throw new ProviderError('stale');
+      }
+      return quotes;
+    });
     this.pending.set(id, result);
     try {
       const quotes = await result;
@@ -203,7 +231,10 @@ export class QuoteClient {
         throw new ProviderError('conflict');
       }
       const data = { instrument: key, fetchedAt: now.getTime(), quotes };
-      db.delete(marketCache).where(lt(marketCache.fetchedAt, now.getTime() - CACHE_MS)).run();
+      // Keep the last public gold observation for timestamp comparisons beyond its one-minute reuse window.
+      db.delete(marketCache).where(and(
+        lt(marketCache.fetchedAt, now.getTime() - CACHE_MS), ne(marketCache.instrument, instrument('xaus', GOLD_SPOT, family)),
+      )).run();
       db.insert(marketCache).values(data).onConflictDoUpdate({ target: marketCache.instrument, set: data }).run();
       return { quotes, cached: false };
     } finally {

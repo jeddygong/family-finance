@@ -30,12 +30,12 @@ export function previewFund(symbol: string, exchange: string): Promise<FundPrevi
   return apiRequest('/api/market/fund-preview', { method: 'POST', body: { symbol, exchange } });
 }
 
-export function previewChinaWealth(prodRegCode: string): Promise<ChinaWealthPreview> {
-  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode } });
+export function previewChinaWealth(prodRegCode: string, currency?: 'CNY' | 'USD'): Promise<ChinaWealthPreview> {
+  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode, currency } });
 }
 
-export function previewChinaWealthNav(prodRegCode: string, subShareCode: string): Promise<FundPreview> {
-  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode, subShareCode } });
+export function previewChinaWealthNav(prodRegCode: string, subShareCode: string, currency?: 'CNY' | 'USD'): Promise<FundPreview> {
+  return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode, subShareCode, currency } });
 }
 
 export function syncMarket(scope: { holdingId?: string; memberId?: string; failedOnly?: boolean }): Promise<MarketSyncResult> {

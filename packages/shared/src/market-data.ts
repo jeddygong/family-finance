@@ -15,8 +15,10 @@ export interface QuoteRequest {
 export interface MarketQuote extends QuoteRequest {
   /** Confirmed fund or bank product name, when supplied alongside the NAV. */
   fundName?: string;
+  /** UTC observation timestamp for intraday spot prices. */
+  asOf?: string;
   unitPrice: string;
-  kind: 'close' | 'nav' | 'estimate';
+  kind: 'close' | 'nav' | 'spot' | 'estimate';
   provider: string;
 }
 
@@ -25,14 +27,20 @@ export interface MarketDataProvider {
   getQuote(request: Readonly<QuoteRequest>): Promise<MarketQuote | null>;
 }
 
-// This is the only bridge from a future quote to a manual valuation draft.
-// No automatic writes, FX conversion, prior-day fallback or estimates.
+// Gold has one per-gram spot identity, independent of any local product code.
+export const GOLD_SPOT = { symbol: 'XAU', exchange: 'GRAM' } as const;
+
+// Only the dedicated gold feed may supply intraday observations.
 export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | null) {
   if (!quote || !request.symbol.trim() || !isIsoDate(request.date) ||
-      !quote.provider.trim() || (quote.kind !== 'nav' && quote.kind !== 'close') ||
+      !quote.provider.trim() ||
       request.symbol !== quote.symbol || request.exchange !== quote.exchange ||
       request.currency !== quote.currency || request.date !== quote.date ||
       decimalUnits(quote.unitPrice) === null) return null;
+  if (quote.provider === 'xaus') {
+    if (quote.kind !== 'spot' || request.symbol !== GOLD_SPOT.symbol || request.exchange !== GOLD_SPOT.exchange ||
+        !quote.asOf || !Number.isFinite(Date.parse(quote.asOf)) || Number(quote.unitPrice) <= 0) return null;
+  } else if (quote.kind !== 'nav' && quote.kind !== 'close') return null;
   return {
     type: 'valuation' as const,
     occurredOn: quote.date,
@@ -42,18 +50,18 @@ export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | nul
 
 /** Fixed start of the daily refresh window in the household time zone. */
 export const MARKET_SYNC_TIME = '21:00';
-export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
+export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'xaus', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
 export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
-export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth'> | 'off';
+export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth' | 'xaus'> | 'off';
 export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'restricted' | 'no_data' | 'currency'
-  | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict';
+  | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict' | 'fx_unavailable';
 
 // Batch retry only transient failures. A missing disclosure is not a failed lookup.
 export function retryableMarketFailure(error: MarketFailure | null | undefined) {
-  return error === 'unavailable' || error === 'conflict' || error === 'stale' || error === 'restricted';
+  return error === 'unavailable' || error === 'fx_unavailable' || error === 'conflict' || error === 'stale' || error === 'restricted';
 }
 export type FundPreview =
-  | { ok: true; symbol: string; name: string; unitPrice: string; date: string }
+  | { ok: true; symbol: string; name: string; unitPrice: string; date: string; usdCnyRate?: string }
   | { ok: false; error: MarketFailure | 'disabled' };
 export type ChinaWealthPreview =
   | { ok: true; prodRegCode: string; name: string; subShareCodes: string[] }
@@ -68,6 +76,7 @@ export interface MarketSettings {
   chinaEnabled: boolean;
   chinaWealthEnabled?: boolean;
   chinaWealthAvailable?: boolean;
+  goldEnabled?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;
   customAvailable: boolean;
@@ -77,13 +86,14 @@ export interface MarketSettings {
   version: number;
 }
 // Public subset for authenticated members. Credentials and quotas stay admin-only.
-export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'chinaWealthEnabled' | 'globalProvider' | 'autoSync'>;
+export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'chinaWealthEnabled' | 'goldEnabled' | 'globalProvider' | 'autoSync'>;
 
 export interface MarketSettingsInput {
   yahooAuthorized?: boolean;
   version: number;
   chinaEnabled: boolean;
   chinaWealthEnabled?: boolean;
+  goldEnabled?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;
   // Omit to keep an existing key, null to explicitly remove it.

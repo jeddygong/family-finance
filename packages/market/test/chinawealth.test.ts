@@ -74,6 +74,24 @@ it('uses the selected class for the cache identity and only takes dated unit NAV
   });
 });
 
+it('accepts USD details and unit NAVs only when the product and every share quote match the requested currency', async () => {
+  const usd = { ...request, currency: 'USD' as const };
+  const { input } = fixture({
+    ...product, prodBasicInfoVo: { ...product.prodBasicInfoVo, collCcy: 'USD' },
+  });
+  await expect(previewChinaWealth({ ...input, request: usd })).resolves.toMatchObject({ ok: true, prodRegCode });
+  await expect(previewChinaWealth(input)).rejects.toMatchObject({ code: 'currency' });
+  await expect(previewChinaWealth({ ...fixture(product).input, request: usd })).rejects.toMatchObject({ code: 'currency' });
+
+  const row = { ...observation, currency: 'USD' };
+  const history = fixture({ list: [row] });
+  await expect(fetchMarketQuotes({ ...history.input, request: usd })).resolves.toMatchObject([
+    { currency: 'USD', unitPrice: observation.shareNetVal, kind: 'nav' },
+  ]);
+  const mixed = fixture({ list: [row, { ...observation, netValueDate: '2026-12-28' }] });
+  await expect(fetchMarketQuotes({ ...mixed.input, request: usd })).rejects.toMatchObject({ code: 'currency' });
+});
+
 it.each([
   [{ subShareCode: '133064AM', shareNetVal: '1.0161' }, 'invalid_symbol'],
   [{ prodRegCode: 'Z7001626000530' }, 'invalid_symbol'],
@@ -91,7 +109,7 @@ it('does not query with an incomplete or invalid identity, a missing server key 
   const { input, fetcher } = fixture(null);
   await expect(previewChinaWealth({ ...input, chinaWealthSignKey: undefined })).rejects.toMatchObject({ code: 'unavailable' });
   await expect(fetchMarketQuotes({ ...input, signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'unavailable' });
-  for (const patch of [{ symbol: subShareCode }, { exchange: '' }, { currency: 'USD' }] as const) {
+  for (const patch of [{ symbol: subShareCode }, { exchange: '' }, { currency: 'EUR' }] as const) {
     await expect(fetchMarketQuotes({ ...input, request: { ...request, ...patch } })).rejects.toThrow();
   }
   expect(fetcher).not.toHaveBeenCalled();

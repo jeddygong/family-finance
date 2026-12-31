@@ -13,6 +13,7 @@ import { demoAwareLabel, holdingTypeLabel, institutionLabel, localizeMessage, un
 import AmountText from '../../components/common/AmountText.vue';
 import HoldingEventDialog from '../../components/business/HoldingEventDialog.vue';
 import HoldingGain from './HoldingGain.vue';
+import HoldingProductCodes from './HoldingProductCodes.vue';
 import DailyGainDialog from './DailyGainDialog.vue';
 import MarketLabel from './MarketLabel.vue';
 import MarketAction from './MarketAction.vue';
@@ -248,13 +249,13 @@ const dailyHint = computed(() =>
                 <span v-if="row.summary.usdMarketCents != null && !hideAmounts" class="table-sub mono">
                   {{ formatCurrency(row.summary.usdMarketCents, row.currency) }} × {{ row.summary.lastUsdCnyRate }}
                 </span>
-                <span v-if="row.salesCode" class="table-sub">
-                  {{ t('bankSales.code') }} <span class="mono">{{ row.salesCode }}</span>
-                </span>
-                <span v-if="row.symbol && row.symbol !== row.salesCode" class="table-sub mono">
-                  {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
-                </span>
               </RouterLink>
+            </template>
+          </el-table-column>
+
+          <el-table-column :label="t('bankSales.product')" min-width="116">
+            <template #default="{ row }">
+              <HoldingProductCodes :holding="row as EnrichedHolding" />
             </template>
           </el-table-column>
 
@@ -447,8 +448,6 @@ const dailyHint = computed(() =>
               <span>
                 {{ t('holdingCreate.instLabel') }} · {{ institutions.get(item.institutionId) }}
               </span>
-              <span v-if="item.salesCode">{{ t('bankSales.code') }} <span class="mono">{{ item.salesCode }}</span></span>
-              <span v-if="item.symbol && item.symbol !== item.salesCode" class="mono">{{ item.symbol }}</span>
               <span>{{ t('positions.boughtOn') }} · <time class="mono">{{ item.firstBoughtOn }}</time></span>
               <span v-if="item.summary.quantity != null">
                 {{ unitLabel(item.type, 'quantity') }} · <span class="mono">{{ hideAmounts ? '••••' : item.summary.quantity }}</span>
@@ -458,6 +457,7 @@ const dailyHint = computed(() =>
               </span>
             </div>
 
+            <HoldingProductCodes :holding="item" />
             <MarketLabel
               v-if="item.market && item.summary.status === 'active'"
               :market="item.market"

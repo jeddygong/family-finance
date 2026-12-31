@@ -8,6 +8,7 @@ import {
   MESSAGES,
   convertForeignCents,
   isUsdCnyRate,
+  isWealthType,
   formatISODate,
   unitValueCents,
   validateHoldingDraft,
@@ -135,19 +136,20 @@ const unitPrice = computed({
 const hasInitialValuation = computed(() =>
   unitsMode.value ? !!unitPrice.value.trim() : !!form.initialValuation.trim(),
 );
+const usdNav = computed(() => unitsMode.value && form.currency === 'USD' ? published.value : undefined);
 const separateRate = computed(() =>
-  principalUsesFx.value && form.firstBoughtOn < auth.today && hasInitialValuation.value,
+  principalUsesFx.value && (form.firstBoughtOn < auth.today || !!usdNav.value) && hasInitialValuation.value,
 );
 const effectiveValuationRate = computed(() => {
   if (!isForeign.value) return '';
   if (principalInBase.value) return valuationRate.value;
-  return separateRate.value && valuationRate.value ? valuationRate.value : usdCnyRate.value;
+  return separateRate.value && (valuationRate.value || usdNav.value) ? valuationRate.value : usdCnyRate.value;
 });
 const ratesValid = computed(() => {
   if (!isForeign.value) return true;
   if (principalInBase.value) return !hasInitialValuation.value || isUsdCnyRate(valuationRate.value);
   return isUsdCnyRate(usdCnyRate.value) &&
-    (!separateRate.value || !valuationRate.value || isUsdCnyRate(valuationRate.value));
+    (!separateRate.value || (!usdNav.value && !valuationRate.value) || isUsdCnyRate(valuationRate.value));
 });
 const canSave = computed(() => ratesValid.value && funding.value?.canSave && !instrument.value?.pending);
 // Never reinterpret an amount already typed in a different currency.
@@ -228,7 +230,7 @@ async function handleSubmit() {
     ...form,
     ...funding.value.payload,
     name: form.name.trim(),
-    salesCode: form.type === 'bank_wealth' ? form.salesCode.trim().toUpperCase() : undefined,
+    salesCode: isWealthType(form.type) ? form.salesCode.trim().toUpperCase() : undefined,
     symbol: form.symbol.trim(),
     exchange: form.exchange.trim(),
     currency: form.currency,
@@ -237,7 +239,7 @@ async function handleSubmit() {
     initialValuation: byUnit ? '' : form.initialValuation.trim(),
     initialQuantity: byUnit ? form.initialQuantity.trim() : '',
     initialUnitPrice: byUnit ? unitPrice.value.trim() : '',
-    initialValuationOn: !isForeign.value && byUnit ? published.value?.date : undefined,
+    initialValuationOn: byUnit ? published.value?.date : undefined,
     usdCnyRate: principalUsesFx.value ? usdCnyRate.value.trim() : undefined,
     valuationUsdCnyRate: isForeign.value && hasInitialValuation.value
       ? (principalInBase.value ? valuationRate.value.trim() : (separateRate.value ? valuationRate.value.trim() || undefined : undefined))
@@ -259,6 +261,7 @@ async function handleSubmit() {
   try {
     const result = await createHolding({
       ...draft,
+      rememberBankMapping: isWealthType(form.type) ? instrument.value?.rememberBankMapping ?? false : undefined,
       id: mutationId,
       maturityOn: draft.maturityOn || undefined,
       initialValuation: draft.initialValuation || undefined,
@@ -317,7 +320,7 @@ async function handleSubmit() {
 
       <div class="form-grid form-grid-2">
         <el-form-item
-          :label="t(form.type === 'bank_wealth' ? 'mapping.bank' : 'holdingCreate.instLabel')"
+          :label="t(isWealthType(form.type) ? 'mapping.bank' : 'holdingCreate.instLabel')"
           required :error="fieldError('institution')"
         >
           <el-select v-model="form.institutionId" :placeholder="t('holdingCreate.instPlaceholder')">
@@ -542,6 +545,7 @@ async function handleSubmit() {
       <UsdRateField
         v-if="isForeign && principalInBase"
         v-model="valuationRate"
+        :nav="usdNav"
         :from-currency="form.currency"
         :label="t('usd.settlementRate', { from: form.currency, to: currencyCode })"
         :optional="!hasInitialValuation"
@@ -550,8 +554,9 @@ async function handleSubmit() {
       <UsdRateField
         v-else-if="separateRate"
         v-model="valuationRate"
+        :nav="usdNav"
         :from-currency="form.currency"
-        optional
+        :optional="!usdNav"
       />
 
       <InvestmentFundingFields

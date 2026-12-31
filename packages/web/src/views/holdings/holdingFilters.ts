@@ -1,10 +1,8 @@
-import { HOLDING_TYPES, type CurrencyCode, type HoldingType } from '@family-finance/shared';
+import { HOLDING_TYPES, type CurrencyCode } from '@family-finance/shared';
 import type { EnrichedHolding } from '../../api/holdings';
 
-export function productTypes(currency: CurrencyCode, editing?: HoldingType) {
-  return HOLDING_TYPES.filter(key => editing
-    ? (editing === 'usd_wealth') === (key === 'usd_wealth')
-    : key !== 'usd_wealth' || currency !== 'USD');
+export function productTypes(currency: CurrencyCode) {
+  return HOLDING_TYPES.filter(key => key !== 'usd_wealth' || currency !== 'USD');
 }
 
 type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type' | 'name' | 'symbol' | 'salesCode' | 'chinaWealthRegCode'> & {

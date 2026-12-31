@@ -23,6 +23,12 @@ import {
 } from '../src/index';
 
 const holding = { id: 'h', firstBoughtOn: '2026-01-01', type: 'fund', maturityOn: null } as const;
+it('does not treat pre-switch local trades as zero USD cash flow when deriving a close', () => {
+  const basis = dailyGainBasis([event(1, 1, 'buy_initial', 71000), event(2, 2, 'buy_more', 7100)], '2026-01-02', 'CNY', 'USD');
+  expect(dailyGainPlan(basis, { gain: '5', previousValue: '100', previousRate: '7.1', usdCnyRate: '7.1' }, 'CNY', 'USD'))
+    .toEqual({ error: 'mixedFlows' });
+});
+
 it('requires a real previous close, skips deleted marks and respects whole currency precision', () => {
   const basis = dailyGainBasis([
     event(1, 1, 'buy_initial', 10000),

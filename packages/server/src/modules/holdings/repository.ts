@@ -191,6 +191,7 @@ export function updateHoldingWithOptimisticLock(
     name: string;
     institutionId: string;
     type: HoldingType;
+    currency: HoldingRow['currency'];
     symbol: string;
     exchange: string;
     chinaWealthRegCode: string;
@@ -210,6 +211,7 @@ export function updateHoldingWithOptimisticLock(
       name: options.name,
       institutionId: options.institutionId,
       type: options.type,
+      currency: options.currency,
       symbol: options.symbol,
       exchange: options.exchange,
       chinaWealthRegCode: options.chinaWealthRegCode,

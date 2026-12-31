@@ -220,6 +220,16 @@ export function validateNewHoldingEvent(options: {
   );
 }
 
+/** A change of product type does not change the currency in which an older
+ * trade or valuation was entered. Only foreign entries carry an FX snapshot. */
+export function holdingEventCurrency(
+  event: Pick<HoldingEventRecord, 'usdAmountCents' | 'usdCnyRate'>,
+  baseCurrency: CurrencyCode,
+  holdingCurrency: CurrencyCode,
+): CurrencyCode {
+  return event.usdAmountCents == null && event.usdCnyRate == null ? baseCurrency : holdingCurrency;
+}
+
 export function validateEditHoldingEvent(options: {
   holding: Pick<HoldingRecord, 'id' | 'type' | 'firstBoughtOn' | 'maturityOn'> & Partial<Pick<HoldingRecord, 'currency'>>;
   existingEvents: ReadonlyArray<HoldingEventRecord>;
@@ -237,20 +247,13 @@ export function validateEditHoldingEvent(options: {
   const { holding, existingEvents, targetEventId, occurredOn, amount, today } = options;
   const baseCurrency = options.currency ?? DEFAULT_CURRENCY;
   const holdingCurrency = resolveHoldingCurrency(holding, baseCurrency);
-  const isForeign = holdingCurrency !== baseCurrency;
   const activeEvents = sortHoldingEvents(existingEvents);
   const target = activeEvents.find((event) => event.id === targetEventId);
   if (!target) {
     return [{ field: 'id', message: '找不到这条变动记录' }];
   }
 
-  const baseCurrencyInitial =
-    isForeign &&
-    target.type === 'buy_initial' &&
-    target.usdAmountCents == null &&
-    target.usdCnyRate == null &&
-    options.usdCnyRate === undefined;
-  const entryCurrency = isForeign && !baseCurrencyInitial ? holdingCurrency : baseCurrency;
+  const entryCurrency = holdingEventCurrency(target, baseCurrency, holdingCurrency);
 
   const effectiveMinDate =
     target.type === 'buy_initial' ? '0000-01-01' : holding.firstBoughtOn;
@@ -281,7 +284,7 @@ export function validateEditHoldingEvent(options: {
 
   if (errors.length > 0) return errors;
 
-  const rate = baseCurrencyInitial ? undefined : (options.usdCnyRate ?? target.usdCnyRate ?? undefined);
+  const rate = options.usdCnyRate ?? target.usdCnyRate ?? undefined;
   const fee = options.fee ?? centsToDecimalString(target.usdFeeCents ?? target.feeCents ?? 0, entryCurrency);
   const fxErrors = validateSettlement(holding.type, baseCurrency, rate, {
     amount, fee, quantity, unitPrice, holdingCurrency, entryCurrency,

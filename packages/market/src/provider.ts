@@ -7,6 +7,8 @@ export interface ProviderInput {
   provider: MarketProviderId;
   request: Readonly<QuoteRequest>;
   now: Date;
+  /** Used locally to assign a household date to a spot observation. */
+  timezone?: string;
   apiKey?: string;
   chinaWealthSignKey?: string;
   customUrl?: string;
@@ -29,12 +31,13 @@ export function quote(
   { provider, request }: ProviderInput,
   date: string,
   value: string | number,
-  kind: 'close' | 'nav' = 'close',
+  kind: 'close' | 'nav' | 'spot' = 'close',
+  asOf?: string,
 ): MarketQuote {
   const unitPrice = typeof value === 'number'
     ? value.toFixed(8).replace(/\.?0+$/, '') : value.trim();
   const { symbol, exchange, currency } = request;
-  const result = { provider, symbol, exchange, currency, date, unitPrice, kind };
+  const result = { provider, symbol, exchange, currency, date, unitPrice, kind, ...(asOf ? { asOf } : {}) };
   check(Number(unitPrice) > 0 && quoteToValuation({ ...request, date }, result));
   return result;
 }

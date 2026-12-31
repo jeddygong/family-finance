@@ -32,6 +32,50 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('lets a linked holding gain a sales code without a new lookup or a household suggestion', async () => {
+  const preview = vi.spyOn(market, 'previewChinaWealth').mockResolvedValue(product);
+  vi.spyOn(holdings, 'fetchBankMappings').mockResolvedValue({ items: [] });
+  const editor = form({ chinaWealthRegCode: mapping.chinaWealthRegCode, symbol: mapping.symbol });
+  editor.sales.value = mapping.salesCode;
+  expect(editor.pending.value).toBe(false);
+  await vi.advanceTimersByTimeAsync(350);
+  expect(preview).not.toHaveBeenCalled();
+  expect(editor.link.unchanged.value).toBe(true);
+  expect(editor.pending.value).toBe(false);
+  expect(editor.canRemember.value).toBe(true);
+  expect(editor.rememberBankMapping.value).toBe(false);
+
+  await editor.lookup();
+  expect(editor.link.selected.value).toBe(mapping.symbol);
+  expect(editor.pending.value).toBe(false);
+  expect(editor.rememberBankMapping.value).toBe(false);
+  editor.remember.value = true;
+  expect(editor.rememberBankMapping.value).toBe(true);
+  editor.registration.value = 'Z7001626000529';
+  expect(editor.pending.value).toBe(true);
+  expect(editor.rememberBankMapping.value).toBe(false);
+  editor.registration.value = mapping.chinaWealthRegCode;
+  expect(editor.pending.value).toBe(false);
+  expect(editor.remember.value).toBe(false);
+});
+
+it('allows sharing later and only hides the option for an exact household match', async () => {
+  vi.spyOn(holdings, 'fetchBankMappings')
+    .mockResolvedValueOnce({ items: [{ ...mapping, symbol: '26G2085F' }] })
+    .mockResolvedValueOnce({ items: [mapping] });
+  const editor = form(mapping);
+  await vi.advanceTimersByTimeAsync(350);
+  expect(editor.canRemember.value).toBe(true);
+  editor.remember.value = true;
+  expect(editor.rememberBankMapping.value).toBe(true);
+  editor.retry.value++;
+  await vi.advanceTimersByTimeAsync(350);
+  expect(editor.saved.value).toBe(true);
+  expect(editor.canRemember.value).toBe(false);
+  expect(editor.rememberBankMapping.value).toBe(false);
+  expect(editor.pending.value).toBe(false);
+});
+
 it('debounces household-only suggestions and verifies the exact chosen share with the registration alone', async () => {
   const other = { ...mapping, id: 'second', symbol: '26G2085F' };
   const search = vi.spyOn(holdings, 'fetchBankMappings').mockResolvedValue({ items: [other, mapping] });
@@ -47,17 +91,18 @@ it('debounces household-only suggestions and verifies the exact chosen share wit
   expect(editor.registration.value).toBe('');
   expect(editor.symbol.value).toBe('');
   await editor.verify(editor.matches.value[1]!);
-  expect(preview.mock.calls).toEqual([[mapping.chinaWealthRegCode]]);
+  expect(preview.mock.calls).toEqual([[mapping.chinaWealthRegCode, 'CNY']]);
   expect(editor.symbol.value).toBe(mapping.symbol);
   expect(editor.verified.value).toBe(true);
   expect(editor.pending.value).toBe(false);
   editor.symbol.value = other.symbol;
-  expect(editor.pending.value).toBe(true);
-  editor.confirmed.value = true;
+  expect(editor.saved.value).toBe(true);
+  expect(editor.canRemember.value).toBe(false);
   expect(editor.pending.value).toBe(false);
   editor.bank.value = 'another';
-  expect(editor.pending.value).toBe(true);
-  expect(editor.confirmed.value).toBe(false);
+  expect(editor.pending.value).toBe(false);
+  expect(editor.canRemember.value).toBe(true);
+  expect(editor.rememberBankMapping.value).toBe(false);
 });
 
 it('refuses to auto-select a different sole share even on retry and allows explicit correction', async () => {
@@ -71,12 +116,12 @@ it('refuses to auto-select a different sole share even on retry and allows expli
   expect(editor.symbol.value).toBe('');
   expect(editor.pending.value).toBe(true);
   editor.symbol.value = '26G2085F';
-  expect(editor.needsConfirmation.value).toBe(true);
-  editor.confirmed.value = true;
+  expect(editor.canRemember.value).toBe(true);
+  expect(editor.rememberBankMapping.value).toBe(false);
   expect(editor.pending.value).toBe(false);
 });
 
-it('leaves manual codes and existing links intact until the user explicitly confirms a changed association', async () => {
+it('rejects invalid sales codes but allows valid edits with the feed off and resets sharing on bank changes', async () => {
   const search = vi.spyOn(holdings, 'fetchBankMappings').mockResolvedValue({ items: [] });
   const editor = form(mapping, false);
   expect(editor.pending.value).toBe(false);
@@ -88,11 +133,14 @@ it('leaves manual codes and existing links intact until the user explicitly conf
   expect(search).not.toHaveBeenCalled();
   expect(editor.symbol.value).toBe(mapping.symbol);
   expect(editor.registration.value).toBe(mapping.chinaWealthRegCode);
-  expect(editor.needsConfirmation.value).toBe(true);
-  editor.confirmed.value = true;
+  expect(editor.pending.value).toBe(false);
+  expect(editor.canRemember.value).toBe(true);
+  editor.remember.value = true;
   editor.bank.value = 'another';
-  expect(editor.pending.value).toBe(true);
+  expect(editor.rememberBankMapping.value).toBe(false);
+  expect(editor.pending.value).toBe(false);
   editor.sales.value = '';
+  expect(editor.canRemember.value).toBe(false);
   expect(editor.pending.value).toBe(false);
 });
 

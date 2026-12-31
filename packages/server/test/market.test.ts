@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { marketRequests, marketSettings } from '../src/db/schema';
+import { marketCache, marketRequests, marketSettings } from '../src/db/schema';
 import { reserveRequest } from '../src/modules/market/settings';
 import { createTestApp } from './helpers/create-test-app';
 import { createSessionClient, setupLedger, type SessionClient } from './helpers/api-client';
@@ -175,14 +175,14 @@ describe('market connections', () => {
     const { app, admin, member, calls } = await household();
     expect((await createSessionClient(app).get(capabilities)).statusCode).toBe(401);
     expect((await member.get(capabilities)).json()).toEqual({
-      chinaEnabled: false, chinaWealthEnabled: false, globalProvider: 'off', autoSync: true,
+      chinaEnabled: false, chinaWealthEnabled: false, goldEnabled: false, globalProvider: 'off', autoSync: true,
     });
     const selection = { chinaEnabled: true, globalProvider: 'custom', autoSync: false };
     expect((await save(admin, { ...selection, version: 0, keys: { custom: 'test-only' } })).statusCode).toBe(200);
     for (const client of [admin, member]) {
       const response = await client.get(capabilities);
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ ...selection, chinaWealthEnabled: false });
+      expect(response.json()).toEqual({ ...selection, chinaWealthEnabled: false, goldEnabled: false });
       expect(response.headers['cache-control']).toBe('no-store');
     }
     expect((await member.get(settings)).statusCode).toBe(403);
@@ -247,10 +247,10 @@ describe('market connections', () => {
     expect(next.calls[1]?.headers.has('authorization')).toBe(false);
   });
 
-  it('allows each mainland source 500 requests per rolling 24 hours independently', async () => {
+  it('allows the mainland and gold sources 500 requests each per rolling 24 hours independently', async () => {
     const { app, admin, clock } = await household();
     const now = clock.now.getTime();
-    const sources = ['chinawealth', 'eastmoney'] as const;
+    const sources = ['chinawealth', 'eastmoney', 'xaus'] as const;
     for (const provider of sources) {
       app.dbClient.db.insert(marketRequests).values(Array.from({ length: 499 }, (_, i) => ({
         provider, requestedAt: now - (i + 1) * 120_000,
@@ -261,6 +261,7 @@ describe('market connections', () => {
     expect((await admin.get(settings)).json().quotas).toMatchObject({
       chinawealth: { used: 500, limit: 500, perMinute: 4 },
       eastmoney: { used: 500, limit: 500, perMinute: 10 },
+      xaus: { used: 500, limit: 500, perMinute: 4 },
     });
     const firstExpiry = now - 499 * 120_000 + 86_400_000;
     for (const provider of sources) {
@@ -285,6 +286,143 @@ describe('market connections', () => {
     expect(calls).toHaveLength(25);
     clock.now = new Date(clock.now.getTime() + 86400000);
     expect(await attempt()).toEqual({ ok: false, error: 'unavailable' });
+  });
+});
+
+describe('gold spot prices', () => {
+  const selection = { version: 0, globalProvider: 'off', chinaEnabled: false, autoSync: true };
+  const gold = { ...selection, goldEnabled: true };
+  const provider = 'xaus';
+  function spot(observed: Date, price = 765.0424) {
+    const asOf = observed.toISOString();
+    return Response.json({
+      xau: { price, currency: 'CNY', unit: 'gram' }, price_as_of: asOf,
+      data_state: { status: 'fresh', as_of: asOf }, stale: false, fx_stale: false,
+    });
+  }
+
+  it('requires admin opt-in for probes and sync, and preserves the preference on older client saves', async () => {
+    const { admin, member, create, app, calls, clock, scenario } = await household();
+    const holdingId = await create({ type: 'gold', symbol: '' });
+    expect((await admin.get(settings)).json().goldEnabled).toBe(false);
+    expect((await save(member, gold)).statusCode).toBe(403);
+    expect((await save(admin, { ...selection, globalProvider: provider })).statusCode).toBe(400);
+    expect((await admin.post(probe, { provider })).statusCode).toBe(400);
+    expect((await admin.post(sync, { holdingId })).json().items).toEqual([]);
+    expect((await save(admin, gold)).json().goldEnabled).toBe(true);
+    expect((await save(admin, { ...selection, version: 1, autoSync: false })).json().goldEnabled).toBe(true);
+    expect((await member.get(capabilities)).json()).toMatchObject({ goldEnabled: true, autoSync: false });
+    expect((await member.post(probe, { provider })).statusCode).toBe(403);
+    expect((await admin.post(probe, { provider, apiKey: 'unused' })).statusCode).toBe(400);
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(0);
+    clock.now = new Date('2026-05-08T16:10:00Z');
+    scenario.respond = async () => spot(clock.now);
+    expect((await admin.post(probe, { provider })).json()).toMatchObject({
+      ok: true, symbol: 'XAU', date: '2026-05-09', unitPrice: '765.0424', currency: 'CNY',
+    });
+    expect((await admin.post(sync, { holdingId })).json().items[0]).toMatchObject({ status: 'updated', date: '2026-05-09' });
+    expect((await save(admin, { ...selection, version: 2, goldEnabled: false })).json().goldEnabled).toBe(false);
+    expect((await admin.post(probe, { provider })).statusCode).toBe(400);
+    expect((await admin.post(sync, {})).json().items).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('schedules gold alone, shares one per-gram quote and leaves missing units, other currencies and manual marks alone', async () => {
+    const { admin, create, detail, app, calls, clock, scenario } = await household();
+    const first = await create({ type: 'gold', symbol: '', initialQuantity: '1.5' });
+    const second = await create({ type: 'gold', symbol: 'PRIVATE', exchange: 'Local', initialQuantity: '2' });
+    const missing = await create({ type: 'gold', initialQuantity: undefined });
+    const foreign = await create({ type: 'gold', currency: 'USD', initialAmountCurrency: 'CNY' });
+    const manual = await create({ type: 'gold', symbol: 'BAR' });
+    expect((await admin.post('/api/holdings/' + manual + '/events', { type: 'valuation', amount: '1200' })).statusCode).toBe(201);
+    await save(admin, gold);
+    scenario.respond = async () => spot(clock.now);
+    await app.market.runScheduled();
+    expect(calls).toHaveLength(1);
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ currency: 'CNY', unit: 'gram', compact: '1' });
+    expect(calls[0]!.headers.has('authorization')).toBe(false);
+    expect((await detail(first)).summary.currentMarketCents).toBe(114756);
+    expect((await detail(second)).summary.currentMarketCents).toBe(153008);
+    expect((await detail(second)).holding.market).toMatchObject({ provider, quoteApplied: true, autoSync: true });
+    expect((await detail(missing)).holding.market.mode).toBe('missing_units');
+    expect((await detail(foreign)).holding.market.provider).toBeNull();
+    expect((await detail(manual)).summary.currentMarketCents).toBe(120000);
+    expect((await detail(manual)).holding.market.quoteApplied).toBe(false);
+    expect((await admin.get(settings)).json().quotas.xaus.used).toBe(1);
+  });
+
+  it('reuses a spot price for one minute, then updates the same valuation and rejects older intraday observations', async () => {
+    const { admin, create, app, detail, calls, clock, scenario } = await household();
+    const holdingId = await create({ type: 'gold', symbol: '', initialQuantity: '1' });
+    await save(admin, gold);
+    const refresh = async () => (await admin.post(sync, { holdingId })).json().items[0];
+    scenario.respond = async () => spot(clock.now, 750);
+    expect(await refresh()).toMatchObject({ status: 'updated', cached: false });
+    clock.now = new Date('2026-05-08T12:30:59Z');
+    expect(await refresh()).toMatchObject({ status: 'unchanged', cached: true });
+    clock.now = new Date('2026-05-08T12:31:00Z');
+    scenario.respond = async () => spot(clock.now, 751);
+    expect(await refresh()).toMatchObject({ status: 'updated', cached: false });
+    const updated = await detail(holdingId);
+    expect(updated.events).toHaveLength(2);
+    expect(updated.summary.currentMarketCents).toBe(75100);
+    const cached = () => app.dbClient.db.select().from(marketCache).get();
+    const prior = cached();
+    await save(admin, { ...selection, version: 1, autoSync: false });
+    clock.now = new Date('2026-05-08T12:32:00Z');
+    scenario.respond = async () => spot(new Date('2026-05-08T12:30:30Z'), 749);
+    expect(await refresh()).toMatchObject({ status: 'failed', error: 'stale' });
+    expect(cached()).toEqual(prior);
+    expect((await detail(holdingId)).events).toEqual(updated.events);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('uses the weight after same-day trades without changing the earlier spot valuation', async () => {
+    const { admin, create, detail, clock, scenario } = await household();
+    const holdingId = await create({ type: 'gold', symbol: '', initialQuantity: '2' });
+    await save(admin, gold);
+    scenario.respond = async () => spot(clock.now, 750);
+    const refresh = async () => (await admin.post(sync, { holdingId })).json().items[0];
+    const trade = async (type: string, amount: string) => {
+      const response = await admin.post('/api/holdings/' + holdingId + '/events', {
+        type, amount, quantity: '1', funding: 'historical',
+      });
+      expect(response.statusCode).toBe(201);
+    };
+    await refresh();
+    await trade('buy_more', '730');
+    expect(await refresh()).toMatchObject({ status: 'updated', cached: true });
+    expect((await detail(holdingId)).summary.currentMarketCents).toBe(225000);
+    await trade('redeem_part', '760');
+    clock.now = new Date('2026-05-08T12:32:00Z');
+    scenario.respond = async () => spot(clock.now, 755);
+    expect(await refresh()).toMatchObject({ status: 'updated', cached: false });
+    expect(await refresh()).toMatchObject({ status: 'unchanged' });
+    const after = await detail(holdingId);
+    expect(after.summary.currentMarketCents).toBe(151000);
+    expect(after.events.filter((e: { provider: string }) => e.provider === provider)
+      .map((e: { amountCents: number }) => e.amountCents)).toEqual([151000, 225000, 150000]);
+  });
+
+  it.each([
+    ['close', '2026-05-08T12:30:00Z'],
+    ['spot', '2026-05-08T12:14:59Z'],
+  ] as const)('ignores a cached %s with the wrong kind or an expired observation even if just fetched', async (kind, asOf) => {
+    const { admin, create, app, clock, scenario, detail, calls } = await household();
+    const holdingId = await create({ type: 'gold', symbol: '', initialQuantity: '1' });
+    await save(admin, gold);
+    app.dbClient.db.insert(marketCache).values({
+      instrument: '["xaus","XAU","GRAM","CNY"]', fetchedAt: clock.now.getTime(),
+      quotes: [{
+        provider, symbol: 'XAU', exchange: 'GRAM', currency: 'CNY', kind, unitPrice: '650',
+        date: '2026-05-08', asOf,
+      }],
+    }).run();
+    scenario.respond = async () => spot(clock.now, 752);
+    expect((await admin.post(sync, { holdingId })).json().items[0]).toMatchObject({ status: 'updated', cached: false });
+    expect(calls).toHaveLength(1);
+    expect((await detail(holdingId)).summary.currentMarketCents).toBe(75200);
   });
 });
 

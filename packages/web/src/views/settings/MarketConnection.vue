@@ -7,6 +7,7 @@ defineProps<{
   quota: MarketQuota;
   disabled: boolean;
   testing: boolean;
+  perGram?: boolean;
   result?: MarketTestResult;
 }>();
 defineEmits<{ test: [] }>();
@@ -30,7 +31,9 @@ const { t } = useI18n();
         <template v-if="result.symbol">
           <span class="mono">{{ result.symbol }}</span>
           <span v-if="result.subShareCode" class="mono">({{ result.subShareCode }})</span>
-          <span class="mono">{{ result.unitPrice }} {{ result.currency }}</span>
+          <span class="mono">
+            {{ result.unitPrice }} {{ perGram && result.currency ? t('market.perGram', { currency: result.currency }) : result.currency }}
+          </span>
           <time v-if="result.date" class="mono" :datetime="result.date">{{ result.date }}</time>
         </template>
       </template>

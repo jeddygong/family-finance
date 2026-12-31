@@ -24,11 +24,11 @@ const config = { version: 0, globalProvider: 'off', chinaEnabled: false, autoSyn
 const key = 'fixture-only';
 const apps: FastifyInstance[] = [];
 
-async function fixture(currency: 'CNY' | 'USD' = 'CNY') {
+async function fixture(currency: 'CNY' | 'USD' = 'CNY', fx?: typeof fetch) {
   const app = await createTestApp({
     now: () => new Date('2026-05-08T12:30:00.000Z'),
     env: { MARKET_CHINAWEALTH_SIGN_KEY: key },
-    marketFetch: async () => { throw new Error('No external requests in tests'); },
+    marketFetch: fx ?? (async () => { throw new Error('No external requests in tests'); }),
   });
   apps.push(app);
   const { admin, member, adminAccountId, institutions } = await setupLedger(app, { currency, institutionPreset: 'CN' });
@@ -75,7 +75,7 @@ describe('ChinaWealth registration and share classes', () => {
     expect(saved.json()).toMatchObject({ chinaWealthEnabled: true, autoSync: false });
     expect(saved.body).not.toContain(key);
     expect((await member.get('/api/market/capabilities')).json()).toEqual({
-      chinaEnabled: false, chinaWealthEnabled: true, globalProvider: 'off', autoSync: false,
+      chinaEnabled: false, chinaWealthEnabled: true, goldEnabled: false, globalProvider: 'off', autoSync: false,
     });
     expect((await admin.post(probe, { provider: 'chinawealth', apiKey: 'not-allowed' })).statusCode).toBe(400);
     expect(fetchMarketQuotes).not.toHaveBeenCalled();
@@ -126,6 +126,95 @@ describe('ChinaWealth registration and share classes', () => {
     expect((await detail(id)).summary.currentMarketCents).toBe(10110);
   });
 
+  it('previews USD products in a CNY ledger without sharing details or NAVs with CNY requests', async () => {
+    const { admin, save } = await fixture();
+    await save({ chinaWealthEnabled: true });
+    expect((await admin.post(preview, { ...share, currency: 'EUR' })).statusCode).toBe(400);
+    vi.mocked(previewChinaWealth).mockImplementation(async ({ request }) => ({ ...product, name: request.currency }));
+    vi.mocked(fetchMarketQuotes).mockImplementation(async ({ provider, request }) => [{
+      ...request, provider, kind: 'nav', unitPrice: request.currency === 'USD' ? '1.021' : '1.011',
+    }]);
+    for (const [params, currency, unitPrice] of [
+      [{}, 'CNY', '1.011'], [{ currency: 'USD' }, 'USD', '1.021'], [{ currency: 'CNY' }, 'CNY', '1.011'],
+    ] as const) {
+      expect((await admin.post(preview, { prodRegCode, ...params })).json()).toMatchObject({ ok: true, name: currency });
+      expect((await admin.post(preview, { ...share, ...params })).json()).toMatchObject({ ok: true, unitPrice });
+    }
+    expect(previewChinaWealth).toHaveBeenCalledTimes(2);
+    expect(fetchMarketQuotes).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the NAV date for USD conversion and keeps separate CNY and USD marks for the same codes', async () => {
+    const fx = vi.fn<typeof fetch>(async () => new Response(`<Cube>
+      <Cube time="2026-05-08"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.2"/></Cube>
+      <Cube time="2026-05-07"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.1"/></Cube>
+    </Cube>`));
+    const { app, admin, add, save, detail } = await fixture('CNY', fx);
+    await save({ chinaWealthEnabled: true });
+    const usd = { type: 'usd_wealth', initialAmountCurrency: 'CNY', initialAmount: '700', salesCode: 'BANK1' };
+    const first = await add(usd);
+    const initial = await add({ ...usd, initialUnitPrice: '1.30', initialValuationOn: '2026-05-07', valuationUsdCnyRate: '7' });
+    const local = await add();
+    const manual = await add({ ...usd, chinaWealthRegCode: '' });
+    vi.mocked(fetchMarketQuotes).mockImplementation(async ({ provider, request }) =>
+      ['2026-05-07', '2026-05-08'].map(date => ({
+        ...request, date, provider, kind: 'nav', unitPrice: request.currency === 'USD' ? '1.10' : '1.05',
+      })));
+    expect((await admin.post(preview, { ...share, currency: 'USD' })).json())
+      .toMatchObject({ unitPrice: '1.10', usdCnyRate: '7.200000', date: '2026-05-08' });
+    await app.market.runScheduled();
+    expect(fx).toHaveBeenCalledTimes(1);
+    expect(fetchMarketQuotes).toHaveBeenCalledTimes(2);
+    expect((await detail(local)).summary.currentMarketCents).toBe(10500);
+    expect((await detail(manual)).holding.market.mode).toBe('manual');
+    const updated = await detail(first);
+    expect(updated.holding).toMatchObject({ salesCode: 'BANK1', currency: 'USD', market: { provider: 'chinawealth', mode: 'ready' } });
+    expect(updated.events[1]).toMatchObject({ occurredOn: '2026-05-07', usdCnyRate: '7.100000', amountCents: 78100, usdAmountCents: 11000 });
+    expect(updated.events[0]).toMatchObject({ occurredOn: '2026-05-08', usdCnyRate: '7.200000', amountCents: 79200, usdAmountCents: 11000 });
+    expect(updated.summary).toMatchObject({ currentMarketCents: 79200, dailyGainCents: 1100, cumulativeGainCents: 9200 });
+    expect((await detail(initial)).events[1]).toMatchObject({ occurredOn: '2026-05-07', usdCnyRate: '7', amountCents: 91000 });
+    // Provider corrections must refresh both currencies without moving cash or changing the saved rate.
+    await save({ version: 1, autoSync: false });
+    vi.mocked(fetchMarketQuotes).mockImplementationOnce(async ({ provider, request }) =>
+      [{ ...request, provider, kind: 'nav', unitPrice: '1.15' }]);
+    expect((await admin.post(sync, { holdingId: first })).json().items[0].status).toBe('updated');
+    const corrected = await detail(first);
+    expect(corrected.events).toHaveLength(3);
+    expect(corrected.events[0]).toMatchObject({ amountCents: 82800, usdAmountCents: 11500, usdCnyRate: '7.200000' });
+  });
+
+  it('preserves the last valuation when the USD reference rate is unavailable', async () => {
+    const { admin, add, save, detail } = await fixture();
+    await save({ chinaWealthEnabled: true });
+    const holdingId = await add({ type: 'usd_wealth', usdCnyRate: '7.1' });
+    const result = await admin.post(sync, { holdingId });
+    expect(result.json().items[0]).toMatchObject({ status: 'failed', error: 'fx_unavailable' });
+    const preserved = await detail(holdingId);
+    expect(preserved.summary.currentMarketCents).toBe(71000);
+    expect(preserved.events).toHaveLength(1);
+  });
+
+  it('keeps a CNY automatic valuation in its original currency when the holding switches to USD', async () => {
+    const { admin, add, detail, save } = await fixture('CNY', async () => new Response(
+      '<Cube time="2026-05-08"><Cube currency="USD" rate="1"/><Cube currency="CNY" rate="7.2"/></Cube>',
+    ));
+    await save({ chinaWealthEnabled: true });
+    const holdingId = await add();
+    await admin.post(sync, { holdingId });
+    const before = await detail(holdingId);
+    expect(before.summary.currentMarketCents).toBe(10110);
+    const changed = await admin.patch(holdings + '/' + holdingId, {
+      version: before.holding.version, type: 'usd_wealth', currency: 'USD',
+      chinaWealthRegCode: 'Z7000826001598', symbol: '26G2085H',
+    });
+    expect(changed.statusCode).toBe(200);
+    await admin.post(sync, { holdingId });
+    const after = await detail(holdingId);
+    expect(after.holding.market).toMatchObject({ provider: 'chinawealth', quoteApplied: false });
+    expect(after.events).toEqual(before.events);
+    expect(after.summary.currentMarketCents).toBe(10110);
+  });
+
   it('validates links, protects idempotency and detaches when an old client changes product or type', async () => {
     const { admin, draft, add, detail } = await fixture();
     for (const patch of [{ type: 'stock' }, { symbol: '' }, { symbol: 'invalid code' }, { chinaWealthRegCode: '133064A' }]) {
@@ -151,6 +240,7 @@ describe('ChinaWealth registration and share classes', () => {
     expect((await save({ chinaWealthEnabled: true })).statusCode).toBe(400);
     expect((await admin.post(holdings, draft)).statusCode).toBe(400);
     expect((await admin.post(preview, share)).json()).toEqual({ ok: false, error: 'disabled' });
+    expect((await admin.post(preview, { ...share, currency: 'USD' })).json()).toEqual({ ok: false, error: 'disabled' });
   });
 
   it('can link a legacy holding with missing units and detach it without losing the manual code or NAV', async () => {

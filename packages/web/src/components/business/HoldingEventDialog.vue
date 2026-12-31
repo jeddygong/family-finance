@@ -7,7 +7,9 @@ import {
   centsToDecimalString,
   convertForeignCents,
   formatISODate,
+  holdingEventCurrency,
   isUsdCnyRate,
+  isWealthType,
   replayHoldingEvents,
   resolveHoldingCurrency,
   unitValueCents,
@@ -78,16 +80,10 @@ const holdingCurrency = computed<CurrencyCode>(() =>
   resolveHoldingCurrency(latestHolding.value, currencyCode.value),
 );
 const isForeign = computed(() => holdingCurrency.value !== currencyCode.value);
-const baseCurrencyInitial = computed(() =>
-  isForeign.value &&
-  props.editing?.type === 'buy_initial' &&
-  props.editing.usdAmountCents == null &&
-  props.editing.usdCnyRate == null,
-);
-const needsFx = computed(() => isForeign.value && !baseCurrencyInitial.value);
-const entryCurrency = computed<CurrencyCode>(() =>
-  needsFx.value ? holdingCurrency.value : currencyCode.value,
-);
+const entryCurrency = computed(() => props.editing
+  ? holdingEventCurrency(props.editing, currencyCode.value, holdingCurrency.value)
+  : holdingCurrency.value);
+const needsFx = computed(() => entryCurrency.value !== currencyCode.value);
 const usdCnyRate = ref(props.editing?.usdCnyRate ?? '');
 const date = ref(props.editing?.occurredOn ?? auth.today);
 const canSettle = computed(() => (!needsFx.value || isUsdCnyRate(usdCnyRate.value)) &&
@@ -132,7 +128,7 @@ const navProvider = computed(() => {
   const { type, market, chinaWealthRegCode } = latestHolding.value;
   if (isDemo || props.editing || !startTracking.value || market?.mode !== 'missing_units') return;
   if (type === 'fund' && market.provider === 'eastmoney') return 'eastmoney';
-  if (type === 'bank_wealth' && market.provider === 'chinawealth' && chinaWealthRegCode) return 'chinawealth';
+  if (isWealthType(type) && market.provider === 'chinawealth' && chinaWealthRegCode) return 'chinawealth';
 });
 const needsQuantity = computed(() => {
   if (type.value === 'buy_initial') return props.editing?.quantity != null;
@@ -159,7 +155,7 @@ const amountLabel = computed(() => {
   }
 });
 const foreignPreview = computed(() => unitValueCents(
-  priorQuantity.value ?? quantity.value.trim(), unitPrice.value.trim(), holdingCurrency.value,
+  priorQuantity.value ?? quantity.value.trim(), unitPrice.value.trim(), entryCurrency.value,
 ));
 const convertedPreview = computed(() => {
   if (foreignPreview.value == null) return null;
@@ -296,7 +292,7 @@ async function save() {
           }}
         </h3>
         <el-tag v-if="isForeign" size="small" type="success" effect="plain" round class="mono">
-          {{ holdingCurrency }}
+          {{ entryCurrency }}
         </el-tag>
       </div>
       <p class="field-hint">
@@ -336,6 +332,7 @@ async function save() {
         <UsdRateField
           v-if="needsFx"
           v-model="usdCnyRate"
+          :nav="appliedDate && byUnit ? panel?.quote : undefined"
           :from-currency="holdingCurrency"
           :saved="!!editing"
           :past="date < auth.today"
@@ -348,6 +345,7 @@ async function save() {
             :symbol="latestHolding.symbol"
             :exchange="latestHolding.exchange"
             :registration="latestHolding.chinaWealthRegCode"
+            :currency="holdingCurrency === 'USD' ? 'USD' : 'CNY'"
           />
           <div v-if="panel?.quote" class="nav-action">
             <span v-if="panel.quote.date < latestHolding.firstBoughtOn" class="field-hint">{{ t('quotes.beforePurchase') }}</span>
@@ -366,9 +364,9 @@ async function save() {
         </el-form-item>
 
         <template v-if="byUnit">
-          <el-form-item :label="unitLabel(latestHolding.type, 'unitPrice', holdingCurrency)" required>
+          <el-form-item :label="unitLabel(latestHolding.type, 'unitPrice', entryCurrency)" required>
             <el-input v-model="unitPrice" inputmode="decimal" class="mono" :placeholder="t('position.precision')" @input="appliedDate = ''">
-              <template #prefix><span class="mono">{{ currencySymbolFor(holdingCurrency) }}</span></template>
+              <template #prefix><span class="mono">{{ currencySymbolFor(entryCurrency) }}</span></template>
             </el-input>
           </el-form-item>
           <div class="row-between unit-summary" aria-live="polite">

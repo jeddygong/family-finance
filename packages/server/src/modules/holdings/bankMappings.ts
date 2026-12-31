@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { bankMappingFileSchema, bankSalesCodeSchema, type BankMapping } from '@family-finance/shared';
+import { bankMappingFileSchema, bankSalesCodeSchema, isWealthType, type BankMapping } from '@family-finance/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
@@ -18,7 +18,7 @@ function insert(db: DbExecutor, row: Omit<typeof bankMappings.$inferInsert, 'id'
 // Save only explicit links. The same sales code can have more than one confirmed share class.
 export function rememberBankMapping(db: DbExecutor, holding: HoldingRow) {
   const { familyId, institutionId, salesCode, chinaWealthRegCode, symbol, name } = holding;
-  if (holding.type !== 'bank_wealth' || !salesCode || !chinaWealthRegCode || !symbol) return;
+  if (!isWealthType(holding.type) || !salesCode || !chinaWealthRegCode || !symbol) return;
   insert(db, { familyId, institutionId, salesCode, chinaWealthRegCode, symbol, name });
 }
 

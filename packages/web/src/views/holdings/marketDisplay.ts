@@ -1,8 +1,9 @@
-import { retryableMarketFailure, supportsBuiltInPrices, type HoldingMarketStatus, type HoldingType, type MarketSyncItem } from '@family-finance/shared';
+import { isWealthType, retryableMarketFailure, supportsBuiltInPrices, type HoldingMarketStatus, type HoldingType, type MarketSyncItem } from '@family-finance/shared';
 import { t } from '../../i18n';
 
 export function marketLabel(market: HoldingMarketStatus, type?: HoldingType) {
   if (market.mode === 'settled') return t('holdings.statusSettled');
+  if (market.mode === 'missing_units' && type === 'gold') return t('quotes.missingWeight');
   if (market.mode === 'unsupported' && type && !supportsBuiltInPrices(type)) return t('quotes.manual');
   if (market.mode !== 'ready') return t(`quotes.${market.mode}`);
   return market.provider ? t(`market.provider.${market.provider}`) : t('quotes.market');
@@ -12,9 +13,8 @@ export function marketPresentation(market: HoldingMarketStatus, type: HoldingTyp
   const label = marketLabel(market, type);
   if (market.mode === 'settled') return { label, tone: 'muted', action: 'none', button: '' } as const;
   if (market.mode === 'missing_units') {
-    const gold = type === 'gold';
-    return { label: gold ? t('quotes.missingWeight') : label, tone: 'warning', action: 'units',
-      button: t(gold ? 'quotes.fillWeight' : 'quotes.fillUnits') } as const;
+    return { label, tone: 'warning', action: 'units',
+      button: t(type === 'gold' ? 'quotes.fillWeight' : 'quotes.fillUnits') } as const;
   }
   if (market.mode === 'off' && admin) {
     return { label, tone: 'warning', action: 'settings', button: t('market.title') } as const;
@@ -30,7 +30,7 @@ export function marketPresentation(market: HoldingMarketStatus, type: HoldingTyp
     return { label: t('quotes.fetchFailed'), tone: 'failed', action: 'sync', button: t('quotes.retry') } as const;
   }
   if (market.error === 'no_data' || (market.quoteDate && market.quoteDate < today)) {
-    return { label: t(type === 'fund' || type === 'bank_wealth' ? 'quotes.waitingNav' : 'quotes.waitingPrice'),
+    return { label: t(type === 'fund' || isWealthType(type) ? 'quotes.waitingNav' : 'quotes.waitingPrice'),
       tone: 'pending', action: 'sync', button: t('quotes.retry') } as const;
   }
   return { label: t('quotes.connected'), tone: 'ready', action: 'sync', button: t('quotes.refreshOne') } as const;

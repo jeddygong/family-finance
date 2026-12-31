@@ -23,14 +23,24 @@ export function isChinaWealthShareCode(value: string) {
   return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$/.test(value);
 }
 
+export function isWealthType(type: HoldingType) {
+  return type === 'bank_wealth' || type === 'usd_wealth';
+}
+
+export function supportsChinaWealth(type: HoldingType, currency: CurrencyCode, base: CurrencyCode) {
+  return base === 'CNY' && isWealthType(type) &&
+    (currency === 'USD' || (type === 'bank_wealth' && currency === 'CNY'));
+}
+
 export function isChinaWealthLink(holding: Partial<HoldingInstrument>, currency: CurrencyCode) {
-  return holding.type === 'bank_wealth' && currency === 'CNY' && (!holding.currency || holding.currency === currency) &&
+  const quoteCurrency = holding.currency ?? (holding.type === 'usd_wealth' ? 'USD' : currency);
+  return !!holding.type && supportsChinaWealth(holding.type, quoteCurrency, currency) &&
     isChinaWealthRegCode(holding.chinaWealthRegCode ?? '') && isChinaWealthShareCode(holding.symbol ?? '');
 }
 
 // Generic exchange / symbol routing never sends manual bank reference codes.
 export function supportsMarketQuotes(type: HoldingType) {
-  return type !== 'bank_wealth' && type !== 'usd_wealth';
+  return !isWealthType(type);
 }
 
 export function supportsBuiltInPrices(type: HoldingType) {
@@ -74,7 +84,7 @@ export function mainlandListing(holding: HoldingInstrument) {
 // The form and the scheduler must agree on routing. A matching provider can
 // attempt a lookup, but only its response can confirm coverage and currency.
 export function marketRoute(
-  config: Pick<MarketCapabilities, 'chinaEnabled' | 'chinaWealthEnabled' | 'globalProvider'>,
+  config: Omit<MarketCapabilities, 'autoSync'>,
   holding: HoldingInstrument,
   currency: CurrencyCode,
 ): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
@@ -84,9 +94,14 @@ export function marketRoute(
       ? { mode: 'ready', provider: 'chinawealth' }
       : { mode: 'off', provider: null };
   }
-  if (!symbol.trim() || !supportsMarketQuotes(type) || (holding.currency && holding.currency !== currency)) {
+  if (!supportsMarketQuotes(type) || (holding.currency && holding.currency !== currency)) {
     return { mode: 'manual', provider: null };
   }
+  // Preserve an explicitly coded custom per-gram feed. XAUS requires no code.
+  if (type === 'gold' && config.goldEnabled && !(config.globalProvider === 'custom' && symbol.trim())) {
+    return { mode: 'ready', provider: 'xaus' };
+  }
+  if (!symbol.trim()) return { mode: 'manual', provider: null };
   const china = currency === 'CNY' && (!!mainlandListing(holding) ||
     (type === 'fund' && /^\d{6}$/.test(symbol) && ['', 'CN', 'EASTMONEY'].includes(exchange.toUpperCase())));
   if (china && config.chinaEnabled) return { mode: 'ready', provider: 'eastmoney' };

@@ -1,0 +1,1 @@
+ALTER TABLE `market_settings` ADD `gold_enabled` integer DEFAULT false NOT NULL;

@@ -2,6 +2,22 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.7.1 — 2026-12-31
+
+### Gold prices, USD bank products and holding edits
+
+- Administrators can enable XAUS gold prices in Market Data. For gold in the household currency, enter the weight in grams to use the spot price per gram. No API key or product code is required. Bank buyback prices may differ.
+- CNY households with ChinaWealth enabled can link USD bank products by registration code and USD share class. Sync converts the USD valuation using the ECB rate for the NAV date or the most recent rate up to seven days earlier. If no rate is available, the last valuation stays in place.
+- Create and edit forms now offer the same product types. Switching a holding to USD Investment preserves past transactions and account balances. Future entries use USD even if the product type changes again.
+- Save a bank sales code without removing the registration code. Sharing the mapping with the household is optional. The holdings list shows both codes for bank products and the product code for other holdings.
+- Desktop content now spans up to 1,400 px. Updated forms and lists support narrow screens in English and Simplified Chinese.
+
+**Upgrade** — Back up and verify the database first. Startup adds the gold price switch, off by default for both new and existing households. Existing holdings, valuations and provider settings are preserved. Keep the same single container, data volume and key files.
+
+**Installation** — The attached Compose file uses `ghcr.io/jeddygong/family-finance:1.7.1` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.7.1/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.7.1/README.zh-CN.md)
+
 ## v1.7.0 — 2026-12-31
 
 ### Portfolio returns, account totals and market updates

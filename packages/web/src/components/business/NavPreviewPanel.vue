@@ -10,6 +10,7 @@ const props = defineProps<{
   provider: 'eastmoney' | 'chinawealth';
   exchange?: string;
   registration?: string;
+  currency?: 'CNY' | 'USD';
 }>();
 const { t } = useI18n();
 const attempt = ref(0);
@@ -19,7 +20,7 @@ const quote = computed(() => result.value?.ok ? result.value : undefined);
 defineExpose({ quote, pending: computed(() => !result.value) });
 
 // A response can arrive after switching product, market, or code, or closing the dialog.
-watch([() => props.symbol, () => props.provider, identity, attempt], ([symbol, provider, code], _, onCleanup) => {
+watch([() => props.symbol, () => props.provider, identity, () => props.currency, attempt], ([symbol, provider, code, currency], _, onCleanup) => {
   if (provider === 'chinawealth' && (!isChinaWealthRegCode(code) || !isChinaWealthShareCode(symbol))) {
     result.value = { ok: false, error: 'invalid_symbol' };
     return;
@@ -29,7 +30,7 @@ watch([() => props.symbol, () => props.provider, identity, attempt], ([symbol, p
   const timer = window.setTimeout(async () => {
     try {
       const response = provider === 'chinawealth'
-        ? await previewChinaWealthNav(code, symbol)
+        ? await previewChinaWealthNav(code, symbol, currency)
         : await previewFund(symbol, code);
       if (!cancelled) result.value = response.ok && response.symbol !== symbol
         ? { ok: false, error: 'invalid_symbol' } : response;
@@ -48,9 +49,10 @@ watch([() => props.symbol, () => props.provider, identity, attempt], ([symbol, p
     <template v-if="quote">
       <strong>{{ quote.name }} <span class="mono">{{ quote.symbol }}</span></strong>
       <div class="row-wrap">
-        <span>{{ t('quotes.nav') }} <b class="mono">{{ quote.unitPrice }}</b></span>
+        <span>{{ t('quotes.nav') }} <b class="mono">{{ quote.unitPrice }} {{ currency }}</b></span>
         <span>{{ t('quotes.navDate') }} <time class="mono">{{ quote.date }}</time></span>
       </div>
+      <span v-if="currency === 'USD'" class="field-hint">{{ t('usd.navConversion') }}</span>
       <span class="field-hint">
         {{ t(`market.provider.${provider}`) }} · {{ t(provider === 'chinawealth' ? 'wealth.enterUnits' : 'quotes.enterUnits') }}
       </span>

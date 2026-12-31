@@ -223,8 +223,8 @@ export function validateHoldingDraft(
   const price = draft.initialUnitPrice?.trim();
   if (draft.initialValuationOn !== undefined) {
     const date = draft.initialValuationOn;
-    const hasNav = draft.type === 'fund' || isChinaWealthLink(draft, baseCurrency);
-    const message = !price || !hasNav || isForeign || !isIsoDate(date) ? MESSAGES.valuationConflict
+    const hasNav = (!isForeign && draft.type === 'fund') || isChinaWealthLink(draft, baseCurrency);
+    const message = !price || !hasNav || !isIsoDate(date) ? MESSAGES.valuationConflict
       : date < draft.firstBoughtOn ? MESSAGES.holdingEventDateBeforeInitial
       : date > context.today ? MESSAGES.holdingEventDateFuture : '';
     if (message) errors.push({ field: 'initial-unit-price', message });

@@ -5,8 +5,11 @@ import { previewChinaWealth } from '../../api/market';
 
 // A registration may cover several classes. Only an explicit lookup can link
 // a previously manual product, even when its old code looks like a registration.
-export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string>, enabled: Ref<boolean>) {
-  const initial = { registration: registration.value, symbol: symbol.value };
+export function useChinaWealthLink(
+  registration: Ref<string>, symbol: Ref<string>, enabled: Ref<boolean>,
+  currency: Readonly<Ref<'CNY' | 'USD'>> = ref('CNY' as const),
+) {
+  const initial = { registration: registration.value, symbol: symbol.value, currency: currency.value };
   const result = ref<ChinaWealthPreview>();
   const loading = ref(false);
   const valid = computed(() => isChinaWealthRegCode(registration.value));
@@ -14,7 +17,7 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
     ? result.value : undefined);
   const selected = computed(() => product.value?.subShareCodes.includes(symbol.value) ? symbol.value : '');
   const unchanged = computed(() => !!initial.registration && registration.value === initial.registration &&
-    symbol.value === initial.symbol);
+    symbol.value === initial.symbol && currency.value === initial.currency);
   const pending = computed(() => loading.value || (!!registration.value &&
     (product.value ? !selected.value : !unchanged.value)));
 
@@ -24,7 +27,7 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
     loading.value = false;
     result.value = undefined;
   };
-  watch([registration, enabled], reset, { flush: 'sync' });
+  watch([registration, enabled, currency], reset, { flush: 'sync' });
   onScopeDispose(reset);
 
   async function lookup(requestedShare?: string) {
@@ -33,7 +36,7 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
     const request = generation;
     loading.value = true;
     try {
-      const response = await previewChinaWealth(registration.value);
+      const response = await previewChinaWealth(registration.value, currency.value);
       if (request !== generation) return;
       if (response.ok) {
         if (response.prodRegCode !== registration.value || !response.subShareCodes.length ||

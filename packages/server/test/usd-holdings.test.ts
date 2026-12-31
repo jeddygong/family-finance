@@ -10,7 +10,7 @@ describe('USD wealth products in a CNY ledger', () => {
   let app: FastifyInstance;
   afterEach(async () => { await app.close(); });
 
-  async function setup(currency: 'CNY' | 'USD' = 'CNY') {
+  async function setup(currency: 'CNY' | 'USD' | 'EUR' = 'CNY') {
     app = await createTestApp({ now: () => new Date('2026-05-10T04:00:00Z') });
     const { admin, adminUser, institutions, today } = await setupAdminAndMember(app, {
       currency, institutionPreset: 'CN',
@@ -160,9 +160,110 @@ describe('USD wealth products in a CNY ledger', () => {
     const localDetail = (await admin.get(holdings + '/' + local.id)).json();
     expect(localDetail.summary.currentMarketCents).toBe(23000);
     expect((await account()).items).toEqual([]);
-    expect((await admin.patch(path, { version: latest.holding.version, type: 'bank_wealth' })).statusCode).toBe(400);
+    const relabel = await admin.patch(path, { version: latest.holding.version, type: 'bank_wealth' });
+    expect(relabel.statusCode, relabel.body).toBe(200);
+    expect(relabel.json().holding).toMatchObject({ type: 'bank_wealth', currency: 'USD' });
+    expect((await detail()).events).toEqual(latest.events);
     const incompatible = { version: localDetail.holding.version, type: 'usd_wealth' };
     expect((await admin.patch(holdings + '/' + local.id, incompatible)).statusCode).toBe(400);
+  });
+
+  it('only changes future entries to USD on an explicit switch, leaving old trades, marks and cash in CNY', async () => {
+    const { admin, draft, accountId, account, create, detail, path } = await setup();
+    await create({
+      ...draft, type: 'bank_wealth', initialAmount: '700', usdCnyRate: undefined, initialQuantity: '100',
+      salesCode: 'TEST01', chinaWealthRegCode: 'Z7000000000001', symbol: 'CNY-A', rememberBankMapping: false,
+    });
+    const trades = path + '/events';
+    const bought = await admin.post(trades, {
+      type: 'buy_more', amount: '70', quantity: '10', accountId, occurredOn: '2026-04-28',
+    });
+    expect(bought.statusCode, bought.body).toBe(201);
+    const mark = await admin.post(trades, { type: 'valuation', unitPrice: '7.2', occurredOn: '2026-05-01' });
+    expect(mark.statusCode, mark.body).toBe(201);
+    const original = await detail();
+    const cash = await account();
+    const version = original.holding.version;
+    for (const change of [{ currency: 'USD' }, { type: 'usd_wealth' }, { type: 'usd_wealth', currency: 'EUR' }]) {
+      expect((await admin.patch(path, { version, ...change })).statusCode).toBe(400);
+    }
+    const switched = await admin.patch(path, { version, type: 'usd_wealth', currency: 'USD' });
+    expect(switched.statusCode, switched.body).toBe(200);
+    expect(switched.json().holding).toMatchObject({
+      type: 'usd_wealth', currency: 'USD', salesCode: 'TEST01', chinaWealthRegCode: '', symbol: '',
+    });
+    expect(switched.json().summary).toEqual(original.summary);
+    expect((await detail()).events).toEqual(original.events);
+    expect(await account()).toEqual(cash);
+
+    const legacyTrade = trades + '/' + bought.json().event.id;
+    const legacyPatch = { version: bought.json().event.version, amount: '71' };
+    expect((await admin.patch(legacyTrade, { ...legacyPatch, usdCnyRate: '7' })).statusCode).toBe(400);
+    const updatedTrade = await admin.patch(legacyTrade, legacyPatch);
+    expect(updatedTrade.statusCode, updatedTrade.body).toBe(200);
+    expect(updatedTrade.json().event).toMatchObject({ amountCents: 7100, usdCnyRate: null, usdAmountCents: null });
+    expect((await account()).account.balanceCents).toBe(cash.account.balanceCents - 100);
+    const updatedMark = await admin.patch(trades + '/' + mark.json().event.id, {
+      version: mark.json().event.version, unitPrice: '7.3',
+    });
+    expect(updatedMark.statusCode, updatedMark.body).toBe(200);
+    expect(updatedMark.json().event).toMatchObject({ amountCents: 80300, usdCnyRate: null, usdAmountCents: null });
+    const next = { type: 'valuation', unitPrice: '1.05' };
+    expect((await admin.post(trades, next)).statusCode).toBe(400);
+    const usd = await admin.post(trades, { ...next, usdCnyRate: '7' });
+    expect(usd.statusCode, usd.body).toBe(201);
+    expect(usd.json().summary).toMatchObject({ currentMarketCents: 80850, usdMarketCents: 11550, quantity: '110' });
+  });
+
+  it('supports optional USD bank links and preserves them across same-currency bank type changes', async () => {
+    const { admin, draft, create, path, detail } = await setup();
+    const link = { salesCode: 'TEST02', chinaWealthRegCode: 'Z7000000000002', symbol: 'USD-A' };
+    const original = await create({ ...draft, ...link, rememberBankMapping: false });
+    expect(original.holding).toMatchObject({ ...link, currency: 'USD' });
+    const mappings = async () => (await admin.get(holdings + '/bank-mappings')).json().items;
+    expect(await mappings()).toEqual([]);
+    const bank = await admin.patch(path, { version: original.holding.version, type: 'bank_wealth' });
+    expect(bank.statusCode, bank.body).toBe(200);
+    expect(bank.json().holding).toMatchObject({ ...link, currency: 'USD' });
+    expect(await mappings()).toEqual([]);
+    const updated = await admin.patch(path, {
+      version: bank.json().holding.version, type: 'usd_wealth', ...link, rememberBankMapping: true,
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(updated.json().holding).toMatchObject({ ...link, currency: 'USD' });
+    expect(await mappings()).toMatchObject([link]);
+    const stock = await admin.patch(path, { version: updated.json().holding.version, type: 'stock' });
+    expect(stock.statusCode, stock.body).toBe(200);
+    expect(stock.json().holding).toMatchObject({ type: 'stock', currency: 'USD', salesCode: '', chinaWealthRegCode: '', symbol: '' });
+    expect((await detail()).events).toEqual(original.events);
+  });
+
+  it('can register a USD share in the same edit that switches a local bank product to USD', async () => {
+    const { admin, draft, create, path, detail } = await setup();
+    const original = await create({ ...draft, type: 'bank_wealth', usdCnyRate: undefined, salesCode: 'TEST03', symbol: 'OLD' });
+    const change = {
+      version: original.holding.version, currency: 'USD', type: 'usd_wealth', chinaWealthRegCode: 'Z7000000000003',
+    };
+    expect((await admin.patch(path, change)).statusCode).toBe(400);
+    const saved = await admin.patch(path, { ...change, symbol: 'USD-B', rememberBankMapping: true });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const link = { salesCode: 'TEST03', chinaWealthRegCode: change.chinaWealthRegCode, symbol: 'USD-B' };
+    expect(saved.json().holding).toMatchObject({ ...link, type: 'usd_wealth', currency: 'USD' });
+    expect((await admin.get(holdings + '/bank-mappings')).json().items).toMatchObject([link]);
+    expect((await detail()).events).toEqual(original.events);
+  });
+
+  it('allows a home-currency switch outside CNY but never reinterprets another foreign currency as USD', async () => {
+    const { admin, draft, create, path } = await setup('EUR');
+    const local = await create({ ...draft, type: 'other', usdCnyRate: undefined });
+    const change = { type: 'usd_wealth', currency: 'USD' };
+    const switched = await admin.patch(path, { version: local.holding.version, ...change });
+    expect(switched.statusCode, switched.body).toBe(200);
+    expect(switched.json().summary).toEqual(local.summary);
+    const other = await create({ ...draft, id: randomUUID(), type: 'fund', currency: 'GBP', usdCnyRate: '1.1' });
+    const otherPath = holdings + '/' + other.holding.id;
+    expect((await admin.patch(otherPath, { version: other.holding.version, ...change })).statusCode).toBe(400);
+    expect((await admin.get(otherPath)).json().events).toEqual(other.events);
   });
 
   it('blocks invalid, missing or overflowing rates and unit inputs without changing cash or creating events', async () => {
@@ -190,10 +291,11 @@ describe('USD wealth products in a CNY ledger', () => {
     expect(zero.json().summary).toMatchObject({ usdMarketCents: 0, currentMarketCents: 0 });
   });
 
-  it('rejects this conversion in a non-CNY ledger while ordinary holdings still use the household currency', async () => {
-    const { admin, draft, account, create } = await setup('USD');
+  it('rejects USD wealth in a USD ledger while ordinary holdings still use the household currency', async () => {
+    const { admin, draft, account, create, path } = await setup('USD');
     expect((await admin.post(holdings, draft)).statusCode).toBe(400);
     const local = await create({ ...draft, type: 'bank_wealth', usdCnyRate: undefined });
+    expect((await admin.patch(path, { version: local.holding.version, type: 'usd_wealth', currency: 'USD' })).statusCode).toBe(400);
     expect(local.summary.currentMarketCents).toBe(10000);
     expect((await account()).account.balanceCents).toBe(989900);
   });

@@ -39,12 +39,13 @@ const hint = computed(() => {
     <div class="market-copy">
       <MarketLabel :market="market" :type="type" detail />
       <span class="field-hint">{{ hint }}</span>
+      <span v-if="market.provider === 'xaus'" class="field-hint">{{ t('gold.spotReference') }}</span>
       <span v-if="market.mode === 'ready' && market.error && market.error !== 'no_data'" class="warning" role="status">
         {{ t(`market.error.${market.error}`) }}
         {{ t('quotes.retained') }}
       </span>
     </div>
-    <RouterLink v-if="auth.isAdmin && !manualType && market.mode !== 'off'" to="/settings#market-data">
+    <RouterLink v-if="auth.isAdmin && (type === 'gold' || !manualType) && market.mode !== 'off'" to="/settings#market-data">
       {{ t('market.title') }}
     </RouterLink>
   </section>
