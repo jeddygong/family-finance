@@ -30,7 +30,8 @@ export function useHoldingsOverview(paused: () => boolean, memberId?: Ref<string
   let request = 0;
   const refresh = useHoldingRefresh(
     () => loading.value || paused(),
-    () => linkedMarket.value?.autoSync,
+    () => linkedMarket.value?.autoSync || activeItems.value.some(({ market }) =>
+      market?.pausedUntil && Date.parse(market.pausedUntil) <= Date.now()),
     () => loadOverview(true),
   );
   async function loadOverview(background = false) {

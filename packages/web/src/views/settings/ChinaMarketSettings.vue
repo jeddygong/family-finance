@@ -55,6 +55,7 @@ const { t } = useI18n();
         </span>
         <template v-else>
           <span class="field-hint">{{ t('market.chinaWealthHint') }}</span>
+          <div><RouterLink class="field-hint" to="/holdings/bank-mappings">{{ t('mapping.manage') }} →</RouterLink></div>
           <span v-if="!saved.chinaWealthAvailable" class="field-hint">{{ t('market.chinaWealthMissing') }}</span>
         </template>
         <MarketConnection

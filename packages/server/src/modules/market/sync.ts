@@ -1,6 +1,6 @@
 import {
   addDays, canMemberEditHolding, computeHoldingSummary, MARKET_SYNC_TIME, nowStampInTimeZone, quoteToValuation, replayHoldingEvents,
-  todayInTimeZone, type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult,
+  retryableMarketFailure, todayInTimeZone, type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult,
   type QuoteRequest,
 } from '@family-finance/shared';
 import { ProviderError } from '@family-finance/market';
@@ -157,8 +157,8 @@ export class MarketSync {
   }
 
   async sync(family: FamilyRow, actor: Actor, {
-    holdingId, memberId, automatic = false,
-  }: { holdingId?: string; memberId?: string; automatic?: boolean }): Promise<MarketSyncResult> {
+    holdingId, memberId, failedOnly = false, automatic = false,
+  }: { holdingId?: string; memberId?: string; failedOnly?: boolean; automatic?: boolean }): Promise<MarketSyncResult> {
     const { db } = this.client;
     const config = this.settings.active(family.id);
     const now = this.clock();
@@ -175,10 +175,11 @@ export class MarketSync {
       if (memberId && holding.ownerUserId !== memberId) return false;
       if ((holdingId && holdingId !== holding.id) || !editable(actor, holding)) return false;
       const { provider } = eligibility(config, holding, family);
-      if (!provider) return false;
+      if (!provider || this.settings.pausedUntil(provider, now)) return false;
       const key = instrument(provider, holdingQuoteIdentity(provider, holding), family);
       const row = statuses.get(holding.id);
       const previous = row?.instrument === key ? row : undefined;
+      if (failedOnly && !retryableMarketFailure(previous?.error)) return false;
       if (automatic && !due(previous, now, family.timezone)) return false;
       candidates.set(holding.id, { holding, provider, key, previous });
       return true;
@@ -204,7 +205,8 @@ export class MarketSync {
     const worker = async () => {
       for (const group of queue) {
         if (this.stopped) break;
-        items.push(...await this.refreshGroup(group, family, config, actor, today, !!holdingId && !automatic));
+        if (this.settings.pausedUntil(group[0]!.provider, this.clock())) continue;
+        items.push(...await this.refreshGroup(group, family, config, actor, today, (!!holdingId || failedOnly) && !automatic));
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
@@ -215,7 +217,7 @@ export class MarketSync {
     return { items };
   }
 
-  private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, single: boolean) {
+  private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, explicitRetry: boolean) {
     const { holding, provider, previous } = group[0]!;
     const request = { ...holdingQuoteIdentity(provider, holding), currency: family.currency, date: today };
     const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
@@ -231,7 +233,7 @@ export class MarketSync {
       if (group.some((target) => current(this.client.db, target))) {
         // An explicit retry after a lagging close or error should check the source
         // again. Keep the shared request budget and in-flight deduplication.
-        const retry = single && !!(previous?.error || (previous?.quoteDate && previous.quoteDate < today));
+        const retry = explicitRetry && !!(previous?.error || (previous?.quoteDate && previous.quoteDate < today));
         data = await this.quotes.get(family, config, provider, request, this.clock(), retry);
       }
     } catch (e) {

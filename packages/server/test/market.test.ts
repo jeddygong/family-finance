@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { marketSettings } from '../src/db/schema';
+import { marketRequests, marketSettings } from '../src/db/schema';
+import { reserveRequest } from '../src/modules/market/settings';
 import { createTestApp } from './helpers/create-test-app';
 import { createSessionClient, setupLedger, type SessionClient } from './helpers/api-client';
 
@@ -50,8 +51,8 @@ async function fixture(databasePath = ':memory:', customUrl = endpoint) {
   return { app, clock, calls, scenario };
 }
 
-async function household() {
-  const data = await fixture();
+async function household(path?: string) {
+  const data = await fixture(path);
   const { admin, member, institutions, adminAccountId, memberAccountId, memberUser } = await setupLedger(data.app);
   async function create(extra: object = {}) {
     const res = await admin.post('/api/holdings', {
@@ -246,6 +247,31 @@ describe('market connections', () => {
     expect(next.calls[1]?.headers.has('authorization')).toBe(false);
   });
 
+  it('allows each mainland source 500 requests per rolling 24 hours independently', async () => {
+    const { app, admin, clock } = await household();
+    const now = clock.now.getTime();
+    const sources = ['chinawealth', 'eastmoney'] as const;
+    for (const provider of sources) {
+      app.dbClient.db.insert(marketRequests).values(Array.from({ length: 499 }, (_, i) => ({
+        provider, requestedAt: now - (i + 1) * 120_000,
+      }))).run();
+      expect(reserveRequest(app.dbClient, provider, clock.now)).toBe(true);
+      expect(reserveRequest(app.dbClient, provider, clock.now)).toBe(false);
+    }
+    expect((await admin.get(settings)).json().quotas).toMatchObject({
+      chinawealth: { used: 500, limit: 500, perMinute: 4 },
+      eastmoney: { used: 500, limit: 500, perMinute: 10 },
+    });
+    const firstExpiry = now - 499 * 120_000 + 86_400_000;
+    for (const provider of sources) {
+      expect(reserveRequest(app.dbClient, provider, new Date(firstExpiry - 1))).toBe(false);
+    }
+    for (const provider of sources) {
+      expect(reserveRequest(app.dbClient, provider, new Date(firstExpiry))).toBe(true);
+      expect(reserveRequest(app.dbClient, provider, new Date(firstExpiry))).toBe(false);
+    }
+  });
+
   it('counts failures and tests against a shared minute and rolling daily budget', async () => {
     const { admin, calls, clock, scenario } = await household();
     scenario.respond = async () => { throw new Error('do-not-echo'); };
@@ -263,6 +289,99 @@ describe('market connections', () => {
 });
 
 describe('confirmed market valuations', () => {
+  it('scopes failed-only retries to editable transient failures and groups identical instruments', async () => {
+    const { admin, member, create, scenario, calls, detail, memberUser, memberAccountId } = await household();
+    const ok = await create({ symbol: 'OK' });
+    const failed = await create({ symbol: 'DOWN' });
+    const waiting = await create({ symbol: 'PENDING' });
+    const invalid = await create({ symbol: 'BAD' });
+    const owned = { ownerUserId: memberUser.id, defaultAccountId: memberAccountId, symbol: 'DOWN' };
+    const first = await create(owned);
+    const second = await create(owned);
+    await save(admin, enabled);
+    const good = scenario.respond;
+    scenario.respond = async url => {
+      switch (url.searchParams.get('symbol')) {
+        case 'DOWN': return new Response('offline', { status: 503 });
+        case 'PENDING': return new Response('', { status: 404 });
+        case 'BAD': return new Response('', { status: 400 });
+        default: return good(url);
+      }
+    };
+    expect((await admin.post(sync, { failedOnly: true })).json()).toEqual({ items: [] });
+    expect((await admin.post(sync, {})).json().items).toHaveLength(6);
+    expect(calls).toHaveLength(4);
+    expect((await detail(ok)).holding.market).toMatchObject({ quoteApplied: true, error: null });
+    expect((await detail(waiting)).holding.market.error).toBe('no_data');
+    expect((await detail(invalid)).holding.market.error).toBe('invalid_symbol');
+    scenario.respond = good;
+    expect((await member.post(sync, { failedOnly: true, holdingId: failed })).statusCode).toBe(403);
+    const retried = (await admin.post(sync, { failedOnly: true, memberId: memberUser.id })).json();
+    expect(retried.items.map((item: { holdingId: string }) => item.holdingId).sort()).toEqual([first, second].sort());
+    expect(calls).toHaveLength(5);
+    expect((await member.post(sync, { failedOnly: true })).json()).toEqual({ items: [] });
+    expect((await detail(failed)).holding.market.error).toBe('unavailable');
+    expect((await admin.post(sync, { failedOnly: true })).json().items).toMatchObject([
+      { holdingId: failed, status: 'updated', cached: false },
+    ]);
+    expect((await admin.post(sync, { failedOnly: true })).json()).toEqual({ items: [] });
+    expect(calls).toHaveLength(6);
+  });
+
+  it('pauses a challenged provider for an hour, preserves saved prices and leaves other providers available', async () => {
+    const { app, admin, create, clock, scenario, detail, calls } = await household();
+    const holdingId = await create();
+    const other = await create({ symbol: 'ABCD' });
+    await save(admin, { ...enabled, chinaEnabled: true });
+    const good = scenario.respond;
+    await admin.post(sync, { holdingId });
+    const before = await detail(holdingId);
+    clock.now = new Date('2026-05-08T12:50:00Z');
+    scenario.respond = async () => new Response('<html>CAPTCHA</html>');
+    expect((await admin.post(sync, { holdingId })).json().items).toMatchObject([
+      { holdingId, status: 'failed', error: 'restricted' },
+    ]);
+    expect((await detail(holdingId)).events).toEqual(before.events);
+    expect((await detail(holdingId)).holding.market).toMatchObject({
+      error: 'restricted', pausedUntil: '2026-05-08T13:50:00.000Z',
+      lastSuccessAt: '2026-05-08T12:30:00.000Z', quoteDate: '2026-05-08',
+    });
+    expect((await detail(other)).holding.market).toMatchObject({ error: null, pausedUntil: '2026-05-08T13:50:00.000Z' });
+    clock.now = new Date('2026-05-08T13:10:00Z');
+    await app.market.runScheduled();
+    expect((await admin.post(sync, { failedOnly: true })).json()).toEqual({ items: [] });
+    expect((await admin.post(sync, { holdingId: other })).json()).toEqual({ items: [] });
+    expect((await admin.post(probe, { provider: 'custom' })).json()).toEqual({ ok: false, error: 'restricted' });
+    expect(calls).toHaveLength(2);
+    scenario.respond = async () => navFeed('2026-05-08', 1.23);
+    expect((await admin.post(preview, fund)).json().ok).toBe(true);
+    clock.now = new Date('2026-05-08T13:50:00Z');
+    scenario.respond = good;
+    expect((await admin.post(sync, { failedOnly: true })).json().items).toMatchObject([
+      { holdingId, status: 'unchanged' },
+    ]);
+    expect((await detail(holdingId)).holding.market.pausedUntil).toBeUndefined();
+    expect(calls).toHaveLength(4);
+  });
+
+  it('keeps upstream limits in force after a restart without charging more requests', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ff-market-pause-'));
+    dirs.push(dir);
+    const path = join(dir, 'local.db');
+    const { admin, create, scenario } = await household(path);
+    const holdingId = await create();
+    await save(admin, enabled);
+    scenario.respond = async () => new Response('', { status: 429 });
+    expect((await admin.post(sync, { holdingId })).json().items[0].error).toBe('restricted');
+    await apps.pop()!.close();
+    const next = await fixture(path);
+    const again = createSessionClient(next.app, admin.cookieHeader);
+    expect((await again.post(sync, {})).json()).toEqual({ items: [] });
+    expect((await again.post(probe, { provider: 'custom' })).json()).toEqual({ ok: false, error: 'restricted' });
+    expect(next.calls).toHaveLength(0);
+    expect((await again.get(settings)).json().quotas.custom.used).toBe(1);
+  });
+
   it('keeps bank products, money market funds and gold out of built-in feeds even with six-digit codes or units', async () => {
     const { admin, create, detail, app, calls } = await household();
     expect((await save(admin, {
@@ -390,6 +509,7 @@ describe('confirmed market valuations', () => {
     expect(after.summary).toMatchObject({ currentMarketCents: 132000, dailyGainCents: 7000, quantity: '120' });
     expect(after.events[0]).toMatchObject({ provider: 'custom', unitPrice: '11.00' });
     expect((await detail(second)).summary.currentMarketCents).toBe(200100);
+    expect((await detail(second)).holding.market).toMatchObject({ quoteDate: '2026-05-08', quoteApplied: false });
     const again = (await admin.post(sync, { holdingId: first })).json();
     expect(again.items[0]).toMatchObject({ status: 'unchanged', cached: true });
     expect((await detail(first)).events).toEqual(after.events);

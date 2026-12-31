@@ -5,7 +5,7 @@ import * as marketApi from '../src/api/market';
 import { useUiStore } from '../src/stores/ui';
 import { useMarketSync } from '../src/views/holdings/useMarketSync';
 import { setLocale, t } from '../src/i18n';
-import { marketLabel, marketPresentation, syncFeedback } from '../src/views/holdings/marketDisplay';
+import { marketLabel, marketPresentation, syncFeedback, updateStatus } from '../src/views/holdings/marketDisplay';
 import { instrumentHint } from '../src/views/holdings/instrumentForm';
 
 afterEach(() => {
@@ -42,6 +42,53 @@ it('allows another portfolio refresh after a network failure', async () => {
   expect(reload).not.toHaveBeenCalled();
   await refreshPortfolio('');
   expect(reload).toHaveBeenCalledOnce();
+});
+
+it('sends failed-only updates as a single member-scoped request', async () => {
+  setActivePinia(createPinia());
+  vi.spyOn(useUiStore(), 'showToast').mockImplementation(() => {});
+  const sync = vi.spyOn(marketApi, 'syncMarket').mockResolvedValue({ items: [] });
+  const reload = vi.fn(async () => {});
+  const { retryFailed } = useMarketSync(reload);
+  await retryFailed('alice');
+  await retryFailed();
+  expect(sync.mock.calls).toEqual([[{ memberId: 'alice', failedOnly: true }], [{ failedOnly: true }]]);
+  expect(reload).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes the price date from the successful check and protects manual marks', () => {
+  const today = '2026-05-08';
+  const market: HoldingMarketStatus = {
+    mode: 'ready', provider: 'chinawealth', autoSync: true, error: null,
+    quoteDate: today, quoteApplied: true, lastAttemptAt: '2026-05-08T00:00:00Z', lastSuccessAt: '2026-05-08T00:00:00Z',
+  };
+  const show = (patch: Partial<HoldingMarketStatus>) => updateStatus({ ...market, ...patch }, 'bank_wealth', today);
+  for (const language of ['en', 'zh-CN'] as const) {
+    setLocale(language);
+    expect(show({})).toMatchObject({ kind: 'current', label: language === 'en' ? 'Up to date' : '已更新' });
+    expect(show({ quoteDate: '2026-05-07' })).toMatchObject({ kind: 'waiting', retry: false });
+    expect(show({ quoteApplied: false })).toMatchObject({ kind: 'protected', retry: false });
+    expect(show({ quoteDate: null, lastSuccessAt: null })).toMatchObject({ kind: 'pending', retry: false });
+    expect(show({ error: 'no_data' })).toMatchObject({ kind: 'waiting', retry: false });
+    expect(show({ error: 'unavailable' })).toMatchObject({ kind: 'failed', retry: true });
+    expect(show({ error: 'invalid_key' })).toMatchObject({ kind: 'failed', retry: false });
+    expect(show({ error: 'quota' })).toMatchObject({ kind: 'failed', retry: false });
+    expect(show({ error: 'restricted', pausedUntil: '2026-05-08T01:00:00Z' })).toMatchObject({ kind: 'paused', retry: false });
+    expect(updateStatus(undefined, 'gold', today)).toMatchObject({ kind: 'manual', retry: false });
+  }
+});
+
+it('keeps offline demo price dates aligned with the valuation and leaves manual holdings alone', async () => {
+  const { sampleHoldings } = await import('../src/demo/fixtures');
+  const { sampleMarketUpdate } = await import('../src/demo/market');
+  const today = '2026-05-08';
+  const holdings = sampleHoldings(today).map(row => row.holding);
+  const ready = holdings.filter(item => sampleMarketUpdate(item).market);
+  expect(ready.map(item => item.id)).toEqual(['demo-index']);
+  const sample = sampleMarketUpdate(ready[0]!);
+  expect(sample.market).toMatchObject({ quoteDate: today, quoteApplied: true, autoSync: false });
+  expect(sample.canEdit).toBe(false);
+  expect(ready[0]?.market).toBeUndefined();
 });
 
 it('pairs each price status with the permitted action and distinguishes pending NAVs from failures', () => {

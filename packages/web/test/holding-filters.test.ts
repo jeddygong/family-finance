@@ -4,7 +4,7 @@ import { filterPositions, productTypes } from '../src/views/holdings/holdingFilt
 
 const filters = { status: 'active', owner: '', type: '', institution: '', sort: 'market' };
 const base = {
-  id: 'a', ownerUserId: 'one', institutionId: 'bank', type: 'fund',
+  id: 'a', name: 'Fund', symbol: 'DEMO', ownerUserId: 'one', institutionId: 'bank', type: 'fund',
   summary: {
     status: 'active', hasBuyMore: true, isMaturingSoonOrOverdue: true, isValuationStale: true,
     currentMarketCents: 100, totalBoughtCents: 90, cumulativeGainCents: 10, dailyGainCents: null,
@@ -20,6 +20,18 @@ const rows = [
   { ...base, id: 'd', summary: { ...base.summary, status: 'settled' as const } },
 ];
 describe('portfolio list', () => {
+  it('matches bank sales, registration and share codes independently alongside filters', () => {
+    const bank = {
+      ...base, type: 'bank_wealth' as const, name: '理财', salesCode: 'GY040220',
+      symbol: '26G2085H', chinaWealthRegCode: 'Z7000826001598',
+    };
+    for (const search of [' gy040220 ', '26g2085h', '7000826001598', '理财']) {
+      expect(filterPositions([base, bank], { ...filters, search })).toEqual([bank]);
+      expect(filterPositions([bank], { ...filters, search, institution: 'other' })).toEqual([]);
+    }
+    expect(filterPositions([bank], { ...filters, search: 'Wealth' }, () => 'Bank wealth')).toEqual([bank]);
+    expect(filterPositions([base], { ...filters, search: 'demo' })).toEqual([base]);
+  });
   it('uses the creation type choices even when no product of that type is held', () => {
     expect(productTypes('CNY')).toEqual(HOLDING_TYPES);
     expect(productTypes('EUR')).toEqual(HOLDING_TYPES);

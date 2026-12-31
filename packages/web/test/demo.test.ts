@@ -72,6 +72,34 @@ it('shows a linked fund without adding its value to cash or counting it twice', 
   expect((await fetchWealth()).current.totalAssetsCents).toBe(52000000);
 });
 
+it('shows the balance, open holdings value and total on each eligible account card in both languages', async () => {
+  vi.stubEnv('MODE', 'demo');
+  const { createSSRApp } = await import('vue');
+  const { renderToString } = await import('vue/server-renderer');
+  const { createPinia } = await import('pinia');
+  const { setLocale } = await import('../src/i18n');
+  const { default: AccountAmounts } = await import('../src/views/accounts/AccountAmounts.vue');
+  const { fetchAccounts } = await import('../src/api/accounts');
+  const { items } = await fetchAccounts();
+  const render = (id: string) => renderToString(createSSRApp(AccountAmounts, {
+    account: items.find(row => row.id === id)!,
+  }).use(createPinia()));
+  for (const locale of ['en', 'zh-CN'] as const) {
+    setLocale(locale);
+    const html = await render('demo-wallet');
+    expect(html).toContain(locale === 'en' ? 'Current balance' : '当前余额');
+    expect(html).toContain(locale === 'en' ? 'Holdings value' : '关联理财市值');
+    expect(html).toContain(locale === 'en' ? 'Account total' : '账户合计');
+    expect(html).toContain('10,000.00');
+    expect(html).toContain('9,326.00');
+    expect(html).toContain('19,326.00');
+    const bank = await render('demo-main');
+    expect(bank).toContain('0.00');
+    expect(bank.match(/<dd /g)).toHaveLength(3);
+    expect((await render('demo-loan')).match(/<dd /g)).toHaveLength(1);
+  }
+});
+
 it('renders the combined total and a localized link to the fund in both languages', async () => {
   vi.stubEnv('MODE', 'demo');
   const { createSSRApp } = await import('vue');

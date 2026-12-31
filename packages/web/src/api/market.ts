@@ -38,7 +38,7 @@ export function previewChinaWealthNav(prodRegCode: string, subShareCode: string)
   return apiRequest('/api/market/chinawealth-preview', { method: 'POST', body: { prodRegCode, subShareCode } });
 }
 
-export function syncMarket(scope: { holdingId?: string; memberId?: string }): Promise<MarketSyncResult> {
+export function syncMarket(scope: { holdingId?: string; memberId?: string; failedOnly?: boolean }): Promise<MarketSyncResult> {
   return apiRequest('/api/market/sync', {
     method: 'POST',
     body: scope,

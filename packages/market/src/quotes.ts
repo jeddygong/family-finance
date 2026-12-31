@@ -18,9 +18,9 @@ interface Provider {
 
 // Local limits cover probes and failures. The server accounts for each request.
 const providers: Record<MarketProviderId, Provider> = {
-  eastmoney: { fetch: eastmoney, limits: { limit: 200, perMinute: 10 }, sample: { symbol: '000001', currency: 'CNY' } },
+  eastmoney: { fetch: eastmoney, limits: { limit: 500, perMinute: 10 }, sample: { symbol: '000001', currency: 'CNY' } },
   chinawealth: {
-    fetch: chinaWealth, limits: { limit: 60, perMinute: 4 },
+    fetch: chinaWealth, limits: { limit: 500, perMinute: 4 },
     sample: { symbol: 'Z7001626000529', exchange: '133064A', currency: 'CNY' },
   },
   yahoo: { fetch: yahoo, limits: { limit: 200, perMinute: 10 }, sample: { symbol: 'IBM', currency: 'USD' } },

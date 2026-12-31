@@ -22,6 +22,7 @@ import type { EnrichedHolding, HoldingInstitutionGroup } from '../../api/holding
 import { useHoldingsOverview } from './useHoldingsOverview';
 import { canRefreshPrice, useMarketSync } from './useMarketSync';
 import PerformancePanel from './PerformancePanel.vue';
+import MarketUpdatePanel from './MarketUpdatePanel.vue';
 import BatchValuationDialog from './BatchValuationDialog.vue';
 import MemberFilterBar from '../../components/business/MemberFilterBar.vue';
 import { useDictionaryStore } from '../../stores/dictionary';
@@ -58,7 +59,7 @@ const {
   activeItems, allHoldings, groups, settled, maturingOrOverdue, staleValuation, linkedMarket,
   loading, loadError, totals, hideAmounts, loadOverview,
 } = useHoldingsOverview(() => batchOpen.value || !!syncing.value, memberId);
-const { syncing, refreshPortfolio } = useMarketSync(loadOverview);
+const { syncing, refreshPortfolio, refreshPrice, retryFailed } = useMarketSync(loadOverview);
 const refreshCount = computed(() => activeItems.value.filter(canRefreshPrice).length);
 const refreshHint = computed(() => refreshCount.value
   ? t('quotes.refreshScope', { count: refreshCount.value })
@@ -125,6 +126,13 @@ function maskOrFormat(cents: number, signed = false): string {
         </p>
         <div class="pc-title-row">
           <h1 class="page-title">{{ t('holdings.title') }}</h1>
+          <button
+            type="button" class="privacy-toggle" :aria-label="t('common.toggleAmounts')"
+            :aria-pressed="hideAmounts" @click="hideAmounts = !hideAmounts"
+          >
+            <EyeOff v-if="hideAmounts" :size="18" />
+            <Eye v-else :size="18" />
+          </button>
           <span class="pc-date-hint mono">
             {{ linkedMarket ? auth.today + ' · ' + pricingMode : t('holdings.dateHint', { date: auth.today }) }}
           </span>
@@ -187,6 +195,7 @@ function maskOrFormat(cents: number, signed = false): string {
               type="button"
               class="eye-btn"
               :aria-label="t('common.toggleAmounts')"
+              :aria-pressed="hideAmounts"
               @click="hideAmounts = !hideAmounts"
             >
               <EyeOff v-if="hideAmounts" :size="15" :stroke-width="1.75" />
@@ -350,6 +359,20 @@ function maskOrFormat(cents: number, signed = false): string {
       :closable="false"
     />
 
+    <PerformancePanel
+      v-if="!isEmpty"
+      :holdings="allHoldings"
+      :member-id="memberId"
+      :today="auth.today"
+      :hidden="hideAmounts"
+    />
+
+    <MarketUpdatePanel
+      v-if="activeItems.length"
+      :holdings="activeItems" :syncing="syncing" :disabled="batchOpen || loading" :hidden="hideAmounts"
+      @retry-failed="retryFailed(memberId)" @refresh="refreshPrice" @saved="loadOverview"
+    />
+
     <!-- ==================== ATTENTION BANNER ==================== -->
     <el-card v-if="attentionCount > 0" shadow="never" id="reminders" class="attention-card">
       <div class="stack-md">
@@ -425,13 +448,6 @@ function maskOrFormat(cents: number, signed = false): string {
 
     <!-- ==================== ANALYTICS ==================== -->
     <template v-else>
-      <PerformancePanel
-        :holdings="allHoldings"
-        :member-id="memberId"
-        :today="auth.today"
-        :hidden="hideAmounts"
-      />
-
       <div class="analytics-grid">
         <el-card shadow="never">
           <div class="stack-md">
@@ -658,10 +674,19 @@ function maskOrFormat(cents: number, signed = false): string {
 
 .pc-title-row {
   display: flex;
-  align-items: baseline;
-  gap: 0.85rem;
+  align-items: center;
+  gap: 0.55rem;
   flex-wrap: wrap;
 }
+
+.privacy-toggle {
+  display: inline-flex;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  padding: 0.35rem;
+}
+.privacy-toggle:hover { color: var(--color-accent); }
 
 .pc-date-hint {
   font-size: 12px;

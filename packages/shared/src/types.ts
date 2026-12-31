@@ -95,6 +95,7 @@ export interface InstitutionRecord {
 }
 
 export interface HoldingRecord {
+  salesCode?: string;
   /** Explicit ChinaWealth link, independent of legacy bank reference codes. */
   chinaWealthRegCode?: string;
   /** Suggested settlement account. Only events with accountId move cash. */
@@ -154,6 +155,7 @@ export interface HoldingFundingDraft {
 }
 
 export interface HoldingDraft extends HoldingFundingDraft {
+  salesCode?: string;
   chinaWealthRegCode?: string;
   currency?: CurrencyCode;
   /** Currency used to enter initialAmount and fee; defaults to holding currency. */

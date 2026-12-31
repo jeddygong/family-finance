@@ -1,4 +1,6 @@
 import type {
+  BankMapping,
+  BankMappingFile,
   CurrencyCode,
   DailyGainInput,
   HoldingComputedSummary,
@@ -13,11 +15,31 @@ import type {
 } from '@family-finance/shared';
 import { apiRequest } from './client';
 
+export type { BankMapping } from '@family-finance/shared';
+const mappingPath = '/api/holdings/bank-mappings';
+
+export function fetchBankMappings(institutionId: string, salesCode: string): Promise<{ items: BankMapping[] }> {
+  return apiRequest(mappingPath + '/lookup', { method: 'POST', body: { institutionId, salesCode } });
+}
+
+export function listBankMappings(): Promise<{ items: BankMapping[] }> {
+  return apiRequest(mappingPath);
+}
+
+export function importBankMappings(file: BankMappingFile): Promise<{ added: number; skipped: number }> {
+  return apiRequest(mappingPath + '/import', { method: 'POST', body: file });
+}
+
+export function deleteBankMapping(id: string): Promise<{ ok: boolean }> {
+  return apiRequest(mappingPath + '/' + encodeURIComponent(id), { method: 'DELETE' });
+}
+
 export interface InstitutionItem extends InstitutionRecord {
   inUse: boolean;
 }
 
 export interface EnrichedHolding {
+  salesCode?: string;
   defaultAccountId?: string | null;
   defaultAccountName?: string | null;
   defaultAccountArchived?: boolean;
@@ -181,6 +203,7 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 }
 
 export function createHolding(payload: HoldingFundingDraft & {
+  salesCode?: string;
   currency?: CurrencyCode;
   initialAmountCurrency?: CurrencyCode;
   valuationUsdCnyRate?: string;
@@ -216,6 +239,7 @@ export function createHolding(payload: HoldingFundingDraft & {
 export function updateHolding(
   id: string,
   payload: {
+    salesCode?: string;
     version: number;
     defaultAccountId?: string | null;
     name?: string;

@@ -23,11 +23,13 @@ import ExchangePicker from './ExchangePicker.vue';
 
 const props = defineProps<{
   type: HoldingType;
+  institutionId: string;
   currency?: CurrencyCode;
   hasUnits: boolean;
   settled?: boolean;
   lookupFund?: boolean;
 }>();
+const salesCode = defineModel<string>('salesCode', { required: true });
 const symbol = defineModel<string>('symbol', { required: true });
 const exchange = defineModel<string>('exchange', { required: true });
 const registration = defineModel<string>('registration', { required: true });
@@ -57,7 +59,10 @@ watch(() => props.type, (next, previous) => {
   marketDrafts.set(previous, exchange.value);
   exchange.value = marketDrafts.get(next) ?? '';
   // Never send a saved share code to another feed when changing product type.
-  if (previous === 'bank_wealth') symbol.value = '';
+  if (previous === 'bank_wealth') {
+    symbol.value = '';
+    salesCode.value = '';
+  }
 });
 const bank = computed(() => props.type === 'bank_wealth' && currencyCode.value === 'CNY' && !isForeign.value);
 watch(bank, (eligible) => { if (!eligible) registration.value = ''; });
@@ -104,10 +109,12 @@ defineExpose({
 
 <template>
   <ChinaWealthFields
-    v-if="bank && (wealthEnabled || registration)"
+    v-if="type === 'bank_wealth'"
     ref="wealth"
+    v-model:sales-code="salesCode"
     v-model:symbol="symbol"
     v-model:registration="registration"
+    :institution-id="institutionId"
     :enabled="wealthEnabled"
   />
   <div v-else class="form-grid instrument-fields" :class="{ 'form-grid-2': showExchange }">

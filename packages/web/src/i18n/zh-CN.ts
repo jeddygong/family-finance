@@ -1,4 +1,8 @@
 import { preferencesZh } from './preferences';
+import { bankMappingsZh } from './bankMappings';
+import { bankSalesZh } from './bankSales';
+import { marketUpdatesZh } from './marketUpdates';
+import { portfolioReturnsZh } from './portfolioReturns';
 import { holdingFormsZh } from './holdingForms';
 import { performanceZh } from './performance';
 import { marketSettingsZh } from './marketSettings';
@@ -10,6 +14,10 @@ import type { MessageKey } from './en';
 
 export const zhCN: Record<MessageKey, string> = {
   ...preferencesZh,
+  ...bankMappingsZh,
+  ...bankSalesZh,
+  ...marketUpdatesZh,
+  ...portfolioReturnsZh,
   ...holdingFormsZh,
   ...performanceZh,
   ...marketSettingsZh,

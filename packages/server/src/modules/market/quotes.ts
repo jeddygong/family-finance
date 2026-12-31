@@ -63,13 +63,28 @@ export class QuoteClient {
     return apiKey;
   }
 
-  private async request(provider: MarketProviderId, request: QuoteRequest, now: Date, apiKey?: string) {
+  // Share the pause across previews, connection tests and background updates.
+  // Local quota exhaustion keeps its own rolling window and never extends a pause.
+  private async withBudget<T>(provider: MarketProviderId, now: Date, fetchData: () => Promise<T>) {
+    if (this.settings.pausedUntil(provider, now)) throw new ProviderError('restricted');
     if (!reserveRequest(this.client, provider, now)) throw new ProviderError('quota');
-    return fetchMarketQuotes({
+    try {
+      return await fetchData();
+    } catch (error) {
+      if (error instanceof ProviderError && (error.code === 'restricted' || error.code === 'quota')) {
+        this.settings.pause(provider, now);
+        throw new ProviderError('restricted');
+      }
+      throw error;
+    }
+  }
+
+  private request(provider: MarketProviderId, request: QuoteRequest, now: Date, apiKey?: string) {
+    return this.withBudget(provider, now, () => fetchMarketQuotes({
       provider, request, now, apiKey, customUrl: this.settings.customUrl,
       chinaWealthSignKey: provider === 'chinawealth' ? this.chinaWealthSignKey : undefined,
       fetcher: this.fetcher, signal: this.shutdown.signal,
-    });
+    }));
   }
 
   // Tests deliberately bypass the quote cache, but do not bypass request limits.
@@ -144,11 +159,10 @@ export class QuoteClient {
     }
     let item = this.products.get(key);
     if (!item) {
-      if (!reserveRequest(this.client, 'chinawealth', now)) throw new ProviderError('quota');
-      const result = previewChinaWealth({
+      const result = this.withBudget('chinawealth', now, () => previewChinaWealth({
         provider: 'chinawealth', request, now, chinaWealthSignKey: this.chinaWealthSignKey,
         fetcher: this.fetcher, signal: this.shutdown.signal,
-      });
+      }));
       item = { result, expires: now.getTime() + CACHE_MS };
       this.products.set(key, item);
     }

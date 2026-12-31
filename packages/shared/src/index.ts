@@ -13,3 +13,4 @@ export { decimalUnits, unitValueCents } from './valuation';
 export * from './market-data';
 export * from './instruments';
 export * from './accounts';
+export * from './bankMappings';

@@ -97,6 +97,13 @@ it('does not query with an incomplete or invalid identity, a missing server key 
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it('stops at an upstream verification challenge without following up or leaking its content', async () => {
+  const { input, fetcher } = fixture(product);
+  fetcher.mockResolvedValueOnce(Response.json({ code: 500, msg: '请先输入验证码', data: 'private' }));
+  await expect(previewChinaWealth(input)).rejects.toMatchObject({ code: 'restricted', message: 'restricted' });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('stops on a quota response and does not leak session material', async () => {
   const { input, fetcher } = fixture(product);
   fetcher.mockResolvedValueOnce(new Response('private upstream message', { status: 429 }));

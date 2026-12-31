@@ -26,6 +26,11 @@ export interface AccountView extends AccountRecord {
   canEdit: boolean;
 }
 
+export interface AccountListItem extends AccountView {
+  /** Open holdings in household currency. Excluded from the spendable balance. */
+  linkedMarketCents: number;
+}
+
 /** Display only. The market value is already included in household assets. */
 export interface LinkedHolding {
   id: string;
@@ -33,6 +38,10 @@ export interface LinkedHolding {
   institutionName: string;
   marketCents: number;
   cumulativeGainCents: number;
+}
+
+export function sumLinkedMarketCents(holdings: readonly LinkedHolding[]): number {
+  return holdings.reduce((sum, holding) => sum + holding.marketCents, 0);
 }
 
 export type AccountOption = Pick<AccountView, 'id' | 'name' | 'type' | 'ownerUserId' | 'ownerNickname' | 'openedOn'>;

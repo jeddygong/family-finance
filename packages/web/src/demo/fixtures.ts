@@ -6,6 +6,7 @@ import {
   addDays,
   addMonths,
   computeHoldingSummary,
+  daysBetween,
   type AccountMovement,
   type AccountRecord,
   type AccountType,
@@ -145,6 +146,17 @@ export function sampleHoldings(today: string): Array<{
     9262, 9210, 9240, 9268, 9237, 9250, 9261, 9286, 9306, 9265, 9314, 9326];
   const prices: HoldingSeed['events'] = closes.map((value, i) =>
     ['valuation', value * 100, i - closes.length + 1, undefined, (value / 1000).toFixed(3)]);
+  // Synthetic month-end closes for the annual view. Keep the gaps in the
+  // newer and settled funds so the demo also shows partial coverage.
+  function monthEnds(values: number[], purchase = -370, firstDaily = -1) {
+    const marks: HoldingSeed['events'] = [];
+    values.forEach((value, index) => {
+      const next = addMonths(today.slice(0, 7), index + 1 - values.length);
+      const offset = daysBetween(today, addDays(next + '-01', -1));
+      if (purchase < offset && offset < firstDaily) marks.push(['valuation', value * 100, offset]);
+    });
+    return marks;
+  }
   const seeds: HoldingSeed[] = [
     {
       id: 'demo-index', name: '远山指数基金', type: 'fund', institution: institutions[0]!,
@@ -158,22 +170,28 @@ export function sampleHoldings(today: string): Array<{
       id: 'demo-deposit', name: '晨光定期存款', type: 'fixed', institution: institutions[1]!, ownerIndex: 1,
       maturityOn: addDays(today, 12),
       events: [
-        ['buy_initial', 6100000, -353], ['valuation', 6239200, -2],
+        ['buy_initial', 6100000, -353],
+        ...monthEnds([61040, 61160, 61270, 61380, 61500, 61610, 61720, 61840, 61960, 62080, 62190, 62310], -353, -2),
+        ['valuation', 6239200, -2],
         ['valuation', 6239600, -1], ['valuation', 6240000, 0],
       ],
     },
     {
       id: 'demo-bond', name: '青禾三年期债券', type: 'bond', institution: institutions[1]!,
-      events: [['buy_initial', 3000000, -370], ['valuation', 3119400, -1], ['valuation', 3120000, 0]],
+      events: [['buy_initial', 3000000, -370],
+        ...monthEnds([30030, 30180, 30210, 30310, 30440, 30520, 30660, 30750, 30860, 30970, 31050, 31140]),
+        ['valuation', 3119400, -1], ['valuation', 3120000, 0]],
     },
     {
       id: 'demo-growth', name: '远山成长基金', type: 'fund', institution: institutions[0]!, ownerIndex: 1,
-      events: [['buy_initial', 10800000, -370], ['valuation', 11300000, -185],
+      events: [['buy_initial', 10800000, -370],
+        ...monthEnds([108210, 109100, 108880, 110150, 112700, 112540, 113000, 111800, 112420, 114000, 114730, 115060]),
         ['valuation', 11535580, -1], ['valuation', 11547400, 0]],
     },
     {
       id: 'demo-equity', name: '蓝湖科技', type: 'stock', institution: institutions[0]!,
-      events: [['buy_initial', 8700000, -370], ['valuation', 9280000, -185],
+      events: [['buy_initial', 8700000, -370],
+        ...monthEnds([87200, 89010, 88200, 89100, 90900, 91120, 92800, 92310, 91250, 91840, 92550, 93050]),
         ['valuation', 9337200, -1], ['valuation', 9360000, 0]],
     },
     {

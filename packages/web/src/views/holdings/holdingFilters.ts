@@ -7,16 +7,21 @@ export function productTypes(currency: CurrencyCode, editing?: HoldingType) {
     : key !== 'usd_wealth' || currency !== 'USD');
 }
 
-type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type'> & {
+type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type' | 'name' | 'symbol' | 'salesCode' | 'chinaWealthRegCode'> & {
   summary: Pick<EnrichedHolding['summary'], 'status' | 'hasBuyMore' | 'isMaturingSoonOrOverdue' | 'isValuationStale'
     | 'dailyGainCents' | 'cumulativeGainCents' | 'totalBoughtCents' | 'currentMarketCents'>;
 };
 
 export function filterPositions<T extends FilterRow>(
   items: readonly T[],
-  filters: { status: string; alertsOnly?: boolean; owner: string; type: string; institution: string; sort: string; ascending?: boolean },
+  filters: {
+    status: string; alertsOnly?: boolean; owner: string; type: string; institution: string; sort: string;
+    ascending?: boolean; search?: string;
+  },
+  displayName: (name: string) => string = name => name,
 ) {
   const { status, owner, type, institution, sort } = filters;
+  const search = filters.search?.trim().toUpperCase();
   const rows = items.filter(item => {
     const { summary } = item;
     return summary.status === (status === 'settled' ? 'settled' : 'active')
@@ -24,7 +29,9 @@ export function filterPositions<T extends FilterRow>(
       && (!filters.alertsOnly || summary.isMaturingSoonOrOverdue || summary.isValuationStale)
       && (!owner || owner === item.ownerUserId)
       && (!institution || institution === item.institutionId)
-      && (!type || type === item.type);
+      && (!type || type === item.type)
+      && (!search || [displayName(item.name), item.symbol, item.salesCode, item.chinaWealthRegCode]
+        .some(value => value?.toUpperCase().includes(search)));
   });
   if (sort === 'daily' || sort === 'gain') {
     const metric = sort === 'daily' ? 'dailyGainCents' : 'cumulativeGainCents';

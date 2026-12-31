@@ -151,6 +151,7 @@ interface BuyMoreEditRow {
 }
 const infoForm = reactive({
   name: '',
+  salesCode: '',
   symbol: '',
   exchange: '',
   chinaWealthRegCode: '',
@@ -278,7 +279,8 @@ function resetDefaultForOwner(ownerId: string) {
 let request = 0;
 const refresh = useHoldingRefresh(
   () => loading.value || !!syncing.value || dailyOpen.value || infoModalOpen.value || eventModalOpen.value,
-  () => holding.value?.market?.autoSync,
+  () => holding.value?.market?.autoSync || Boolean(holding.value?.market?.pausedUntil &&
+    Date.parse(holding.value.market.pausedUntil) <= Date.now()),
   () => loadDetail(true),
 );
 
@@ -362,6 +364,7 @@ async function openEditInfoModal() {
   if (!holding.value) return;
   await Promise.all([dict.loadInstitutions(), dict.loadMembers()]);
   infoForm.name = holding.value.name;
+  infoForm.salesCode = holding.value.salesCode ?? '';
   infoForm.symbol = holding.value.symbol;
   infoForm.exchange = holding.value.exchange;
   infoForm.chinaWealthRegCode = holding.value.chinaWealthRegCode ?? '';
@@ -485,6 +488,7 @@ async function handleSaveInfo() {
     await updateHolding(holding.value.id, {
       version: holding.value.version,
       name: infoForm.name.trim(),
+      salesCode: infoForm.type === 'bank_wealth' ? infoForm.salesCode.trim().toUpperCase() : undefined,
       symbol: infoForm.symbol.trim(),
       exchange: infoForm.exchange.trim(),
       chinaWealthRegCode: infoForm.chinaWealthRegCode,
@@ -562,9 +566,10 @@ onMounted(() => {
         <div v-if="holding">
           <p class="eyebrow">
             {{ institutionLabel(holding.institutionName) }} · {{ holdingTypeLabel(holding.type) }}
-            <span v-if="holding.symbol || holding.exchange" class="mono">
-              · {{ [holding.chinaWealthRegCode || holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
+            <span v-if="holding.type !== 'bank_wealth' && (holding.symbol || holding.exchange)" class="mono">
+              · {{ [holding.exchange, holding.symbol].filter(Boolean).join(' / ') }}
             </span>
+            <span v-else-if="holding.exchange && !holding.chinaWealthRegCode" class="mono"> · {{ holding.exchange }}</span>
           </p>
           <div class="row-wrap">
             <h1 class="page-title">{{ demoAwareLabel(holding.name) }}</h1>
@@ -590,6 +595,15 @@ onMounted(() => {
                   : t('holdings.statusActive')
               }}
             </el-tag>
+          </div>
+          <div v-if="holding.type === 'bank_wealth'" class="row-wrap bank-codes field-hint">
+            <span v-if="holding.salesCode">{{ t('bankSales.code') }} <b class="mono">{{ holding.salesCode }}</b></span>
+            <span v-if="holding.chinaWealthRegCode">
+              {{ t('bankSales.registration') }} <b class="mono">{{ holding.chinaWealthRegCode }}</b>
+            </span>
+            <span v-if="holding.symbol">
+              {{ t(holding.chinaWealthRegCode ? 'wealth.share' : 'bankSales.product') }} <b class="mono">{{ holding.symbol }}</b>
+            </span>
           </div>
         </div>
       </div>
@@ -950,7 +964,7 @@ onMounted(() => {
           </el-form-item>
 
           <div class="form-grid form-grid-2">
-            <el-form-item :label="t('holdingCreate.instLabel')" required>
+            <el-form-item :label="t(infoForm.type === 'bank_wealth' ? 'mapping.bank' : 'holdingCreate.instLabel')" required>
               <el-select v-model="infoForm.institutionId" style="width: 100%">
                 <el-option
                   v-for="inst in dict.institutions"
@@ -980,9 +994,11 @@ onMounted(() => {
           </div>
           <HoldingInstrumentFields
             ref="instrument"
+            v-model:sales-code="infoForm.salesCode"
             v-model:symbol="infoForm.symbol"
             v-model:exchange="infoForm.exchange"
             v-model:registration="infoForm.chinaWealthRegCode"
+            :institution-id="infoForm.institutionId"
             :type="infoForm.type"
             :currency="holding?.currency"
             :has-units="hasProjectedUnits"
@@ -1180,6 +1196,7 @@ onMounted(() => {
 
 <style scoped>
 .use-wealth-name { margin: 0 0 1rem; }
+.bank-codes:not(:empty) { margin-top: 0.4rem; gap: 0.25rem 0.85rem; }
 
 .page-header {
   overflow-wrap: anywhere;

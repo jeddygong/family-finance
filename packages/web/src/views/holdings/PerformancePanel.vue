@@ -13,15 +13,18 @@ import { useI18n } from '../../i18n';
 import { calendarWeekdays, daySubtitle, demoAwareLabel, institutionLabel, monthLabel } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
 import GainTrend from './GainTrend.vue';
+import PortfolioReturns from './PortfolioReturns.vue';
+import { portfolioPeriod } from './portfolioPeriods';
 
 const props = defineProps<{ holdings: EnrichedHolding[]; today: string; hidden: boolean; memberId?: string }>();
 const { t, locale } = useI18n();
-const { formatSignedProfit } = useMoney();
+const { formatSignedProfit, formatRate, currencyCode } = useMoney();
 const expanded = ref(true);
 const loading = ref(true);
 const failed = ref(false);
 const selectedId = ref('all');
 const selectedDate = ref(props.today);
+const annual = ref(false);
 const histories = shallowRef(new Map<string, HoldingReturnPoint[]>());
 
 let request = 0;
@@ -48,6 +51,7 @@ watch(() => props.holdings, (items, previous) => {
     items.every((item, i) => item.id === previous[i]?.id && item.version === previous[i]?.version)) return;
   if (selectedId.value !== 'all' && !items.some(({ id }) => id === selectedId.value)) {
     selectedId.value = 'all';
+    selectDate(props.today);
   }
   void load();
 }, { immediate: true });
@@ -65,6 +69,7 @@ const series = computed(() => {
   // The aggregator includes a synthetic "today" for coverage, even without any event.
   const hasTodayEvent = historiesForSelection.some((items) => items.at(-1)?.date === props.today);
   return {
+    histories: historiesForSelection,
     byDate: new Map(points.map((point) => [point.date, point])),
     trend: hasTodayEvent ? points : points.filter((point) => point.date !== props.today),
   };
@@ -82,14 +87,40 @@ const recent = computed(() => {
 });
 const selected = computed(() => series.value.byDate.get(selectedDate.value));
 const month = computed(() => selectedDate.value.slice(0, 7));
+const year = computed(() => month.value.slice(0, 4));
 const minMonth = computed(() => series.value.trend[0]?.date.slice(0, 7) ?? props.today.slice(0, 7));
+const period = computed(() => annual.value ? year.value : month.value);
+const periodTotals = computed(() => portfolioPeriod(series.value.histories, period.value, props.today));
+const yearMonths = computed(() => {
+  const label = new Intl.DateTimeFormat(locale.value, { month: 'short', timeZone: 'UTC' });
+  return Array.from({ length: 12 }, (_, i) => {
+    const key = addMonths(year.value + '-01', i);
+    return {
+      key, label: label.format(new Date(key + '-01T00:00:00Z')),
+      totals: portfolioPeriod(series.value.histories, key, props.today),
+      disabled: key < minMonth.value || key > props.today.slice(0, 7),
+    };
+  });
+});
 
-function moveMonth(delta: number) {
-  const next = addMonths(month.value, delta);
+function selectDate(date: string, byYear = false) {
+  selectedDate.value = date;
+  annual.value = byYear;
+  expanded.value = true;
+}
+
+function selectMonth(next: string, byYear = false) {
   if (next > props.today.slice(0, 7) || next < minMonth.value) return;
-  selectedDate.value = next === props.today.slice(0, 7)
+  selectDate(next === props.today.slice(0, 7)
     ? props.today
-    : series.value.trend.findLast(({ date }) => date.startsWith(next))?.date ?? next + '-01';
+    : series.value.trend.findLast(({ date }) => date.startsWith(next))?.date ?? next + '-01', byYear);
+}
+
+function step(delta: number) {
+  if (!annual.value) return selectMonth(addMonths(month.value, delta));
+  const next = addMonths(month.value, delta * 12);
+  const currentMonth = props.today.slice(0, 7);
+  selectMonth(next < minMonth.value ? minMonth.value : next > currentMonth ? currentMonth : next, true);
 }
 
 const dayDetails = computed(() => holdings.value
@@ -100,15 +131,19 @@ const dayDetails = computed(() => holdings.value
     point: histories.value.get(holding.id)?.find((entry) => entry.date === selectedDate.value),
   }))
   .sort((a, b) => Number(b.point?.gainCents != null) - Number(a.point?.gainCents != null)));
+const showAll = ref(false);
+const previewCount = 5;
+const visibleDetails = computed(() => showAll.value ? dayDetails.value : dayDetails.value.slice(0, previewCount));
+watch([selectedDate, selectedId], () => { showAll.value = false; });
 
 const shortAmount = computed(() => new Intl.NumberFormat(locale.value, {
-  notation: 'compact', signDisplay: 'exceptZero', maximumSignificantDigits: 2,
+  notation: 'compact', signDisplay: 'exceptZero', maximumSignificantDigits: 3,
 }));
 
 function inCell(cents: number) {
   const amount = cents / 100;
   const text = (amount > 0 ? '+' : '') + amount;
-  return text.length <= 5 ? text : shortAmount.value.format(amount);
+  return text.length <= 7 ? text : shortAmount.value.format(amount);
 }
 
 function gainClass(value: number | null | undefined) {
@@ -117,8 +152,7 @@ function gainClass(value: number | null | undefined) {
 }
 
 function pct(value: number | null) {
-  if (value === null) return '—';
-  return (value > 0 ? '+' : '') + value.toFixed(2) + '%';
+  return value === null ? '—' : formatRate(value);
 }
 
 function partial(point?: PortfolioReturnPoint) {
@@ -147,7 +181,8 @@ function dayDescription(date: string) {
 const calendar = computed(() => buildCalendar(month.value).map((date) => {
   if (!date) return null;
   const point = series.value.byDate.get(date);
-  return { date, point, amount: point?.dailyGainCents, future: date > props.today };
+  const amount = point?.dailyGainCents;
+  return { date, point, amount, label: amount == null ? '' : inCell(amount), future: date > props.today };
 }));
 </script>
 
@@ -170,7 +205,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
           :aria-label="t('performance.scope')"
           class="scope"
           filterable
-          @change="selectedDate = today"
+          @change="selectDate(today)"
         >
           <el-option :label="t('performance.all')" value="all" />
           <el-option
@@ -183,44 +218,25 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
       </div>
 
       <span v-if="hidden" class="field-hint">{{ t('performance.hidden') }}</span>
-      <span v-else-if="loading && !histories.size" class="field-hint" role="status">{{ t('common.loading') }}</span>
+      <span v-else-if="loading" class="field-hint" role="status">{{ t('common.loading') }}</span>
       <div v-else-if="failed" class="row-wrap" role="alert">
         {{ t('common.loadFailed') }}
         <el-button link type="primary" @click="load">{{ t('common.refreshLatest') }}</el-button>
       </div>
 
       <template v-else>
-        <div :aria-busy="loading" class="today row-wrap">
-          <span>{{ t('performance.today') }}</span>
-          <strong :class="gainClass(current?.dailyGainCents)">
-            {{ current?.intervalCount && current.dailyGainCents == null ? '—' : summary(current) }}
-          </strong>
-          <span v-if="current?.dailyReturnPct != null" class="row-wrap">
-            <span class="field-hint">{{ t('performance.rate') }}</span>
-            <span class="mono" :class="gainClass(current.dailyGainCents)">{{ pct(current.dailyReturnPct) }}</span>
+        <PortfolioReturns
+          :today="today" :histories="series.histories" :by-date="series.byDate" @select="selectDate"
+        />
+        <button v-if="recent" type="button" class="recent" @click="selectDate(recent.date)">
+          <span>{{ t('quotes.recent', { date: recent.date }) }}</span>
+          <span :class="gainClass(recent.dailyGainCents)" class="mono">
+            {{ summary(recent) }}
+            <template v-if="recent.dailyReturnPct != null"> · {{ pct(recent.dailyReturnPct) }}</template>
           </span>
-          <el-tag v-if="partial(current)" type="warning" size="small" disable-transitions>
-            {{ t('performance.partial') }}
-          </el-tag>
-          <span v-if="current && current.expectedCount > 1" class="field-hint">{{ coverage(current) }}</span>
-          <el-tag v-if="current?.intervalCount" size="small" type="warning" disable-transitions>
-            {{ t('performance.interval') }} · {{ current.intervalCount }}
-          </el-tag>
-          <button
-            v-if="recent"
-            type="button"
-            class="recent"
-            @click="selectedDate = recent.date; expanded = true"
-          >
-            <span>{{ t('quotes.recent', { date: recent.date }) }}</span>
-            <span :class="gainClass(recent.dailyGainCents)" class="mono">
-              {{ summary(recent) }}
-              <template v-if="recent.dailyReturnPct != null"> · {{ pct(recent.dailyReturnPct) }}</template>
-            </span>
-            <span v-if="partial(recent)">{{ t('performance.partial') }}</span>
-            <ChevronRight :size="14" aria-hidden="true" />
-          </button>
-        </div>
+          <span v-if="partial(recent)">{{ t('performance.partial') }}</span>
+          <ChevronRight :size="14" aria-hidden="true" />
+        </button>
 
         <div v-if="expanded" class="panel-grid">
           <GainTrend
@@ -228,37 +244,70 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
             :points="series.trend"
             :today="today"
             :selected="selectedDate"
-            @select="selectedDate = $event"
+            @select="selectDate"
           />
 
           <section class="calendar stack-sm">
             <div class="row-between calendar-head">
-              <h3 class="section-title">{{ t('performance.calendar') }}</h3>
+              <div class="segmented" role="group" :aria-label="t('performance.range')">
+                <button
+                  type="button" class="segmented-item" :class="{ active: !annual }"
+                  :aria-pressed="!annual" @click="annual = false"
+                >{{ t('returns.calendar') }}</button>
+                <button
+                  type="button" class="segmented-item" :class="{ active: annual }"
+                  :aria-pressed="annual" @click="annual = true"
+                >{{ t('returns.byMonth') }}</button>
+              </div>
               <div class="stepper">
                 <el-button
                   size="small"
                   text
-                  :aria-label="t('month.prevMonth')"
-                  :disabled="month <= minMonth"
-                  @click="moveMonth(-1)"
+                  :aria-label="t(annual ? 'returns.previousYear' : 'month.prevMonth')"
+                  :disabled="period <= minMonth.slice(0, period.length)"
+                  @click="step(-1)"
                 >
                   <ChevronLeft :size="16" />
                 </el-button>
-                <button type="button" :title="t('common.today')" class="month" @click="selectedDate = today">
-                  {{ monthLabel(month, today) }}
+                <button type="button" :title="t('common.today')" class="month" @click="selectDate(today, annual)">
+                  {{ annual ? year : monthLabel(month, today) }}
                 </button>
                 <el-button
                   size="small"
                   text
-                  :aria-label="t('month.nextMonth')"
-                  :disabled="month >= today.slice(0, 7)"
-                  @click="moveMonth(1)"
+                  :aria-label="t(annual ? 'returns.nextYear' : 'month.nextMonth')"
+                  :disabled="period >= today.slice(0, period.length)"
+                  @click="step(1)"
                 >
                   <ChevronRight :size="16" />
                 </el-button>
               </div>
             </div>
-            <div class="days">
+            <div class="row-wrap period-totals" aria-live="polite">
+              <span class="metric-label">{{ t(annual ? 'returns.annual' : 'returns.monthly') }} · {{ currencyCode }}</span>
+              <strong class="mono" :class="gainClass(periodTotals.gainCents)">
+                {{ periodTotals.gainCents === null ? '—' : formatSignedProfit(periodTotals.gainCents) }}
+              </strong>
+              <span v-if="periodTotals.returnPct !== null" class="mono" :class="gainClass(periodTotals.gainCents)">
+                {{ pct(periodTotals.returnPct) }}
+              </span>
+              <span v-if="periodTotals.partial" class="interval">{{ t('returns.partial') }}</span>
+            </div>
+            <div v-if="annual" class="months">
+              <button
+                v-for="cell in yearMonths" :key="cell.key" type="button" class="month-cell"
+                :disabled="cell.disabled" :class="gainClass(cell.totals.gainCents)"
+                @click="selectMonth(cell.key)"
+              >
+                <span class="metric-label">{{ cell.label }}</span>
+                <strong class="mono">
+                  {{ cell.totals.gainCents === null ? '—' : formatSignedProfit(cell.totals.gainCents) }}
+                </strong>
+                <span v-if="cell.totals.partial" class="interval">{{ t('returns.partial') }}</span>
+                <span v-else-if="cell.totals.returnPct !== null" class="mono">{{ pct(cell.totals.returnPct) }}</span>
+              </button>
+            </div>
+            <div v-else class="days">
               <span v-for="weekday in calendarWeekdays()" :key="weekday" class="weekday">{{ weekday }}</span>
               <template v-for="(cell, index) in calendar" :key="cell?.date ?? index">
                 <span v-if="!cell"></span>
@@ -275,21 +324,21 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                   @click="selectedDate = cell.date"
                 >
                   <span class="number">{{ Number(cell.date.slice(-2)) }}</span>
-                  <span v-if="cell.amount != null" class="mono value">{{ inCell(cell.amount) }}</span>
+                  <span v-if="cell.label" class="mono value" :style="{ '--digits': cell.label.length }">{{ cell.label }}</span>
                   <ArrowLeftRight v-else-if="cell.point?.intervalCount" :size="13" class="interval" />
                   <span v-else-if="!cell.future" class="empty">—</span>
                   <span v-if="partial(cell.point)" class="dot"></span>
                 </button>
               </template>
             </div>
-            <div class="legend field-hint">
+            <div v-if="!annual" class="legend field-hint">
               <span class="dot"></span>{{ t('performance.partial') }}
               <ArrowLeftRight :size="14" class="interval" />{{ t('performance.interval') }}
             </div>
-            <span class="field-hint">{{ t('performance.intervalHint') }}</span>
+            <span class="field-hint">{{ t(annual ? 'returns.yearHint' : 'returns.dailyHint') }}</span>
           </section>
 
-          <section class="detail stack-sm">
+          <section v-if="!annual" class="detail stack-sm">
             <div class="row-between detail-head">
               <strong>{{ daySubtitle(selectedDate, today) }}</strong>
               <span v-if="selected?.dailyGainCents != null" :class="gainClass(selected.dailyGainCents)">
@@ -298,9 +347,15 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                 <span v-if="selected.dailyReturnPct != null" class="mono"> · {{ pct(selected.dailyReturnPct) }}</span>
               </span>
             </div>
+            <div v-if="dayDetails.length > 1 || selected?.intervalCount" class="row-wrap field-hint">
+              <span>{{ t('performance.coverage', { count: selected?.dailyCount ?? 0, total: dayDetails.length }) }}</span>
+              <span v-if="selected?.intervalCount" class="interval">
+                {{ t('performance.interval') }} · {{ selected.intervalCount }}
+              </span>
+            </div>
             <span v-if="!dayDetails.length" class="field-hint">{{ t('performance.inactive') }}</span>
-            <div v-else class="records">
-              <div v-for="{ holding, point } in dayDetails" :key="holding.id" class="row-between record">
+            <div v-else>
+              <div v-for="{ holding, point } in visibleDetails" :key="holding.id" class="row-between record">
                 <RouterLink :to="{ path: '/holdings/' + holding.id, query: { memberId: memberId || undefined } }">{{ name(holding) }}</RouterLink>
                 <div v-if="point && point.gainCents !== null" class="numbers">
                   <span v-if="point.kind === 'interval'" class="interval">
@@ -314,6 +369,12 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
                   {{ t(point?.kind === 'initial' ? 'performance.initial' : 'performance.pending') }}
                 </span>
               </div>
+              <button
+                v-if="dayDetails.length > previewCount" class="btn btn-ghost btn-sm"
+                type="button" :aria-expanded="showAll" @click="showAll = !showAll"
+              >
+                {{ showAll ? t('accounts.collapseHoldings') : t('accounts.showHoldings', { count: dayDetails.length }) }}
+              </button>
             </div>
           </section>
         </div>
@@ -322,6 +383,8 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
           <p>{{ t('performance.cumulativeRule') }}</p>
           <p>{{ t('performance.dailyRule') }}</p>
           <p>{{ t('performance.coverageRule') }}</p>
+          <p>{{ t('returns.periodRule') }}</p>
+          <p>{{ t('returns.rateRule') }}</p>
         </details>
       </template>
     </div>
@@ -349,14 +412,6 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
 .toggle svg { color: var(--color-accent); }
 .closed { transform: rotate(-90deg); }
 .scope { width: min(100%, 245px); }
-.today {
-  padding: 0.7rem 1rem;
-  border-radius: var(--radius-md);
-  background: var(--color-canvas);
-  overflow-wrap: anywhere;
-}
-
-.today strong { font-size: 18px; }
 .recent {
   display: inline-flex;
   align-items: center;
@@ -377,7 +432,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
   display: grid;
   gap: 1rem;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "trend" "calendar" "detail";
+  grid-template-areas: "calendar" "detail" "trend";
 }
 
 .trend { grid-area: trend; }
@@ -404,6 +459,39 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
   font-size: 13px;
 }
 
+.calendar { container-type: inline-size; }
+.calendar-head .segmented-item { padding: 0.32rem 0.6rem; }
+.period-totals { font-size: 13px; overflow-wrap: anywhere; }
+.period-totals strong { font-size: 16px; }
+.months {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.month-cell {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.45rem 0.2rem;
+  min-height: 70px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--color-canvas);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.month-cell:disabled { opacity: 0.4; cursor: default; }
+.month-cell:is(:hover, :focus-visible):enabled { border-color: var(--color-accent); }
+.month-cell.positive { background: var(--color-holding-gain-up-bg); }
+.month-cell.negative { background: var(--color-holding-gain-down-bg); }
+@container (max-width: 410px) {
+  .calendar-head { flex-direction: column; }
+  .months { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calendar-head .segmented-item { min-height: 32px; }
+  .stepper :deep(button) { min-height: 32px; }
+}
+
 .days {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -417,6 +505,7 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
 }
 
 .day {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -450,7 +539,10 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
   font-weight: 700;
 }
 
-.day .value { font-size: 11px; }
+.day .value {
+  font-size: 11px;
+  font-size: clamp(8px, 158cqw / var(--digits), 11px);
+}
 .day .empty { color: var(--color-placeholder); }
 .day .interval { margin-top: 3px; }
 .dot {
@@ -472,11 +564,6 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
   gap: 0.45rem;
 }
 
-.records {
-  max-height: 152px;
-  overflow-y: auto;
-}
-
 .record {
   padding-block: 0.5rem;
   border-top: 1px solid var(--color-divider);
@@ -491,9 +578,10 @@ const calendar = computed(() => buildCalendar(month.value).map((date) => {
   margin-left: auto;
 }
 
-@media (max-width: 440px) {
+@container (max-width: 385px) {
   .days { gap: 2px; }
-  .day .value { font-size: 10px; }
+}
+@media (max-width: 440px) {
   .scope { width: 100%; }
 }
 </style>

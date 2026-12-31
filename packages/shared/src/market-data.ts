@@ -45,8 +45,13 @@ export const MARKET_SYNC_TIME = '21:00';
 export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
 export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
 export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth'> | 'off';
-export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'no_data' | 'currency'
+export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'restricted' | 'no_data' | 'currency'
   | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict';
+
+// Batch retry only transient failures. A missing disclosure is not a failed lookup.
+export function retryableMarketFailure(error: MarketFailure | null | undefined) {
+  return error === 'unavailable' || error === 'conflict' || error === 'stale' || error === 'restricted';
+}
 export type FundPreview =
   | { ok: true; symbol: string; name: string; unitPrice: string; date: string }
   | { ok: false; error: MarketFailure | 'disabled' };
@@ -105,6 +110,10 @@ export interface HoldingMarketStatus {
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
   quoteDate: string | null;
+  /** A successful check can leave a manually entered or deleted valuation untouched. */
+  quoteApplied?: boolean;
+  /** Provider-wide access restriction, in UTC. */
+  pausedUntil?: string;
   error: MarketFailure | null;
 }
 export interface MarketSyncItem {

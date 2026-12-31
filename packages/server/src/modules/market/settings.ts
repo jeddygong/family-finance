@@ -7,7 +7,7 @@ import { eq, gt, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
 import {
-  marketCache, marketRequests, marketSettings, marketStatus, type FamilyRow, type HoldingRow,
+  marketCache, marketRequests, marketSettings, marketStatus, type FamilyRow, type HoldingEventRow, type HoldingRow,
 } from '../../db/schema';
 import { ConflictError, ValidationError } from '../../http/errors';
 import { parseOrThrow } from '../../http/parse';
@@ -61,8 +61,26 @@ export function reserveRequest(client: DatabaseClient, provider: MarketProviderI
 
 export class MarketPreferences {
   readonly vault: MarketCredentials;
+  private readonly pauses = new Map<MarketProviderId, number>();
+
   constructor(private readonly client: DatabaseClient, readonly customUrl?: string, readonly chinaWealthAvailable = false) {
     this.vault = new MarketCredentials(client.databasePath, customUrl);
+    // Restore interrupted sync pauses from the existing v1.6 status records.
+    const blocked = client.db.select().from(marketStatus).where(eq(marketStatus.error, 'restricted')).all();
+    for (const row of blocked) {
+      const provider = MARKET_PROVIDERS.find(id => row.instrument.startsWith(`["${id}",`));
+      if (provider) this.pause(provider, new Date(row.lastAttemptAt));
+    }
+  }
+
+  pause(provider: MarketProviderId, now: Date) {
+    const until = now.getTime() + 60 * 60_000;
+    if (until > (this.pauses.get(provider) ?? 0)) this.pauses.set(provider, until);
+  }
+
+  pausedUntil(provider: MarketProviderId, now: Date) {
+    const until = this.pauses.get(provider);
+    return until && until > now.getTime() ? new Date(until).toISOString() : undefined;
   }
 
   // A restored ledger may still have the switch on after a server credential
@@ -89,18 +107,24 @@ export class MarketPreferences {
     };
   }
 
-  statusReader(family: FamilyRow) {
+  statusReader(family: FamilyRow, now: Date) {
     const config = this.active(family.id);
     const statuses = new Map(this.client.db.select().from(marketStatus).all().map((row) => [row.holdingId, row]));
-    return (holding: HoldingRow, summary: HoldingComputedSummary): HoldingMarketStatus => {
+    return (holding: HoldingRow, summary: HoldingComputedSummary, events: HoldingEventRow[]): HoldingMarketStatus => {
       const { provider, mode } = eligibility(config, holding, family, summary);
       const row = statuses.get(holding.id);
       const state = row && mode === 'ready' && provider && row.instrument === instrument(provider, holdingQuoteIdentity(provider, holding), family)
         ? row : null;
+      const pausedUntil = provider && mode === 'ready' ? this.pausedUntil(provider, now) : undefined;
       return {
         provider, mode, autoSync: mode === 'ready' && config.autoSync,
         lastAttemptAt: state?.lastAttemptAt ?? null, lastSuccessAt: state?.lastSuccessAt ?? null,
         quoteDate: state?.quoteDate ?? null, error: state?.error ?? null,
+        ...(pausedUntil ? { pausedUntil } : {}),
+        ...(state?.quoteDate ? {
+          quoteApplied: events.some(event => event.type === 'valuation' && !event.deletedAt &&
+            event.provider === provider && event.occurredOn === state.quoteDate),
+        } : {}),
       };
     };
   }

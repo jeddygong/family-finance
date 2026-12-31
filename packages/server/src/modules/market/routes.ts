@@ -8,6 +8,7 @@ import { getFamilyOrThrow } from '../common';
 const syncInput = z.object({
   holdingId: z.string().trim().min(1).optional(),
   memberId: z.string().trim().min(1).optional(),
+  failedOnly: z.boolean().optional(),
 }).strict();
 
 export async function marketRoutes(app: FastifyInstance) {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ChevronRight } from 'lucide-vue-next';
-import type { LinkedHolding } from '@family-finance/shared';
+import { sumLinkedMarketCents, type LinkedHolding } from '@family-finance/shared';
 import AmountText from '../../components/common/AmountText.vue';
 import { useI18n } from '../../i18n';
 import { demoAwareLabel, institutionLabel } from '../../i18n/domain';
@@ -13,7 +13,7 @@ const { formatMoney } = useMoney();
 const expanded = ref(false);
 const previewCount = 2;
 const visible = computed(() => expanded.value ? props.items : props.items.slice(0, previewCount));
-const marketCents = computed(() => props.items.reduce((sum, item) => sum + item.marketCents, 0));
+const marketCents = computed(() => sumLinkedMarketCents(props.items));
 </script>
 
 <template>

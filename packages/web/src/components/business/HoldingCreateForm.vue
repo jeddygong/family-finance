@@ -61,6 +61,7 @@ const funding = ref<InstanceType<typeof InvestmentFundingFields>>();
 const mutationId = crypto.randomUUID();
 const form = reactive({
   name: '',
+  salesCode: '',
   symbol: '',
   exchange: '',
   chinaWealthRegCode: '',
@@ -227,6 +228,7 @@ async function handleSubmit() {
     ...form,
     ...funding.value.payload,
     name: form.name.trim(),
+    salesCode: form.type === 'bank_wealth' ? form.salesCode.trim().toUpperCase() : undefined,
     symbol: form.symbol.trim(),
     exchange: form.exchange.trim(),
     currency: form.currency,
@@ -314,7 +316,10 @@ async function handleSubmit() {
       </div>
 
       <div class="form-grid form-grid-2">
-        <el-form-item :label="t('holdingCreate.instLabel')" required :error="fieldError('institution')">
+        <el-form-item
+          :label="t(form.type === 'bank_wealth' ? 'mapping.bank' : 'holdingCreate.instLabel')"
+          required :error="fieldError('institution')"
+        >
           <el-select v-model="form.institutionId" :placeholder="t('holdingCreate.instPlaceholder')">
             <el-option
               v-for="inst in dict.institutions"
@@ -350,9 +355,11 @@ async function handleSubmit() {
       <HoldingInstrumentFields
         ref="instrument"
         lookup-fund
+        v-model:sales-code="form.salesCode"
         v-model:symbol="form.symbol"
         v-model:exchange="form.exchange"
         v-model:registration="form.chinaWealthRegCode"
+        :institution-id="form.institutionId"
         :type="form.type"
         :currency="form.currency"
         :has-units="unitsMode && !!form.initialQuantity.trim()"

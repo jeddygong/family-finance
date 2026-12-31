@@ -89,6 +89,12 @@ export const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, navKey: 'holdings' },
   },
   {
+    path: '/holdings/bank-mappings',
+    name: 'bank-mappings',
+    component: () => import('../views/settings/BankMappingsView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, navKey: 'settings' },
+  },
+  {
     path: '/holdings/:id',
     name: 'holding-detail',
     component: () => import('../views/holdings/HoldingDetailView.vue'),

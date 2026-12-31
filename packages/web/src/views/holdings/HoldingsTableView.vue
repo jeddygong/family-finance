@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Eye, EyeOff, RotateCcw } from 'lucide-vue-next';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, Eye, EyeOff, RotateCcw, Search } from 'lucide-vue-next';
 import { sumActiveHoldingsOverview, type HoldingEventType, type HoldingType } from '@family-finance/shared';
 import type { EnrichedHolding } from '../../api/holdings';
 import { useAuthStore } from '../../stores/auth';
@@ -63,6 +63,8 @@ function setStatus(value: string, alerts: boolean) {
 const owner = filterParam('owner');
 const type = filterParam('type');
 const institution = filterParam('institution');
+// Keep names and reference codes out of URLs and browser history.
+const search = ref('');
 const owners = computed(() => new Map(dict.members.map(member => [
   member.id, demoAwareLabel(member.nickname) + (member.status === 'removed' ? t('common.removedSuffix') : ''),
 ])));
@@ -81,11 +83,13 @@ function toggleSort(sort: string) {
 const filteredHoldings = computed(() => filterPositions(allHoldings.value, {
   status: status.value, alertsOnly: alertsOnly.value, owner: owner.value, type: type.value, institution: institution.value,
   sort: String(route.query.sort ?? 'market'), ascending: ascending.value,
-}));
+  search: search.value,
+}, demoAwareLabel));
 function detailLink(id: string) {
   return { name: 'holding-detail', params: { id }, query: { ...route.query, from: 'list' } };
 }
 function resetFilters() {
+  search.value = '';
   void router.replace({ name: 'holdings-list', query: { sort: route.query.sort, order: route.query.order } });
 }
 function openValuation() {
@@ -161,6 +165,10 @@ const dailyHint = computed(() =>
           <EyeOff v-if="hideAmounts" :size="17" /><Eye v-else :size="17" />
         </el-button>
       </div>
+      <el-input
+        v-model="search" class="position-search" clearable :prefix-icon="Search"
+        :placeholder="t('bankSales.search')" :aria-label="t('bankSales.search')"
+      />
     </header>
     <el-alert v-if="loadError" type="error" :title="localizeMessage(loadError)" :closable="false" show-icon />
     <el-card shadow="never" class="filter-card">
@@ -240,7 +248,10 @@ const dailyHint = computed(() =>
                 <span v-if="row.summary.usdMarketCents != null && !hideAmounts" class="table-sub mono">
                   {{ formatCurrency(row.summary.usdMarketCents, row.currency) }} × {{ row.summary.lastUsdCnyRate }}
                 </span>
-                <span v-if="row.symbol" class="table-sub mono">
+                <span v-if="row.salesCode" class="table-sub">
+                  {{ t('bankSales.code') }} <span class="mono">{{ row.salesCode }}</span>
+                </span>
+                <span v-if="row.symbol && row.symbol !== row.salesCode" class="table-sub mono">
                   {{ [row.symbol, row.exchange].filter(Boolean).join(' · ') }}
                 </span>
               </RouterLink>
@@ -436,7 +447,8 @@ const dailyHint = computed(() =>
               <span>
                 {{ t('holdingCreate.instLabel') }} · {{ institutions.get(item.institutionId) }}
               </span>
-              <span v-if="item.symbol" class="mono">{{ item.symbol }}</span>
+              <span v-if="item.salesCode">{{ t('bankSales.code') }} <span class="mono">{{ item.salesCode }}</span></span>
+              <span v-if="item.symbol && item.symbol !== item.salesCode" class="mono">{{ item.symbol }}</span>
               <span>{{ t('positions.boughtOn') }} · <time class="mono">{{ item.firstBoughtOn }}</time></span>
               <span v-if="item.summary.quantity != null">
                 {{ unitLabel(item.type, 'quantity') }} · <span class="mono">{{ hideAmounts ? '••••' : item.summary.quantity }}</span>
@@ -556,6 +568,7 @@ const dailyHint = computed(() =>
 .filter-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .filters .el-button :deep(span) { gap: 0.3rem; }
 .positions .page-header { align-items: center; }
+.position-search { width: min(100%, 19rem); }
 .portfolio-table :deep(.el-card__body) { padding: 0.5rem; }
 .table-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.1rem; justify-items: center; }
 .table-actions :deep(.market-action), .daily-btn, .detail-link:only-child { grid-column: 1 / -1; font-weight: 600; }
@@ -594,6 +607,7 @@ const dailyHint = computed(() =>
   .filter-actions { grid-column: 1 / -1; flex-wrap: wrap; }
 }
 @media (max-width: 700px) {
+  .position-search { width: 100%; }
   .list-heading { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 0.45rem; }
   .list-heading .count { grid-row: 1; grid-column: 2; }
   .list-heading .page-title { grid-row: 2; grid-column: 1; }

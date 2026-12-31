@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AccountHistoryItem, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
+import type { AccountHistoryItem, AccountListItem, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setupAdminAndMember } from './helpers/api-client';
@@ -16,7 +16,7 @@ describe('holding cash flows', () => {
     app = await createTestApp({ now });
     const family = await setupAdminAndMember(app);
     const { admin, adminUser, institutions } = family;
-    const list = async () => (await admin.get(accounts)).json().items as AccountView[];
+    const list = async () => (await admin.get(accounts)).json().items as AccountListItem[];
     const wealth = async (memberId?: string) =>
       (await admin.get(accounts + '/wealth' + (memberId ? '?memberId=' + memberId : ''))).json() as WealthOverview;
     const detail = async (id: string) => (await admin.get(accounts + '/' + id)).json() as {
@@ -143,8 +143,28 @@ describe('holding cash flows', () => {
     expect(await detail(bank)).toMatchObject({ account: before.account, items: [] });
   });
 
+  it('sums open positions by default account ID without mixing names or balances', async () => {
+    const { admin, bank, draft, memberUser, list, detail, create, wealth } = await setup();
+    const response = await admin.post(accounts, {
+      name: 'Bank', type: 'bank', openedOn: '2026-04-01', ownerUserId: memberUser.id, openingAmount: '0',
+    });
+    expect(response.statusCode).toBe(201);
+    const otherBank = (await list()).find(item => item.ownerUserId === memberUser.id)!;
+    await create(draft);
+    const backfill = { ...draft, funding: 'historical', accountId: null, initialAmount: '100' };
+    await create({ ...backfill, id: randomUUID(), name: 'Saved', defaultAccountId: bank, initialValuation: '125.63' });
+    await create({
+      ...backfill, id: randomUUID(), name: 'Other', defaultAccountId: otherBank.id, ownerUserId: memberUser.id,
+    });
+    const rows = await list();
+    expect(rows.find(a => a.id === bank)).toMatchObject({ balanceCents: 70000, linkedMarketCents: 42563 });
+    expect(rows.find(a => a.id === otherBank.id)).toMatchObject({ balanceCents: 0, linkedMarketCents: 10000 });
+    expect((await detail(bank)).linkedHoldings).toHaveLength(2);
+    expect((await wealth()).current).toMatchObject({ holdingsCents: 52563, totalAssetsCents: 122563 });
+  });
+
   it('links a backfilled holding independently of payments and moves or clears the link without moving money', async () => {
-    const { admin, bank, draft, open, detail, create, wealth } = await setup();
+    const { admin, bank, draft, open, detail, create, wealth, list } = await setup();
     const wallet = await open('Wallet', 'wallet', '0');
     const entry = {
       ...draft, funding: 'historical', accountId: null, firstBoughtOn: '2026-03-01', defaultAccountId: bank,
@@ -170,9 +190,13 @@ describe('holding cash flows', () => {
     expect(moved.json().holding).toMatchObject({ defaultAccountId: wallet, defaultAccountName: 'Wallet' });
     expect((await detail(bank)).linkedHoldings).toEqual([]);
     expect(await detail(wallet)).toMatchObject({ items: paid.items, linkedHoldings: [row] });
+    expect(await list()).toMatchObject([
+      { id: bank, linkedMarketCents: 0 }, { id: wallet, linkedMarketCents: 30000 },
+    ]);
     expect((await wealth()).history).toEqual(history);
     expect((await admin.delete(path)).statusCode).toBe(200);
     expect((await detail(wallet)).linkedHoldings).toEqual([]);
+    expect((await list()).every(account => account.linkedMarketCents === 0)).toBe(true);
     const restored = await admin.post(path + '/restore');
     expect(restored.json().holding.defaultAccountId).toBe(wallet);
     expect((await detail(wallet)).linkedHoldings).toEqual([row]);
@@ -181,6 +205,7 @@ describe('holding cash flows', () => {
       defaultAccountId: null, defaultAccountName: null, defaultAccountArchived: false,
     });
     expect(await detail(wallet)).toMatchObject({ items: paid.items, linkedHoldings: [] });
+    expect((await list()).every(account => account.linkedMarketCents === 0)).toBe(true);
     expect((await wealth()).history).toEqual(history);
   });
 
@@ -228,6 +253,7 @@ describe('holding cash flows', () => {
     await append({ type: 'redeem_part', amount: '160', fee: '1', accountId: wallet, occurredOn: '2026-05-03' });
     const beforeSale = (await wealth()).current;
     expect(beforeSale).toMatchObject({ liquidCents: 76700, holdingsCents: 24000, netWorthCents: 100700 });
+    expect((await list()).map(a => a.linkedMarketCents)).toEqual([24000, 0]);
     const sale = await append({ type: 'redeem_all', amount: '246', fee: '1.50', accountId: wallet, occurredOn: today });
     expect((await detail(bank)).linkedHoldings).toEqual([]);
     expect(sale.summary).toMatchObject({
@@ -242,6 +268,7 @@ describe('holding cash flows', () => {
     expect((await wealth(adminUser.id)).history).toEqual(history);
     expect((await wealth(memberUser.id)).current.netWorthCents).toBe(0);
     expect((await list()).map(a => a.balanceCents)).toEqual([60800, 40350]);
+    expect((await list()).map(a => a.linkedMarketCents)).toEqual([0, 0]);
     expect((await detail(bank)).items).toMatchObject([
       { type: 'dividend', amountCents: 1000, feeCents: 25, beforeCents: 59800, afterCents: 60800 },
       { type: 'buy_more', amountCents: -10080, feeCents: 80, beforeCents: 69880, afterCents: 59800 },

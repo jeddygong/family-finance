@@ -6,11 +6,13 @@ import {
   computeWealth,
   countChars,
   normalizeAmountText,
+  sumLinkedMarketCents,
   toCents,
   validateAmount,
   validateDate,
   validateNote,
   validateValuationAmount,
+  type AccountListItem,
   type AccountOption,
   type AccountView,
   type CurrencyCode,
@@ -157,6 +159,28 @@ export function listAccountOptions(client: DatabaseClient, actor: AuthenticatedU
   })) };
 }
 
+// Use the default account for attribution, even when a trade settled elsewhere.
+function linkedHoldingsByAccount(
+  db: DbExecutor, family: { id: string; currency: CurrencyCode }, today: string, accountId?: string,
+) {
+  const grouped = new Map<string, LinkedHolding[]>();
+  for (const { holding, events } of accountHoldingHistories(db, family.id, accountId)) {
+    const id = holding.defaultAccountId;
+    if (!id) continue;
+    const current = events.filter(event => event.occurredOn <= today);
+    if (!current.length) continue;
+    const summary = computeHoldingSummary(holding, current, today, family.currency);
+    if (summary.status === 'settled') continue;
+    const items = grouped.get(id) ?? [];
+    items.push({
+      id: holding.id, name: holding.name, institutionName: holding.institutionName,
+      marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
+    });
+    grouped.set(id, items);
+  }
+  return grouped;
+}
+
 export function listAccounts(client: DatabaseClient, actor: AuthenticatedUser, now: Date) {
   return client.db.transaction((db) => {
     const { today, family } = getFamilyToday(db, actor.familyId, now);
@@ -164,7 +188,12 @@ export function listAccounts(client: DatabaseClient, actor: AuthenticatedUser, n
     const { balances } = computeWealth({
       today, currency: family.currency, accounts, ...repo.readAccountChanges(db, family.id),
     });
-    return { today, items: accountViews(db, actor, accounts, balances) };
+    const linked = linkedHoldingsByAccount(db, family, today);
+    const items: AccountListItem[] = accountViews(db, actor, accounts, balances).map(account => ({
+      ...account,
+      linkedMarketCents: sumLinkedMarketCents(linked.get(account.id) ?? []),
+    }));
+    return { today, items };
   });
 }
 
@@ -178,22 +207,10 @@ export function getAccount(client: DatabaseClient, actor: AuthenticatedUser, id:
     const { balances } = computeWealth({
       today, currency: family.currency, accounts: [account], ...changes,
     });
-    // These positions are shown alongside cash, never posted to the account.
-    const linkedHoldings: LinkedHolding[] = [];
-    for (const { holding, events } of accountHoldingHistories(db, family.id, id)) {
-      const current = events.filter(event => event.occurredOn <= today);
-      if (!current.length) continue;
-      const summary = computeHoldingSummary(holding, current, today, family.currency);
-      if (summary.status === 'settled') continue;
-      linkedHoldings.push({
-        id: holding.id, name: holding.name, institutionName: holding.institutionName,
-        marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
-      });
-    }
     return {
       today,
       account: accountViews(db, actor, [account], balances)[0]!,
-      linkedHoldings,
+      linkedHoldings: linkedHoldingsByAccount(db, family, today, id).get(id) ?? [],
       items: buildAccountHistory(id, accounts, changes.movements, changes.transactions, changes.investmentEvents, today),
     };
   });

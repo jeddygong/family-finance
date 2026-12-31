@@ -1,4 +1,8 @@
 import { preferencesEn } from './preferences';
+import { bankMappingsEn } from './bankMappings';
+import { bankSalesEn } from './bankSales';
+import { marketUpdatesEn } from './marketUpdates';
+import { portfolioReturnsEn } from './portfolioReturns';
 import { holdingFormsEn } from './holdingForms';
 import { performanceEn } from './performance';
 import { marketSettingsEn } from './marketSettings';
@@ -9,6 +13,10 @@ import { overviewEn } from './overview';
 
 export const en = {
   ...preferencesEn,
+  ...bankMappingsEn,
+  ...bankSalesEn,
+  ...marketUpdatesEn,
+  ...portfolioReturnsEn,
   ...holdingFormsEn,
   ...performanceEn,
   ...marketSettingsEn,
@@ -279,11 +287,11 @@ export const en = {
   'holdings.liveCalc': 'Manual',
   'holdings.yieldPrefix': 'Yield {pct}',
   'holdings.totalBought': 'Total Invested',
-  'holdings.activeGain': 'Cumulative Gain',
+  'holdings.activeGain': 'Gain on open holdings',
   'holdings.holdingSummary': '{active} active · {settled} settled',
   'holdings.kpiMarketValue': 'Active Market Value',
   'holdings.activeCountTag': '{count} active',
-  'holdings.kpiGain': 'Cumulative Gain',
+  'holdings.kpiGain': 'Gain on open holdings',
   'holdings.instCount': '{count} institutions',
   'holdings.settledCount': '{count} settled',
   'holdings.kpiAlerts': 'Needs Attention',

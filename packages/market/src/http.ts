@@ -2,7 +2,8 @@ import { check, ProviderError, type ProviderInput } from './provider';
 
 export function checkStatus(status: number, authenticated: boolean) {
   check(status !== 429, 'quota');
-  check(status !== 401 && status !== 403, authenticated ? 'invalid_key' : 'unavailable');
+  check(status !== 403, 'restricted');
+  check(status !== 401, authenticated ? 'invalid_key' : 'restricted');
   check(status !== 400, 'invalid_symbol');
   check(status !== 404, 'no_data');
   check(status >= 200 && status < 300, 'unavailable');
@@ -18,7 +19,18 @@ export async function readLimitedText(response: Response, limit: number) {
     check(size <= limit);
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks, size).toString('utf8');
+  const text = Buffer.concat(chunks, size).toString('utf8');
+  // Inspect only error text in JSON. A legitimate quote may echo any user-entered symbol.
+  const prefix = text.slice(0, 4096);
+  const challenge = /captcha|verify (?:that )?you are human|access denied|人机验证|验证码|访问受限|访问过于频繁/i;
+  if (/^\s*(?:\{|\[)/.test(prefix)) {
+    const messages = prefix.matchAll(/"(?:msg|message|error|description|errorMsg|retMsg|info)"\s*:\s*"([^"]*)"/gi);
+    for (const [, message] of messages) check(!challenge.test(message!), 'restricted');
+    check(!/"(?:captcha|needCaptcha|captchaRequired)"\s*:\s*(?:true|1|"[^"]+")/i.test(prefix), 'restricted');
+  } else {
+    check(!challenge.test(prefix), 'restricted');
+  }
+  return text;
 }
 
 export async function download(input: ProviderInput, url: URL, authorization?: string): Promise<string> {

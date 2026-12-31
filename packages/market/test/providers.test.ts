@@ -17,7 +17,7 @@ function run(provider: Input['provider'], body: unknown, options: Partial<Input>
 
 describe('market providers', () => {
   it.each([
-    ['eastmoney', '000001', 'CNY', 200, 10],
+    ['eastmoney', '000001', 'CNY', 500, 10],
     ['yahoo', 'IBM', 'USD', 200, 10],
     ['twelve', 'AAPL', 'USD', 800, 8],
     ['alpha', 'IBM', 'USD', 25, 5],
@@ -153,6 +153,12 @@ describe('market providers', () => {
   });
 
   const custom = { ...request, kind: 'nav', unitPrice: '1.00000001' };
+  it('does not mistake a requested ticker in a valid quote for a verification challenge', async () => {
+    const symbol = 'CAPTCHA';
+    const { quotes } = run('custom', { ...custom, symbol }, { request: { ...request, symbol } });
+    expect((await quotes)[0]?.symbol).toBe(symbol);
+  });
+
   it('permits a ten-day lag and rejects a latest quote older than that cutoff', async () => {
     const older = { ...custom, date: '2025-12-29' };
     const cutoff = { ...custom, date: '2025-12-30' };
@@ -192,7 +198,9 @@ describe('market providers', () => {
     await expect(run('alpha', null, { fetcher: async () => new Response(apiKey, { status: 401 }) }).quotes)
       .rejects.toMatchObject({ code: 'invalid_key', message: 'invalid_key' });
     await expect(run('yahoo', null, { fetcher: async () => new Response('Denied', { status: 403 }) }).quotes)
-      .rejects.toMatchObject({ code: 'unavailable' });
+      .rejects.toMatchObject({ code: 'restricted' });
+    await expect(run('custom', '<html>Verify you are human ' + apiKey).quotes)
+      .rejects.toMatchObject({ code: 'restricted', message: 'restricted' });
     await expect(run('custom', '<html>' + apiKey).quotes)
       .rejects.toMatchObject({ code: 'invalid_data', message: 'invalid_data' });
   });

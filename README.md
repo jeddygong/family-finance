@@ -58,7 +58,7 @@ Keep a shared household ledger, see who spent what, and track investments separa
 
 **Default account.** A new purchase sets the paying account as the default. You can change or remove it in holding details without affecting earlier transactions. For later purchases, redemptions and cash dividends, the form suggests the default if it is active and open on that date. You can choose another account for just that transaction.
 
-**Account details.** The combined value adds the balance to the market value of open linked holdings for reference. Household assets count each holding once. You can edit an active account's opening date up to today or its first transaction, whichever comes first. A default link alone does not limit this date.
+**Accounts.** Bank, cash and digital wallet cards show the current balance, the market value of open holdings linked to that account by default, and their sum. Open the account to see the individual holdings. Household assets count each holding once. You can edit an active account's opening date up to today or its first transaction, whichever comes first. A default link alone does not limit this date.
 
 Select a member at the top of the overview, holdings or daily ledger. Accounts and holdings are filtered by owner. Income, expenses and ledger CSV exports are filtered by the person who recorded each entry. Members can view all accounts and edit their own. Administrators can manage all accounts. Archive a zero-balance account to keep its history. Reopen it before changing linked entries.
 
@@ -74,7 +74,7 @@ Use **Export report** for a summary of the selected member or household. The ori
 - USD forms request the latest [ECB daily reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html) via the server, without sending ledger data. The displayed rate is CNY per USD. Enter the bank's actual rate to reconcile a trade or when offline. Each transaction keeps its original USD amounts and rate. Subsequent valuations reprice the USD balance without rewriting earlier account activity.
 - Choose **Gold** for physical gold or a gold savings plan. Record the weight in grams and the current price per gram in the household currency, or enter a total value. For later valuations, update just the price per gram. Built-in feeds do not quote gold. Only use a custom feed that returns a price per gram. Changing a holding’s type does not convert historical quantities. Keep gold ETFs under **ETF**.
 - For stocks, ETFs and funds, search for the exchange by name or code, enter a custom code, or leave it blank. Suggestions prioritize your household currency. For supported mainland China instruments, use `SH` or `SZ` for listings and `CN` for OTC funds, or leave the market blank. For US stocks, examples include `NASDAQ` and `NYSE`. Suggestions do not guarantee price coverage.
-- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.5.5 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
+- [Back up](#back-up) before upgrading. Startup migrates databases from v1.0 through v1.6.0 without reclassifying holdings or replacing saved market codes. If a bank product is already recorded as a money market fund or another type, open the holding and use **Edit Info** to change its type. This keeps the transaction history and avoids recording the holding twice.
 
 ## International settings
 
@@ -91,7 +91,9 @@ Existing holdings keep their history and can still use a total market value.
 1. In **Holdings**, enter a total value or choose **Units × price**. Enter units when creating the holding or at its first price-based valuation. Include units on subsequent purchases and partial redemptions. Units and prices accept up to eight decimal places. Only the resulting value is rounded to the household currency.
 2. Use **Batch Valuation** to update up to 100 active holdings for one date. Leave others blank. The entire batch is saved together. Backdated prices use the units held at that time. Editing a trade recalculates later price-based values and preserves manually entered totals.
 3. Enter the gross dividend or redemption amount and the fee separately. Choose **Reinvest** to add the net dividend to the holding value. Include the units received when tracking units. Reinvestment leaves cash balances unchanged. Skip any dividend already included in redemption proceeds.
-4. Select a holding or the full portfolio in **Returns & Calendar**. Choose a date to review each gain. The chart retains gains on settled holdings. The overview totals only include active holdings.
+4. **Returns & Calendar** shows gains for today, yesterday, this month and this year. Filter by member or holding. Choose a day to see the individual results, or switch to monthly gains and select a month to open its calendar. The calendar and trend include settled positions. The open holdings total excludes them.
+
+Monthly and annual gains include only changes fully contained within the period. A gain spanning two months can still count for the year. Incomplete periods show a partial amount or a dash. Period returns divide gains by the opening value plus purchases including fees. Rates require full coverage through the end of the period, today or settlement and a positive base for each position.
 
 **Cumulative gain** equals market value plus net redemption proceeds and net cash dividends, less purchase costs including fees. Cumulative return divides this gain by total purchase costs.
 
@@ -108,6 +110,8 @@ Choose **Enter gain** to enter the full day's result, using a negative amount fo
 For example, with a previous value of 1,000, a purchase of 200 and a closing value of 1,212, the daily gain is 12 and the return is 1%. A gap between valuations produces a period gain. A partial total includes only holdings with a daily result. The portfolio rate requires full coverage and positive calculation bases.
 
 ## Daily market data
+
+Open **Holdings → Price updates → View details** to compare the saved valuation date, the provider’s price date and the last successful sync. **Retry failed** applies the member filter and retries only eligible failures on holdings you can edit. A verification prompt or access limit pauses requests to that source for one hour. The last valid valuations stay available.
 
 New installations start with all quote sources off. Upgrades preserve your settings. Setup needs no API key. The public demo uses fictional prices and makes no external quote requests.
 
@@ -126,10 +130,14 @@ With Tiantian Fund / Eastmoney enabled in a CNY ledger, select **Fund** and ente
 2. Add or edit a **Bank Wealth Product**, enter the registration code from the product disclosure and select **Look up**. For example, [`Z7001626000529`](https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=Z7001626000529) has multiple share classes. Match the exact code on your bank statement. The share class code `133064A` alone cannot retrieve the product and has a different NAV from `133064AM`.
 3. Check the name, NAV and observation date, then enter the confirmed units. Use **Add units** for existing holdings. Product lookup sends the registration code. NAV lookup also sends the selected share class code. Sync uses the published NAV date. Gaps between valuations produce period gains. Unlinking preserves the reference code and previous valuations.
 
+**Bank sales codes.** Enter the sales code shown by the distributor separately. Confirm the registration and exact share class when linking a product for the first time. The household remembers the combination on save. With ChinaWealth enabled, select the same distributor and enter its code to see local matches. Choose **Verify and use** to check a share class. The sales code stays in the ledger. Unmatched products can still use manual values.
+
+Administrators can search, delete, import and export saved links under **Settings → Market Data → ChinaWealth → Manage saved bank codes**. JSON files contain institution and product names and the three codes. Names of institutions must match the ledger exactly. Duplicates are skipped and invalid files are rejected in full. Removing a saved link leaves existing holdings unchanged.
+
 | Source | Coverage and credentials | Local limit per minute / rolling 24 hours |
 |---|---|---|
-| [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 200 |
-| [ChinaWealth](https://xinxipilu.chinawealth.com.cn/) | CNY bank products with a confirmed share class and a unit NAV. Requires a server signing key and a separate opt-in. Each product lookup, NAV lookup or connection test counts as one query including session setup. | 4 / 60 |
+| [Tiantian Fund / Eastmoney](https://about.eastmoney.com/home/protocol) | CNY mutual funds and supported Shanghai or Shenzhen A shares and ETFs. Choose the asset type and enter six digits. Leave the market blank or enter `CN`. Unofficial, no key. | 10 / 500 |
+| [ChinaWealth](https://xinxipilu.chinawealth.com.cn/) | CNY bank products with a confirmed share class and a unit NAV. Requires a server signing key and a separate opt-in. Each product lookup, NAV lookup or connection test counts as one query including session setup. | 4 / 500 |
 | [Twelve Data](https://twelvedata.com/docs/market-data/time-series) | Recommended global source. Supply your key and a supported symbol, optionally an exchange or MIC. Check [data permissions](https://support.twelvedata.com/en/articles/18932660-how-you-can-use-the-data). | 8 / 800 |
 | [Alpha Vantage](https://www.alphavantage.co/documentation/#daily) | Your key, US tickers in USD households only. | 5 / 25 |
 | [Yahoo Finance](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) | Unofficial, no key. Requires prior permission for automated access. Use the Yahoo ticker, including its exchange suffix where applicable. | 10 / 200 |
@@ -153,20 +161,20 @@ For a fresh installation, use Docker Engine with a Compose plugin that supports 
 
 ### Use a prebuilt image
 
-Download the [standalone v1.6.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
+Download the [standalone v1.7.0 Compose file](https://github.com/jeddygong/family-finance/releases/download/v1.7.0/docker-compose.yml) in a new directory. Docker selects the Linux AMD64 or ARM64 image automatically—Git and Node.js are not required.
 
 ```bash
 mkdir family-finance && cd family-finance
-curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.6.0/docker-compose.yml -o docker-compose.yml
+curl -fL https://github.com/jeddygong/family-finance/releases/download/v1.7.0/docker-compose.yml -o docker-compose.yml
 docker compose up -d --wait
 docker compose ps
 ```
 
-The versioned image is `ghcr.io/jeddygong/family-finance:1.6.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.6.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
+The versioned image is `ghcr.io/jeddygong/family-finance:1.7.0`. For offline environments, download the matching image archive, `docker-compose.yml`, and `SHA256SUMS` from the [release page](https://github.com/jeddygong/family-finance/releases/tag/v1.7.0). Verify checksums before loading (substitute `arm64` on ARM64 hosts):
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-docker load -i family-finance-1.6.0-linux-amd64.tar.gz
+docker load -i family-finance-1.7.0-linux-amd64.tar.gz
 docker compose up -d --no-build --pull never --wait
 ```
 
@@ -231,7 +239,7 @@ docker compose cp app:/backups/family-finance-YYYYMMDD-HHMMSS.db "$HOME/ledger-b
 
 ### Upgrade
 
-[Back up](#back-up) and verify the database before upgrading. At startup, v1.6.0 adds a blank registration code to existing holdings and a disabled ChinaWealth switch. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
+[Back up](#back-up) and verify the database before upgrading. At startup, v1.7.0 adds an empty bank sales code field and a local mapping table. Existing codes, registered share classes and provider settings are preserved. Earlier versions run pending migrations at startup. These assign USD to legacy USD wealth holdings and the household currency to other legacy positions. Keep the data volume and key file to preserve holdings, valuations and [market data settings](#daily-market-data).
 
 - **Prebuilt image:** Update the image version in `docker-compose.yml` while keeping project name, volumes, and `.env` unchanged, then run `docker compose pull app && docker compose up -d --wait`.
 - **Source build:**

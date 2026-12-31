@@ -76,6 +76,24 @@ export const institutions = sqliteTable(
   (table) => [uniqueIndex('institutions_family_name_unique').on(table.familyId, table.name)],
 );
 
+export const bankMappings = sqliteTable(
+  'bank_mappings',
+  {
+    id: text('id').primaryKey(),
+    familyId: text('family_id').notNull().references(() => families.id),
+    institutionId: text('institution_id').notNull().references(() => institutions.id, { onDelete: 'cascade' }),
+    salesCode: text('sales_code').notNull(),
+    chinaWealthRegCode: text('china_wealth_reg_code').notNull(),
+    symbol: text('symbol').notNull(),
+    name: text('name').notNull(),
+  },
+  (table) => [
+    uniqueIndex('bank_mappings_link_unique').on(
+      table.familyId, table.institutionId, table.salesCode, table.chinaWealthRegCode, table.symbol,
+    ),
+  ],
+);
+
 export const userPreferences = sqliteTable('user_preferences', {
   userId: text('user_id')
     .primaryKey()
@@ -248,6 +266,7 @@ export const holdings = sqliteTable(
     symbol: text('symbol').notNull().default(''),
     exchange: text('exchange').notNull().default(''),
     chinaWealthRegCode: text('china_wealth_reg_code').notNull().default(''),
+    salesCode: text('sales_code').notNull().default(''),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => users.id),

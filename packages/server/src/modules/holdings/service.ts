@@ -57,6 +57,7 @@ import {
   isWithinRestoreGrace,
 } from '../common';
 import * as holdingsRepo from './repository';
+import { rememberBankMapping, salesCodeSchema } from './bankMappings';
 import { checkDefaultAccount, resolveFunding, touchInvestmentAccounts } from './funding';
 import { listFamilyAccounts } from '../accounts/repository';
 import { canManageAccount } from '../accounts/service';
@@ -104,6 +105,7 @@ const createHoldingSchema = zod.object({
   symbol: symbolSchema.default(''),
   exchange: exchangeSchema.default(''),
   chinaWealthRegCode: registrationSchema.default(''),
+  salesCode: salesCodeSchema.default(''),
   institutionId: zod.string().trim().optional().default(''),
   type: holdingTypeSchema.optional().default('demand'),
   ownerUserId: zod.string().trim().optional(),
@@ -134,6 +136,7 @@ const updateHoldingSchema = zod.object({
   symbol: symbolSchema.optional(),
   exchange: exchangeSchema.optional(),
   chinaWealthRegCode: registrationSchema.optional(),
+  salesCode: salesCodeSchema.optional(),
   institutionId: zod.string().trim().optional(),
   type: holdingTypeSchema.optional(),
   ownerUserId: zod.string().trim().optional(),
@@ -215,6 +218,7 @@ function enrichHolding(
     symbol: holding.symbol,
     exchange: holding.exchange,
     chinaWealthRegCode: holding.chinaWealthRegCode,
+    salesCode: holding.salesCode,
     institutionId: holding.institutionId,
     institutionName: institution?.name ?? '未知机构',
     type: holding.type,
@@ -472,12 +476,12 @@ export function listHoldingsOverview(
   );
 
   const histories = portfolioHistories(dbClient.db, family.id, query);
-  const readMarket = settings.statusReader(family);
+  const readMarket = settings.statusReader(family, now);
   const enrichedAll = histories.map(({ holding, events }) => {
     const summary = computeHoldingSummary(holding, events, today, family.currency);
     return {
       ...enrichHolding(holding, summary, institutionsById, usersById, accountsById, authContext.user),
-      market: readMarket(holding, summary),
+      market: readMarket(holding, summary, events),
     };
   });
 
@@ -589,7 +593,7 @@ export function getHoldingDetail(
     today,
     holding: {
       ...enrichHolding(holding, summary, institutionsById, usersById, accountsById, authContext.user),
-      market: settings.statusReader(family)(holding, summary),
+      market: settings.statusReader(family, now)(holding, summary, activeEvents),
     },
     summary,
     events: orderedEvents,
@@ -656,6 +660,7 @@ function assertHoldingRetry(
     holding.institutionId !== input.institutionId || holding.note !== input.note.trim() ||
     holding.symbol !== input.symbol || holding.exchange !== input.exchange ||
     holding.chinaWealthRegCode !== input.chinaWealthRegCode ||
+    holding.salesCode !== input.salesCode ||
     holding.ownerUserId !== (input.ownerUserId || holding.createdBy) ||
     holding.defaultAccountId !== initialDefaultAccount(input) ||
     holding.maturityOn !== (input.maturityOn?.trim() || null)
@@ -731,6 +736,7 @@ export function createHolding(
       symbol: parsed.symbol,
       exchange: parsed.exchange,
       chinaWealthRegCode: parsed.chinaWealthRegCode,
+      salesCode: parsed.salesCode,
       institutionId: parsed.institutionId,
       type: parsed.type,
       ownerUserId:
@@ -757,6 +763,7 @@ export function createHolding(
     throwIfFieldErrors(errors);
     const holdingCurrency = resolveHoldingCurrency({ type: draft.type, currency: draft.currency }, family.currency);
     validateBankLink(draft.chinaWealthRegCode, draft.symbol, draft.type, holdingCurrency, family);
+    if (draft.salesCode && draft.type !== 'bank_wealth') throw new ValidationError(MESSAGES.invalidSymbol);
     const initialAmountCurrency = draft.initialAmountCurrency ?? holdingCurrency;
 
     const funding = resolveFunding('buy_initial', parsed);
@@ -775,6 +782,7 @@ export function createHolding(
       symbol: draft.symbol,
       exchange: draft.exchange,
       chinaWealthRegCode: draft.chinaWealthRegCode,
+      salesCode: draft.salesCode,
       institutionId: draft.institutionId,
       type: draft.type,
       currency: holdingCurrency,
@@ -834,6 +842,7 @@ export function createHolding(
       );
     }
 
+    rememberBankMapping(tx, createdHolding);
     holdingsRepo.upsertLastInstitutionPreference(tx, authContext.user.id, draft.institutionId);
 
     const summary = computeHoldingSummary(createdHolding, createdEvents, today, family.currency);
@@ -888,6 +897,10 @@ export function updateHolding(
     // changed by an older client that cannot confirm the new share class.
     const nextRegCode = parsed.chinaWealthRegCode ??
       (nextType === existing.type && nextSymbol === existing.symbol ? existing.chinaWealthRegCode : '');
+    const sameProduct = nextType === existing.type && nextInstitutionId === existing.institutionId &&
+      nextSymbol === existing.symbol && nextRegCode === existing.chinaWealthRegCode;
+    const nextSalesCode = parsed.salesCode ?? (sameProduct ? existing.salesCode : '');
+    if (nextSalesCode && nextType !== 'bank_wealth') throw new ValidationError(MESSAGES.invalidSymbol);
     validateBankLink(nextRegCode, nextSymbol, nextType, existing.currency, family);
     if (parsed.currency !== undefined && parsed.currency !== existing.currency) {
       throw new ValidationError(MESSAGES.usdTypeLocked);
@@ -1064,6 +1077,7 @@ export function updateHolding(
       symbol: nextSymbol,
       exchange: parsed.exchange ?? existing.exchange,
       chinaWealthRegCode: nextRegCode,
+      salesCode: nextSalesCode,
       institutionId: nextInstitutionId,
       type: nextType,
       ownerUserId: nextOwnerUserId,
@@ -1079,6 +1093,7 @@ export function updateHolding(
       throw new ConflictError(MESSAGES.versionConflict);
     }
 
+    if (!sameProduct || nextSalesCode !== existing.salesCode) rememberBankMapping(tx, updated);
     const latestEvents = holdingsRepo.listActiveHoldingEvents(tx, updated.id);
     const summary = computeHoldingSummary(updated, latestEvents, today, family.currency);
 

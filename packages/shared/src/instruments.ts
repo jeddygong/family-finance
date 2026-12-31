@@ -10,6 +10,11 @@ export interface HoldingInstrument {
   currency?: CurrencyCode;
 }
 
+/** A local distributor reference, never used as a provider symbol. */
+export function isBankSalesCode(value: string) {
+  return /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(value);
+}
+
 export function isChinaWealthRegCode(value: string) {
   return /^[A-Z][0-9]{13}$/.test(value);
 }

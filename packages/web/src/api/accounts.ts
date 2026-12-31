@@ -1,4 +1,4 @@
-import type { AccountHistoryItem, AccountOption, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
+import type { AccountHistoryItem, AccountListItem, AccountOption, AccountType, AccountView, LinkedHolding, WealthOverview } from '@family-finance/shared';
 import { apiRequest } from './client';
 
 export type { AccountHistoryItem, AccountView } from '@family-finance/shared';
@@ -10,7 +10,7 @@ export function fetchWealth(memberId?: string): Promise<WealthOverview> {
   return apiRequest(path + '/wealth' + query);
 }
 
-export function fetchAccounts(): Promise<{ today: string; items: AccountView[] }> {
+export function fetchAccounts(): Promise<{ today: string; items: AccountListItem[] }> {
   return apiRequest(path);
 }
 

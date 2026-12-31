@@ -2,6 +2,23 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.7.0 — 2026-12-31
+
+### Portfolio returns, account totals and market updates
+
+- Review gains for today, yesterday, this month and this year. Browse monthly gains and open a day to see each holding’s contribution. The calendar marks partial results and multi-day changes.
+- Bank, cash and wallet cards show the cash balance, the market value of linked holdings and their combined value. Household assets still count each holding once.
+- Compare valuation dates, provider price dates and sync times. Retry eligible failures for the selected member. Verification prompts and upstream access limits pause the affected source for one hour.
+- ChinaWealth and Tiantian Fund / Eastmoney each have a local limit of 500 requests per rolling 24 hours. Their per-minute limits remain 4 and 10 respectively.
+- Save bank sales codes separately from registration and share class codes. Confirm local suggestions by distributor, search holdings by code and manage saved links through JSON import and export.
+- English and Simplified Chinese layouts support narrow screens. The demo uses sample data.
+
+**Upgrade** — Back up and verify the database first. Startup adds an empty sales code field and a household mapping table. Existing holdings, prices, account balances and provider settings are preserved. The same single container, data volume and key files are used.
+
+**Installation** — The attached Compose file uses `ghcr.io/jeddygong/family-finance:1.7.0` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.7.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.7.0/README.zh-CN.md)
+
 ## v1.6.0 — 2026-12-30
 
 ### Market data and exchange rates in one workspace package

@@ -13,6 +13,7 @@ import {
   normalizeAmountText,
   nowStampInTimeZone,
   sumActiveHoldingsOverview,
+  sumLinkedMarketCents,
   sumTransactions,
   toCents,
   todayInTimeZone,
@@ -53,6 +54,15 @@ function demoWealth(today: string, memberId: string | null) {
       ownerNickname: members.find(member => member.id === account.ownerUserId)!.nickname,
     })),
   };
+}
+
+function demoLinkedHoldings(accountId: string): LinkedHolding[] {
+  return holdings
+    .filter(({ holding }) => holding.defaultAccountId === accountId && holding.summary.status === 'active')
+    .map(({ holding: { id, name, institutionName, summary } }) => ({
+      id, name, institutionName,
+      marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
+    }));
 }
 
 function portfolio(memberId: string | null) {
@@ -145,8 +155,12 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
         return { items: institutions };
       case '/api/accounts/wealth':
         return demoWealth(today, searchParams.get('memberId'));
-      case '/api/accounts':
-        return { today, items: demoWealth(today, null).accounts };
+      case '/api/accounts': {
+        const items = demoWealth(today, null).accounts.map(account => ({
+          ...account, linkedMarketCents: sumLinkedMarketCents(demoLinkedHoldings(account.id)),
+        }));
+        return { today, items };
+      }
       case '/api/accounts/options':
         return { items: accountOptions };
       case '/api/transactions/recent': {
@@ -193,13 +207,7 @@ export function demoRequest(path: string, { method = 'GET', body }: RequestOptio
       const account = demoWealth(today, null).accounts.find(item => pathname === '/api/accounts/' + item.id);
       if (account) {
         const items = buildAccountHistory(account.id, accounts, movements, transactions, investmentEvents, today);
-        const linkedHoldings: LinkedHolding[] = holdings
-          .filter(({ holding }) => holding.defaultAccountId === account.id && holding.summary.status === 'active')
-          .map(({ holding: { id, name, institutionName, summary } }) => ({
-            id, name, institutionName,
-            marketCents: summary.currentMarketCents, cumulativeGainCents: summary.cumulativeGainCents,
-          }));
-        return { today, account, items, linkedHoldings };
+        return { today, account, items, linkedHoldings: demoLinkedHoldings(account.id) };
       }
     }
     const detail = holdings.find(({ holding }) => pathname === '/api/holdings/' + holding.id);

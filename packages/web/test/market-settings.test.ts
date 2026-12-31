@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSSRApp } from 'vue';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import { ElButton, ElSwitch, ElTag } from 'element-plus';
 import { renderToString } from 'vue/server-renderer';
 import type { MarketSettings } from '@family-finance/shared';
@@ -15,8 +16,9 @@ const saved: MarketSettings = {
   customAvailable: true, lastSyncAt: null,
   keys: { twelve: true, alpha: true, custom: true },
   quotas: {
-    twelve: quota, alpha: quota, eastmoney: quota, custom: quota, yahoo: quota,
-    chinawealth: { used: 3, perMinute: 4, limit: 60 },
+    twelve: quota, alpha: quota, custom: quota, yahoo: quota,
+    eastmoney: { used: 1, perMinute: 10, limit: 500 },
+    chinawealth: { used: 3, perMinute: 4, limit: 500 },
   },
 };
 
@@ -28,6 +30,9 @@ async function renderChina(state: Partial<MarketSettings>, supported = true) {
       chinawealth: { ok: true, symbol: 'Z7001626000529', subShareCode: '133064A', unitPrice: '1.0123', currency: 'CNY' },
     },
   });
+  app.use(createRouter({
+    history: createMemoryHistory(), routes: [{ path: '/holdings/bank-mappings', component: {} }],
+  }));
   app.component('el-switch', ElSwitch);
   app.component('el-button', ElButton);
   app.component('el-tag', ElTag);
@@ -54,6 +59,7 @@ describe('administrator market settings', () => {
     expect(switches[1]).toContain('aria-disabled="true"');
     expect(html).toContain(t('market.provider.chinawealth'));
     expect(html).toContain(t('market.needsSetup'));
+    expect(html).toContain('href="/holdings/bank-mappings"');
     expect(html).toContain('MARKET_CHINAWEALTH_SIGN_KEY');
     expect(html).not.toContain('Z7001626000529');
     expect(html.match(/<button /g)).toHaveLength(1);
@@ -73,7 +79,7 @@ describe('administrator market settings', () => {
     expect(switches[1]).toContain('aria-checked="true"');
     expect(html).toContain(t('market.chinaUsage'));
     expect(html).toContain(t('market.chinaWealthHint'));
-    expect(html).toContain('3/60');
+    expect(html).toContain('3/500');
     expect(html).toContain('Z7001626000529');
     expect(html).toContain('133064A');
     expect(html).toContain('1.0123 CNY');
@@ -81,6 +87,8 @@ describe('administrator market settings', () => {
     expect(html.match(/<button /g)).toHaveLength(1);
     const both = await renderChina({ ...enabled, chinaEnabled: true });
     expect(both.html.match(/<button /g)).toHaveLength(2);
+    expect(both.html).toContain('1/500');
+    expect(both.html).toContain('3/500');
     expect(both.html).toContain('000001');
     expect(both.html).toContain('Z7001626000529');
   });

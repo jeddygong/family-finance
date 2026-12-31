@@ -52,6 +52,9 @@ describe('USD wealth products in a CNY ledger', () => {
     expect((await admin.post(holdings, { ...request, usdCnyRate: '7.50000001' })).statusCode).toBe(409);
     expect((await admin.post(holdings, { ...request, valuationUsdCnyRate: '7.50000001' })).statusCode).toBe(409);
     expect((await account()).items).toHaveLength(1);
+    expect((await admin.get('/api/accounts')).json().items).toMatchObject([
+      { balanceCents: 924984, linkedMarketCents: 76883 },
+    ]);
     expect(await wealth()).toMatchObject({ liquidCents: 924984, totalAssetsCents: 1001867 });
   });
 

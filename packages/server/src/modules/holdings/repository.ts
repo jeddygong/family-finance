@@ -194,6 +194,7 @@ export function updateHoldingWithOptimisticLock(
     symbol: string;
     exchange: string;
     chinaWealthRegCode: string;
+    salesCode: string;
     ownerUserId: string;
     defaultAccountId: string | null;
     firstBoughtOn: string;
@@ -212,6 +213,7 @@ export function updateHoldingWithOptimisticLock(
       symbol: options.symbol,
       exchange: options.exchange,
       chinaWealthRegCode: options.chinaWealthRegCode,
+      salesCode: options.salesCode,
       ownerUserId: options.ownerUserId,
       defaultAccountId: options.defaultAccountId,
       firstBoughtOn: options.firstBoughtOn,
@@ -485,11 +487,14 @@ export function familyHoldingHistories(db: DbExecutor, familyId: string, include
   return holdingHistories(db, include ? all.filter(include) : all);
 }
 
-export function accountHoldingHistories(db: DbExecutor, familyId: string, accountId: string) {
+export function accountHoldingHistories(db: DbExecutor, familyId: string, accountId?: string) {
+  const linkedAccount = accountId === undefined
+    ? isNotNull(holdings.defaultAccountId)
+    : eq(holdings.defaultAccountId, accountId);
   const linked = db.select({ ...getTableColumns(holdings), institutionName: institutions.name })
     .from(holdings)
     .innerJoin(institutions, eq(institutions.id, holdings.institutionId))
-    .where(and(eq(holdings.familyId, familyId), eq(holdings.defaultAccountId, accountId), isNull(holdings.deletedAt)))
+    .where(and(eq(holdings.familyId, familyId), linkedAccount, isNull(holdings.deletedAt)))
     .orderBy(asc(holdings.name), asc(holdings.id))
     .all();
   return holdingHistories(db, linked);

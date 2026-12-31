@@ -19,6 +19,7 @@ function readData(text: string): unknown {
     throw new ProviderError('invalid_data');
   }
   check(reply?.code !== 429, 'quota');
+  check(reply?.code !== 403 && reply?.code !== 401, 'restricted');
   check(reply?.code === 200, 'unavailable');
   check(reply.data != null, 'no_data');
   return reply.data;

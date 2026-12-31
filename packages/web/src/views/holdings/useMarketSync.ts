@@ -8,7 +8,7 @@ import { useUiStore } from '../../stores/ui';
 import { syncFeedback } from './marketDisplay';
 
 export function canRefreshPrice(item: EnrichedHolding) {
-  return item.canEdit && item.summary.status === 'active' && item.market?.mode === 'ready';
+  return item.canEdit && item.summary.status === 'active' && item.market?.mode === 'ready' && !item.market.pausedUntil;
 }
 
 export function useMarketSync(reload: () => Promise<void>) {
@@ -35,5 +35,8 @@ export function useMarketSync(reload: () => Promise<void>) {
   function refreshPortfolio(memberId = '') {
     return refresh(memberId ? { memberId } : {});
   }
-  return { syncing, refreshPrice, refreshPortfolio };
+  function retryFailed(memberId = '') {
+    return refresh({ failedOnly: true, ...(memberId ? { memberId } : {}) });
+  }
+  return { syncing, refreshPrice, refreshPortfolio, retryFailed };
 }

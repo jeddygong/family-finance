@@ -11,6 +11,7 @@ import {
   requireAuthPreHandler,
 } from '../../security/auth-hook';
 import { getFamilyOrThrow } from '../common';
+import { deleteMapping, importMappings, listMappings, lookupMappings } from './bankMappings';
 import * as holdingsService from './service';
 
 export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
@@ -57,6 +58,20 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
       );
     },
   );
+
+  const mappingPath = '/api/holdings/bank-mappings';
+  app.post(mappingPath + '/lookup', { preHandler: requireAuthPreHandler }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return lookupMappings(app.dbClient.db, requireAuth(request).user.familyId, request.body);
+  });
+  app.get(mappingPath, { preHandler: requireAdminPreHandler }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return listMappings(app.dbClient.db, requireAdmin(request).user.familyId);
+  });
+  app.post(mappingPath + '/import', { preHandler: requireAdminPreHandler }, async request =>
+    importMappings(app.dbClient, requireAdmin(request).user.familyId, request.body));
+  app.delete<{ Params: { id: string } }>(mappingPath + '/:id', { preHandler: requireAdminPreHandler }, async request =>
+    deleteMapping(app.dbClient.db, requireAdmin(request).user.familyId, request.params.id));
 
   app.get('/api/holdings', { preHandler: requireAuthPreHandler }, async (request) => {
     const auth = requireAuth(request);

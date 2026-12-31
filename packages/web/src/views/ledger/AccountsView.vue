@@ -7,7 +7,7 @@ import {
 } from 'lucide-vue-next';
 import {
   MESSAGES, accountGroup,
-  type AccountView, type AccountHistoryItem, type LinkedHolding,
+  type AccountView, type AccountHistoryItem, type AccountListItem, type LinkedHolding,
 } from '@family-finance/shared';
 import { fetchAccount, fetchAccounts, updateAccount } from '../../api/accounts';
 import { ApiError } from '../../api/client';
@@ -21,6 +21,7 @@ import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useModalsStore } from '../../stores/modals';
 import { useUiStore } from '../../stores/ui';
+import AccountAmounts from '../accounts/AccountAmounts.vue';
 import AccountEditor from '../accounts/AccountEditor.vue';
 import AccountHistory from '../accounts/AccountHistory.vue';
 import AccountHoldings from '../accounts/AccountHoldings.vue';
@@ -40,7 +41,7 @@ const group = computed(() => filters.find(key => key === route.query.group) ?? '
 const memberId = computed(() => typeof route.query.memberId === 'string' ? route.query.memberId : '');
 const accountId = computed(() => typeof route.query.accountId === 'string' ? route.query.accountId : '');
 
-const accounts = ref<AccountView[]>([]);
+const accounts = ref<AccountListItem[]>([]);
 const selected = ref<AccountView>();
 const history = ref<AccountHistoryItem[]>([]);
 const linkedHoldings = ref<LinkedHolding[]>([]);
@@ -252,12 +253,7 @@ watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], rel
             </div>
             <ChevronRight :size="17" class="chevron" />
           </div>
-          <div class="row-between amount">
-            <span class="metric-label">{{ t('accounts.balance') }}</span>
-            <strong class="mono" :class="{ outgoing: account.balanceCents < 0 }">
-              {{ formatMoney(account.balanceCents) }}
-            </strong>
-          </div>
+          <AccountAmounts :account="account" />
         </RouterLink>
       </div>
     </template>
@@ -320,13 +316,6 @@ watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], rel
   flex: none;
   color: var(--color-placeholder);
 }
-.amount {
-  flex-wrap: wrap;
-  padding-top: 0.85rem;
-  border-top: 1px solid var(--color-divider);
-  font-size: 17px;
-  line-height: 1.3;
-}
 .detail-head {
   flex-wrap: wrap;
 }
@@ -338,9 +327,6 @@ watch([accountId, () => modals.ledgerVersion, () => modals.holdingsVersion], rel
 }
 .detail-head .owed {
   color: #fda4af;
-}
-.outgoing {
-  color: var(--color-ledger-expense);
 }
 @media (max-width: 640px) {
   .detail-head {

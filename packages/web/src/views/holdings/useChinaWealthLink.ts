@@ -27,7 +27,7 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
   watch([registration, enabled], reset, { flush: 'sync' });
   onScopeDispose(reset);
 
-  async function lookup() {
+  async function lookup(requestedShare?: string) {
     if (!enabled.value || !valid.value || loading.value) return;
     reset();
     const request = generation;
@@ -41,8 +41,10 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
           result.value = { ok: false, error: 'invalid_data' };
           return;
         }
-        // A statement code that conflicts with a sole class also needs confirmation.
-        if (!symbol.value.trim() && response.subShareCodes.length === 1) symbol.value = response.subShareCodes[0]!;
+        // A saved association is only a hint. Never substitute a different
+        // class, even if it is now the sole class returned for this product.
+        const suggested = requestedShare ?? (response.subShareCodes.length === 1 ? response.subShareCodes[0] : undefined);
+        if (!symbol.value.trim() && suggested && response.subShareCodes.includes(suggested)) symbol.value = suggested;
       }
       result.value = response;
     } catch (error) {
@@ -53,5 +55,5 @@ export function useChinaWealthLink(registration: Ref<string>, symbol: Ref<string
       if (request === generation) loading.value = false;
     }
   }
-  return { valid, result, product, selected, loading, pending, unchanged, lookup };
+  return { valid, result, product, selected, loading, pending, unchanged, lookup, reset };
 }
