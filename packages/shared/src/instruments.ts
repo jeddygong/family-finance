@@ -1,16 +1,26 @@
 import type { CurrencyCode } from './constants';
 import type { HoldingType } from './types';
-import type { HoldingMarketStatus, MarketCapabilities } from './market-data';
+import type { BankProvider, HoldingMarketStatus, MarketCapabilities } from './market-data';
 
 export interface HoldingInstrument {
   type: HoldingType;
   symbol: string;
   exchange: string;
   chinaWealthRegCode?: string;
+  bankProvider?: BankProvider | null;
+  salesCode?: string;
   currency?: CurrencyCode;
 }
 
-/** A local distributor reference, never used as a provider symbol. */
+// Only recognize exact bank names. A branch label or arbitrary text must never
+// cause a saved sales reference to be sent to an unrelated distributor.
+export function bankForInstitution(name: string): BankProvider | undefined {
+  const key = name.trim().replace(/\s+/gu, '').toUpperCase();
+  if (['招商银行', '招商银行股份有限公司', '招行', 'CMB', 'CMBBANK', 'CHINAMERCHANTSBANK'].includes(key)) return 'cmb';
+  if (['工商银行', '中国工商银行', '中国工商银行股份有限公司', '工行', 'ICBC', 'INDUSTRIALANDCOMMERCIALBANKOFCHINA'].includes(key)) return 'icbc';
+}
+
+/** A sales reference stays local until the holding is linked to a bank. */
 export function isBankSalesCode(value: string) {
   return /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(value);
 }
@@ -30,6 +40,12 @@ export function isWealthType(type: HoldingType) {
 export function supportsChinaWealth(type: HoldingType, currency: CurrencyCode, base: CurrencyCode) {
   return base === 'CNY' && isWealthType(type) &&
     (currency === 'USD' || (type === 'bank_wealth' && currency === 'CNY'));
+}
+
+export function isBankLink(holding: Partial<HoldingInstrument>, base: CurrencyCode) {
+  return !!holding.type && supportsChinaWealth(holding.type, holding.currency ?? (holding.type === 'usd_wealth' ? 'USD' : base), base) &&
+    (holding.bankProvider === 'icbc' || holding.bankProvider === 'cmb') &&
+    !holding.chinaWealthRegCode && isBankSalesCode(holding.salesCode ?? '');
 }
 
 export function isChinaWealthLink(holding: Partial<HoldingInstrument>, currency: CurrencyCode) {
@@ -89,6 +105,11 @@ export function marketRoute(
   currency: CurrencyCode,
 ): Pick<HoldingMarketStatus, 'mode' | 'provider'> {
   const { type, symbol, exchange } = holding;
+  if (isBankLink(holding, currency)) {
+    return config.bankEnabled && (holding.bankProvider !== 'cmb' || config.cmbAvailable !== false)
+      ? { mode: 'ready', provider: 'banks' }
+      : { mode: 'off', provider: null };
+  }
   if (isChinaWealthLink(holding, currency)) {
     return config.chinaWealthEnabled
       ? { mode: 'ready', provider: 'chinawealth' }

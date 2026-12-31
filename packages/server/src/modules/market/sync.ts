@@ -1,13 +1,13 @@
 import {
-  addDays, canMemberEditHolding, computeHoldingSummary, MARKET_SYNC_TIME, nowStampInTimeZone, quoteToValuation, replayHoldingEvents,
-  retryableMarketFailure, todayInTimeZone, type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult,
-  type QuoteRequest,
+  addDays, canMemberEditHolding, computeHoldingSummary, decimalUnits, MARKET_SYNC_TIME, mergeBankProduct,
+  nowStampInTimeZone, quoteToValuation, replayHoldingEvents, retryableMarketFailure, todayInTimeZone,
+  type MarketProviderId, type MarketQuote, type MarketSyncItem, type MarketSyncResult, type QuoteRequest,
 } from '@family-finance/shared';
 import { ProviderError } from '@family-finance/market';
 import { eq } from 'drizzle-orm';
 import type { DatabaseClient, DbExecutor } from '../../db/client';
 import {
-  holdingEvents, marketSettings, marketStatus, type FamilyRow, type HoldingRow,
+  holdingEvents, holdings, marketSettings, marketStatus, type FamilyRow, type HoldingRow,
 } from '../../db/schema';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../http/errors';
 import type { AuthenticatedUser } from '../../security/auth-hook';
@@ -21,6 +21,7 @@ type Actor = Pick<AuthenticatedUser, 'id' | 'role' | 'familyId'>;
 type Target = {
   holding: HoldingRow;
   provider: MarketProviderId;
+  identity: ReturnType<typeof holdingQuoteIdentity>;
   key: string;
   previous?: StatusRow;
 };
@@ -59,6 +60,32 @@ function writeStatus(db: DbExecutor, target: Target, result: MarketSyncItem, now
   db.insert(marketStatus).values(data).onConflictDoUpdate({ target: marketStatus.holdingId, set: data }).run();
 }
 
+// Keep the published NAV distinct from an owner's manual valuation. Reuse the
+// same quote even when a protected mark prevents writing a ledger event.
+function saveBankNav(db: DbExecutor, holding: HoldingRow, latest: MarketQuote, today: string, cached: boolean) {
+  const { bankProvider: bank, salesCode, currency, bankProduct: old } = holding;
+  const nav = quoteToValuation({ ...holdingQuoteIdentity('banks', holding), date: latest.date }, latest);
+  if (!bank || (currency !== 'CNY' && currency !== 'USD') || latest.provider !== 'banks' ||
+      latest.kind !== 'nav' || latest.date > today || !nav || Number(nav.unitPrice) <= 0) {
+    throw new ProviderError('invalid_data');
+  }
+  if (old && (old.bank !== bank || old.salesCode !== salesCode || old.currency !== currency)) {
+    throw new ProviderError('conflict');
+  }
+  // The form preview may already have a newer disclosure or a same-date revision.
+  if (old?.date && old.date > latest.date) throw new ProviderError('stale');
+  if (old?.date === latest.date && old.unitPrice) {
+    if (old.unitPrice === nav.unitPrice) return;
+    if (cached && decimalUnits(old.unitPrice) !== decimalUnits(nav.unitPrice)) throw new ProviderError('stale');
+  }
+  const name = old?.name ?? latest.fundName;
+  if (!name) return;
+  const bankProduct = mergeBankProduct(old, {
+    ok: true, bank, salesCode, currency, name, subShareCodes: [], date: latest.date, unitPrice: nav.unitPrice,
+  });
+  db.update(holdings).set({ bankProduct }).where(eq(holdings.id, holding.id)).run();
+}
+
 function applyQuotes(
   db: DbExecutor, family: FamilyRow, actor: Actor, target: Target,
   request: QuoteRequest, quotes: MarketQuote[], now: Date, rateFor?: (date: string) => string | undefined,
@@ -80,7 +107,7 @@ function applyQuotes(
   const points = replayHoldingEvents(activeEvents, family.currency, holding.currency).points;
   const firstUnits = points.find((point) => point.quantity !== null)?.date;
   if (!firstUnits || latest.date < firstUnits) throw new ProviderError('no_data');
-  const datedNav = provider === 'chinawealth' ||
+  const datedNav = provider === 'chinawealth' || provider === 'banks' ||
     (provider === 'eastmoney' && (holding.type === 'fund' || holding.type === 'etf'));
   let updated = false;
   for (const [index, data] of quotes.entries()) {
@@ -158,9 +185,9 @@ export class MarketSync {
   private stopped = false;
 
   constructor(private readonly client: DatabaseClient, private readonly clock: () => Date,
-    customUrl?: string, fetcher: typeof fetch = fetch, chinaWealthSignKey?: string) {
-    this.settings = new MarketPreferences(client, customUrl, !!chinaWealthSignKey);
-    this.quotes = new QuoteClient(client, this.settings, fetcher, chinaWealthSignKey);
+    customUrl?: string, fetcher: typeof fetch = fetch, chinaWealthSignKey?: string, cmbAuthSn?: string) {
+    this.settings = new MarketPreferences(client, customUrl, !!chinaWealthSignKey, !!cmbAuthSn);
+    this.quotes = new QuoteClient(client, this.settings, fetcher, chinaWealthSignKey, cmbAuthSn);
   }
 
   start(reportError: () => void) {
@@ -189,7 +216,7 @@ export class MarketSync {
     const family = findPrimaryFamily(db);
     if (!family) return;
     const config = this.settings.active(family.id);
-    if (!config.autoSync || (!config.chinaEnabled && !config.chinaWealthEnabled &&
+    if (!config.autoSync || (!config.chinaEnabled && !config.chinaWealthEnabled && !config.bankEnabled &&
         !config.goldEnabled && config.globalProvider === 'off')) return;
     const admin = listFamilyUsers(db, family.id).find((u) => u.role === 'admin' && u.status === 'active');
     if (admin) await this.sync(family, admin, { automatic: true });
@@ -214,13 +241,15 @@ export class MarketSync {
       if (memberId && holding.ownerUserId !== memberId) return false;
       if ((holdingId && holdingId !== holding.id) || !editable(actor, holding)) return false;
       const { provider } = eligibility(config, holding, family);
-      if (!provider || this.settings.pausedUntil(provider, now)) return false;
-      const key = instrument(provider, holdingQuoteIdentity(provider, holding), family);
+      if (!provider) return false;
+      const identity = holdingQuoteIdentity(provider, holding);
+      if (this.settings.pausedUntil(provider, identity.exchange, now)) return false;
+      const key = instrument(provider, identity, family);
       const row = statuses.get(holding.id);
       const previous = row?.instrument === key ? row : undefined;
       if (failedOnly && !retryableMarketFailure(previous?.error)) return false;
       if (automatic && !due(previous, now, family.timezone)) return false;
-      candidates.set(holding.id, { holding, provider, key, previous });
+      candidates.set(holding.id, { holding, provider, identity, key, previous });
       return true;
     });
     const targets: Target[] = [];
@@ -244,7 +273,8 @@ export class MarketSync {
     const worker = async () => {
       for (const group of queue) {
         if (this.stopped) break;
-        if (this.settings.pausedUntil(group[0]!.provider, this.clock())) continue;
+        const { provider, identity } = group[0]!;
+        if (this.settings.pausedUntil(provider, identity.exchange, this.clock())) continue;
         items.push(...await this.refreshGroup(group, family, config, actor, today, (!!holdingId || failedOnly) && !automatic));
       }
     };
@@ -257,14 +287,14 @@ export class MarketSync {
   }
 
   private async refreshGroup(group: Target[], family: FamilyRow, config: Config, actor: Actor, today: string, explicitRetry: boolean) {
-    const { holding, provider, previous } = group[0]!;
-    const request = { ...holdingQuoteIdentity(provider, holding), date: today };
+    const { provider, identity, previous } = group[0]!;
+    const request = { ...identity, date: today };
     const conflict = (id: string): MarketSyncItem => ({ holdingId: id, status: 'failed', error: 'conflict' });
     const current = (db: DbExecutor, target: Target) => {
       const row = findFamilyHolding(db, family.id, target.holding.id);
       const user = findUserById(db, actor.id);
       return readConfig(db, family.id).version === config.version && row && row.version === target.holding.version &&
-        user?.status === 'active' && editable(user, row);
+        user?.status === 'active' && editable(user, row) ? row : undefined;
     };
     let data: Awaited<ReturnType<QuoteClient['get']>> | undefined;
     let rateFor: ((date: string) => string | undefined) | undefined;
@@ -280,7 +310,7 @@ export class MarketSync {
           const closes = await this.quotes.goldCloses({ ...request, date: spot.date }, this.clock());
           data = { ...data, quotes: [...closes, spot] };
         }
-        if (provider === 'chinawealth' && request.currency === 'USD' && family.currency === 'CNY') {
+        if ((provider === 'chinawealth' || provider === 'banks') && request.currency === 'USD' && family.currency === 'CNY') {
           rateFor = await this.quotes.usdCnyHistory(this.clock());
         }
       }
@@ -295,12 +325,18 @@ export class MarketSync {
         try {
           // Never hold a database lock across a network request. Commit prices
           // and status together only if ownership, settings and version still match.
-          return this.client.transactionImmediate((tx) => {
-            if (!current(tx, target)) return conflict(id);
+          const committed = this.client.transactionImmediate((tx) => {
+            const holding = current(tx, target);
+            if (!holding) return conflict(id);
+            if (provider === 'banks') saveBankNav(tx, holding, data.quotes.at(-1)!, today, data.cached);
             const result = applyQuotes(tx, family, actor, target, request, data.quotes, now, rateFor);
             writeStatus(tx, target, result, now);
             return { ...result, cached: data.cached };
           });
+          if (provider === 'banks' && !data.cached && committed.status !== 'failed') {
+            this.quotes.bankPreviews.synced(target.holding, data.quotes.at(-1)!);
+          }
+          return committed;
         } catch (e) {
           failure = e instanceof ProviderError ? e.code : e instanceof ValidationError ? 'invalid_data' : 'conflict';
         }

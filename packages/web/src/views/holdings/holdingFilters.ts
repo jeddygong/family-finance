@@ -5,7 +5,7 @@ export function productTypes(currency: CurrencyCode) {
   return HOLDING_TYPES.filter(key => key !== 'usd_wealth' || currency !== 'USD');
 }
 
-type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type' | 'name' | 'symbol' | 'salesCode' | 'chinaWealthRegCode'> & {
+type FilterRow = Pick<EnrichedHolding, 'ownerUserId' | 'institutionId' | 'type' | 'name' | 'symbol' | 'salesCode' | 'chinaWealthRegCode' | 'bankProduct'> & {
   summary: Pick<EnrichedHolding['summary'], 'status' | 'hasBuyMore' | 'isMaturingSoonOrOverdue' | 'isValuationStale'
     | 'dailyGainCents' | 'cumulativeGainCents' | 'totalBoughtCents' | 'currentMarketCents'>;
 };
@@ -28,8 +28,10 @@ export function filterPositions<T extends FilterRow>(
       && (!owner || owner === item.ownerUserId)
       && (!institution || institution === item.institutionId)
       && (!type || type === item.type)
-      && (!search || [displayName(item.name), item.symbol, item.salesCode, item.chinaWealthRegCode]
-        .some(value => value?.toUpperCase().includes(search)));
+      && (!search || [
+        displayName(item.name), item.symbol, item.salesCode, item.chinaWealthRegCode,
+        item.bankProduct?.name, item.bankProduct?.prodRegCode, item.bankProduct?.issuer, item.bankProduct?.subShareCode,
+      ].some(value => value?.toUpperCase().includes(search)));
   });
   if (sort === 'daily' || sort === 'gain') {
     const metric = sort === 'daily' ? 'dailyGainCents' : 'cumulativeGainCents';

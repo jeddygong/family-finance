@@ -56,7 +56,7 @@ function quoteBasis(
       current.previousQuoteDate !== previous.occurredOn || current.provider !== previous.provider ||
       !!current.usdCnyRate !== !!previous.usdCnyRate) return;
   if (current.provider === 'eastmoney') return 'trading';
-  if (current.provider === 'chinawealth') return 'disclosure';
+  if (current.provider === 'chinawealth' || current.provider === 'banks') return 'disclosure';
 }
 
 /**

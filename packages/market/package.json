@@ -1,6 +1,6 @@
 {
   "name": "@family-finance/market",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "files": ["src"],
@@ -11,6 +11,7 @@
     }
   },
   "scripts": {
+    "lookup-bank": "node --import tsx scripts/lookup-bank.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -18,5 +19,8 @@
   "dependencies": {
     "@family-finance/shared": "workspace:*",
     "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
   }
 }

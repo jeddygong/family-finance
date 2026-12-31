@@ -25,6 +25,7 @@ import { currencyLabel } from '../../i18n/preferences';
 import { useAuthStore } from '../../stores/auth';
 import { useDictionaryStore } from '../../stores/dictionary';
 import { useUiStore } from '../../stores/ui';
+import { instrumentCodes } from '../../views/holdings/instrumentForm';
 import FieldErrors from '../common/FieldErrors.vue';
 import HoldingInstrumentFields from './HoldingInstrumentFields.vue';
 import HoldingTypeSelect from './HoldingTypeSelect.vue';
@@ -79,7 +80,7 @@ const form = reactive({
   note: '',
 });
 const isForeign = computed(() => form.currency !== currencyCode.value);
-const currencyLocked = computed(() => form.type === 'usd_wealth');
+const currencyLocked = computed(() => form.type === 'usd_wealth' || !!instrument.value?.bankProvider);
 const currencyOptions = computed(() =>
   CURRENCY_CODES.map((code) => ({ value: code, label: currencyLabel(code, locale.value) })),
 );
@@ -106,9 +107,17 @@ watch(() => form.type, (next, prev) => {
 watch(() => form.currency, (next) => {
   if (form.type !== 'usd_wealth') lastCustomCurrency = next;
 });
+function applyBankCurrency(currency: 'CNY' | 'USD') {
+  if (form.type === 'usd_wealth' && currency === 'CNY') {
+    lastCustomCurrency = currency;
+    form.type = 'bank_wealth';
+  }
+  form.currency = currency;
+}
 const nav = computed(() => instrument.value?.quote);
 const productName = computed(() => instrument.value?.wealthName ?? nav.value?.name);
 const namePlaceholder = computed(() => {
+  if (instrument.value?.directBank) return t('bankForm.automaticName');
   if (instrument.value?.wealthEnabled) return t('wealth.autoName');
   if (instrument.value?.canPreview) return t('quotes.autoName');
   if (form.type === 'usd_wealth') return t('usd.name');
@@ -230,9 +239,7 @@ async function handleSubmit() {
     ...form,
     ...funding.value.payload,
     name: form.name.trim(),
-    salesCode: isWealthType(form.type) ? form.salesCode.trim().toUpperCase() : undefined,
-    symbol: form.symbol.trim(),
-    exchange: form.exchange.trim(),
+    ...instrumentCodes(form, instrument.value?.bankProvider, instrument.value?.bankPreviewId),
     currency: form.currency,
     initialAmountCurrency: isForeign.value ? initialAmountCurrency.value : undefined,
     maturityOn: (form.maturityOn ?? '').trim(),
@@ -312,15 +319,15 @@ async function handleSubmit() {
               :value="item.value"
             />
           </el-select>
-          <span v-if="currencyLocked || isForeign" class="field-hint">
-            {{ currencyLocked ? t('usd.currencyLockedHint') : t('usd.currencyHint') }}
+          <span v-if="form.type === 'usd_wealth' || isForeign" class="field-hint">
+            {{ form.type === 'usd_wealth' ? t('usd.currencyLockedHint') : t('usd.currencyHint') }}
           </span>
         </el-form-item>
       </div>
 
       <div class="form-grid form-grid-2">
         <el-form-item
-          :label="t(isWealthType(form.type) ? 'mapping.bank' : 'holdingCreate.instLabel')"
+          :label="t('holdingCreate.instLabel')"
           required :error="fieldError('institution')"
         >
           <el-select v-model="form.institutionId" :placeholder="t('holdingCreate.instPlaceholder')">
@@ -345,16 +352,6 @@ async function handleSubmit() {
         </el-form-item>
       </div>
 
-      <el-form-item :label="t('holdingCreate.nameLabel')" required :error="fieldError('name')">
-        <el-input
-          v-model="form.name"
-          :maxlength="MAX_HOLDING_NAME_LENGTH"
-          :placeholder="namePlaceholder"
-          show-word-limit
-          clearable
-        />
-      </el-form-item>
-
       <HoldingInstrumentFields
         ref="instrument"
         lookup-fund
@@ -365,8 +362,19 @@ async function handleSubmit() {
         :institution-id="form.institutionId"
         :type="form.type"
         :currency="form.currency"
+        @currency="applyBankCurrency"
         :has-units="unitsMode && !!form.initialQuantity.trim()"
       />
+
+      <el-form-item :label="t('holdingCreate.nameLabel')" required :error="fieldError('name')">
+        <el-input
+          v-model="form.name"
+          :maxlength="MAX_HOLDING_NAME_LENGTH"
+          :placeholder="namePlaceholder"
+          show-word-limit
+          clearable
+        />
+      </el-form-item>
 
       <div class="form-grid form-grid-2">
         <el-form-item

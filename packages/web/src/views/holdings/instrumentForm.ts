@@ -1,7 +1,22 @@
 import {
-  isWealthType, marketRoute, supportsBuiltInPrices, supportsMarketQuotes, type CurrencyCode, type HoldingInstrument, type MarketCapabilities,
+  isWealthType, marketRoute, supportsBuiltInPrices, supportsMarketQuotes, type BankProvider, type CurrencyCode,
+  type HoldingInstrument, type MarketCapabilities,
 } from '@family-finance/shared';
 import { t } from '../../i18n';
+
+// Submit one feed identity. Hidden ChinaWealth or exchange fields must never
+// accompany a product linked directly to the distributor.
+export function instrumentCodes(draft: HoldingInstrument, bankProvider: BankProvider | null = null, bankPreviewId?: string) {
+  const salesCode = isWealthType(draft.type) ? draft.salesCode?.trim().toUpperCase() : undefined;
+  return {
+    salesCode,
+    bankProvider,
+    ...(bankProvider && salesCode && bankPreviewId ? { bankPreviewId } : {}),
+    symbol: bankProvider ? '' : draft.symbol.trim(),
+    exchange: bankProvider ? '' : draft.exchange.trim(),
+    chinaWealthRegCode: bankProvider ? '' : draft.chinaWealthRegCode ?? '',
+  };
+}
 
 export function instrumentHint(
   instrument: HoldingInstrument,
@@ -11,9 +26,12 @@ export function instrumentHint(
 ) {
   const { type, symbol } = instrument;
   if (isWealthType(type)) {
-    if (!config || marketRoute(config, instrument, currency).provider !== 'chinawealth') {
-      return { text: '', suggestUnits: false };
+    const provider = config && marketRoute(config, instrument, currency).provider;
+    if (provider === 'banks') {
+      const message = !hasUnits ? 'bankForm.needsUnits' : config?.autoSync ? 'bankForm.auto' : 'bankForm.onDemand';
+      return { text: t(message), suggestUnits: !hasUnits };
     }
+    if (!config || provider !== 'chinawealth') return { text: '', suggestUnits: false };
     const message = !hasUnits ? 'wealth.needUnits' : config.autoSync ? 'wealth.readyAuto' : 'wealth.readyManual';
     return { text: t(message), suggestUnits: !hasUnits };
   }

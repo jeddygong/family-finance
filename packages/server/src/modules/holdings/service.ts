@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BANK_PROVIDERS,
+  bankForInstitution,
+  isBankLink,
   MAX_HOLDING_NAME_LENGTH,
   MESSAGES,
   canMemberEditHolding,
@@ -63,7 +66,8 @@ import { rememberBankMapping, salesCodeSchema } from './bankMappings';
 import { checkDefaultAccount, resolveFunding, touchInvestmentAccounts } from './funding';
 import { listFamilyAccounts } from '../accounts/repository';
 import { canManageAccount } from '../accounts/service';
-import type { MarketPreferences } from '../market/settings';
+import { readConfig, type MarketPreferences } from '../market/settings';
+import type { BankPreviews } from '../market/bankPreviews';
 
 const amountInputSchema = zod.union([zod.string(), zod.number()]).transform((value) =>
   typeof value === 'number' ? String(value) : value,
@@ -80,6 +84,24 @@ const registrationSchema = zod.string().trim().max(32, MESSAGES.invalidSymbol);
 function validateBankLink(chinaWealthRegCode: string, symbol: string, type: HoldingRow['type'], currency: CurrencyCode, family: FamilyRow) {
   if (chinaWealthRegCode && !isChinaWealthLink({ chinaWealthRegCode, symbol, type, currency }, family.currency)) {
     throw new ValidationError(MESSAGES.invalidSymbol);
+  }
+}
+
+function validateDistributor(
+  db: DbExecutor, family: FamilyRow, institution: InstitutionRow | undefined,
+  next: Pick<HoldingRow, 'bankProvider' | 'salesCode' | 'type' | 'currency' | 'chinaWealthRegCode' | 'symbol' | 'exchange'>,
+  existing?: HoldingRow,
+) {
+  const { bankProvider, salesCode } = next;
+  const bank = institution && bankForInstitution(institution.name);
+  const enabled = family.currency === 'CNY' && isWealthType(next.type) && bank && readConfig(db, family.id).bankEnabled;
+  const unchanged = existing && isWealthType(existing.type) && institution?.id === existing.institutionId &&
+    existing.salesCode === salesCode && existing.bankProvider === bankProvider;
+  // Old manual holdings remain editable, and disabling the source never unlinks a holding.
+  if (enabled && !salesCode && !unchanged) throw new ValidationError(MESSAGES.bankCodeRequired);
+  if (bankProvider && ((!unchanged && (!enabled || bankProvider !== bank)) ||
+    !isBankLink(next, family.currency) || next.symbol || next.exchange)) {
+    throw new ValidationError(MESSAGES.bankLinkInvalid);
   }
 }
 
@@ -108,6 +130,8 @@ const createHoldingSchema = zod.object({
   exchange: exchangeSchema.default(''),
   chinaWealthRegCode: registrationSchema.default(''),
   salesCode: salesCodeSchema.default(''),
+  bankProvider: zod.enum(BANK_PROVIDERS).nullable().default(null),
+  bankPreviewId: zod.string().uuid().optional(),
   rememberBankMapping: zod.boolean().optional(),
   institutionId: zod.string().trim().optional().default(''),
   type: holdingTypeSchema.optional().default('demand'),
@@ -140,6 +164,8 @@ const updateHoldingSchema = zod.object({
   exchange: exchangeSchema.optional(),
   chinaWealthRegCode: registrationSchema.optional(),
   salesCode: salesCodeSchema.optional(),
+  bankProvider: zod.enum(BANK_PROVIDERS).nullable().optional(),
+  bankPreviewId: zod.string().uuid().optional(),
   rememberBankMapping: zod.boolean().optional(),
   institutionId: zod.string().trim().optional(),
   type: holdingTypeSchema.optional(),
@@ -223,6 +249,8 @@ function enrichHolding(
     exchange: holding.exchange,
     chinaWealthRegCode: holding.chinaWealthRegCode,
     salesCode: holding.salesCode,
+    bankProvider: holding.bankProvider,
+    bankProduct: holding.bankProduct,
     institutionId: holding.institutionId,
     institutionName: institution?.name ?? '未知机构',
     type: holding.type,
@@ -665,7 +693,7 @@ function assertHoldingRetry(
     holding.institutionId !== input.institutionId || holding.note !== input.note.trim() ||
     holding.symbol !== input.symbol || holding.exchange !== input.exchange ||
     holding.chinaWealthRegCode !== input.chinaWealthRegCode ||
-    holding.salesCode !== input.salesCode ||
+    holding.salesCode !== input.salesCode || holding.bankProvider !== input.bankProvider ||
     holding.ownerUserId !== (input.ownerUserId || holding.createdBy) ||
     holding.defaultAccountId !== initialDefaultAccount(input) ||
     holding.maturityOn !== (input.maturityOn?.trim() || null)
@@ -701,6 +729,7 @@ export function createHolding(
   input: unknown,
   now: Date,
   settings: Pick<MarketPreferences, 'statusReader'>,
+  previews: BankPreviews,
 ) {
   const parsed = parseOrThrow(createHoldingSchema, input);
   const nowIso = now.toISOString();
@@ -742,6 +771,7 @@ export function createHolding(
       exchange: parsed.exchange,
       chinaWealthRegCode: parsed.chinaWealthRegCode,
       salesCode: parsed.salesCode,
+      bankProvider: parsed.bankProvider,
       institutionId: parsed.institutionId,
       type: parsed.type,
       ownerUserId:
@@ -769,6 +799,7 @@ export function createHolding(
     const holdingCurrency = resolveHoldingCurrency({ type: draft.type, currency: draft.currency }, family.currency);
     validateBankLink(draft.chinaWealthRegCode, draft.symbol, draft.type, holdingCurrency, family);
     if (draft.salesCode && !isWealthType(draft.type)) throw new ValidationError(MESSAGES.invalidSymbol);
+    validateDistributor(tx, family, institutionsById.get(draft.institutionId), { ...draft, currency: holdingCurrency });
     const initialAmountCurrency = draft.initialAmountCurrency ?? holdingCurrency;
 
     const funding = resolveFunding('buy_initial', parsed);
@@ -788,6 +819,11 @@ export function createHolding(
       exchange: draft.exchange,
       chinaWealthRegCode: draft.chinaWealthRegCode,
       salesCode: draft.salesCode,
+      bankProvider: draft.bankProvider,
+      bankProduct: previews.forSave({
+        familyId: family.id, institutionId: draft.institutionId, bankProvider: draft.bankProvider,
+        salesCode: draft.salesCode, currency: holdingCurrency,
+      }, parsed.bankPreviewId, now),
       institutionId: draft.institutionId,
       type: draft.type,
       currency: holdingCurrency,
@@ -873,6 +909,7 @@ export function updateHolding(
   holdingId: string,
   input: unknown,
   now: Date,
+  previews: BankPreviews,
 ) {
   const parsed = parseOrThrow(updateHoldingSchema, input);
   const nowIso = now.toISOString();
@@ -924,6 +961,12 @@ export function updateHolding(
     const nextSalesCode = parsed.salesCode ?? (keepSalesCode ? existing.salesCode : '');
     if (nextSalesCode && !isWealthType(nextType)) throw new ValidationError(MESSAGES.invalidSymbol);
     validateBankLink(nextRegCode, nextSymbol, nextType, nextCurrency, family);
+    const nextBank = parsed.bankProvider !== undefined ? parsed.bankProvider :
+      sameProduct && nextSalesCode === existing.salesCode ? existing.bankProvider : null;
+    validateDistributor(tx, family, institutionsById.get(nextInstitutionId), {
+      bankProvider: nextBank, type: nextType, salesCode: nextSalesCode, currency: nextCurrency,
+      chinaWealthRegCode: nextRegCode, symbol: nextSymbol, exchange: parsed.exchange ?? existing.exchange,
+    }, existing);
     const nextOwnerUserId = parsed.ownerUserId ?? existing.ownerUserId;
     const nextFirstBoughtOn = parsed.firstBoughtOn !== undefined ? parsed.firstBoughtOn : existing.firstBoughtOn;
     const rawMaturity =
@@ -1094,6 +1137,11 @@ export function updateHolding(
       exchange: parsed.exchange ?? existing.exchange,
       chinaWealthRegCode: nextRegCode,
       salesCode: nextSalesCode,
+      bankProvider: nextBank,
+      bankProduct: previews.forSave({
+        familyId: family.id, institutionId: nextInstitutionId, bankProvider: nextBank,
+        salesCode: nextSalesCode, currency: nextCurrency,
+      }, parsed.bankPreviewId, now, existing),
       institutionId: nextInstitutionId,
       type: nextType,
       currency: nextCurrency,

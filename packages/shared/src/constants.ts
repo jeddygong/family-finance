@@ -85,6 +85,9 @@ export const INSTITUTION_PRESETS: Record<InstitutionPreset, readonly PresetInsti
 };
 
 export const MESSAGES = {
+  bankCodeRequired: '请输入银行产品代码',
+  bankLinkInvalid: '请核对所属机构、产品代码和银行行情设置',
+  bankPreviewExpired: '产品资料已过期或与持仓不符，请重新查询后保存',
   invalidSymbol: '产品代码不能超过 32 个字符，且不能包含控制字符',
   invalidExchange: '交易市场不能超过 32 个字符，且不能包含控制字符',
   invalidQuantity: '份额须大于 0，整数最多 12 位，小数最多 8 位',

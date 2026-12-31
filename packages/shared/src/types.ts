@@ -1,3 +1,4 @@
+import type { BankProvider } from './market-data';
 import type { CurrencyCode, HOLDING_TYPES } from './constants';
 
 export type TransactionType = 'expense' | 'income';
@@ -96,6 +97,7 @@ export interface InstitutionRecord {
 
 export interface HoldingRecord {
   salesCode?: string;
+  bankProvider?: BankProvider | null;
   /** Explicit ChinaWealth link, independent of legacy bank reference codes. */
   chinaWealthRegCode?: string;
   /** Suggested settlement account. Only events with accountId move cash. */
@@ -158,6 +160,7 @@ export interface HoldingFundingDraft {
 
 export interface HoldingDraft extends HoldingFundingDraft {
   salesCode?: string;
+  bankProvider?: BankProvider | null;
   chinaWealthRegCode?: string;
   currency?: CurrencyCode;
   /** Currency used to enter initialAmount and fee; defaults to holding currency. */

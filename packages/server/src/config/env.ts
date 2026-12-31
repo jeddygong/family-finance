@@ -54,6 +54,7 @@ const rawEnvSchema = zod.object({
   TRUST_PROXY: zod.union([zod.boolean(), zod.string()]).optional(),
   STATIC_DIR: zod.string().trim().optional(),
   MARKET_CHINAWEALTH_SIGN_KEY: zod.string().trim().optional(),
+  MARKET_CMB_AUTH_SN: zod.string().trim().optional(),
   MARKET_CUSTOM_URL: zod.string().trim().optional().refine((value) => {
     if (!value) return true;
     try {
@@ -78,6 +79,7 @@ export interface AppEnv {
   STATIC_DIR: string | undefined;
   MARKET_CUSTOM_URL?: string;
   MARKET_CHINAWEALTH_SIGN_KEY?: string;
+  MARKET_CMB_AUTH_SN?: string;
   LOG_LEVEL: LogLevel;
 }
 
@@ -102,5 +104,6 @@ export function parseEnv(input: Record<string, unknown> = process.env): AppEnv {
     LOG_LEVEL: logLevel,
     MARKET_CUSTOM_URL: parsed.MARKET_CUSTOM_URL || undefined,
     MARKET_CHINAWEALTH_SIGN_KEY: parsed.MARKET_CHINAWEALTH_SIGN_KEY || undefined,
+    MARKET_CMB_AUTH_SN: parsed.MARKET_CMB_AUTH_SN || undefined,
   };
 }

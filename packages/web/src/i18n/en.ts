@@ -1,5 +1,6 @@
 import { preferencesEn } from './preferences';
 import { bankMappingsEn } from './bankMappings';
+import { bankFormsEn } from './bankForms';
 import { bankSalesEn } from './bankSales';
 import { marketUpdatesEn } from './marketUpdates';
 import { portfolioReturnsEn } from './portfolioReturns';
@@ -14,6 +15,7 @@ import { overviewEn } from './overview';
 export const en = {
   ...preferencesEn,
   ...bankMappingsEn,
+  ...bankFormsEn,
   ...bankSalesEn,
   ...marketUpdatesEn,
   ...portfolioReturnsEn,

@@ -20,6 +20,7 @@ const inputSchema = z.object({
   version: z.number().int().nonnegative(),
   chinaEnabled: z.boolean(),
   chinaWealthEnabled: z.boolean().optional(),
+  bankEnabled: z.boolean().optional(),
   goldEnabled: z.boolean().optional(),
   globalProvider: z.enum(['off', 'yahoo', 'alpha', 'twelve', 'custom']),
   yahooAuthorized: z.boolean().optional(),
@@ -29,7 +30,8 @@ const inputSchema = z.object({
 
 export function readConfig(db: DbExecutor, familyId: string): Config {
   return db.select().from(marketSettings).where(eq(marketSettings.familyId, familyId)).get() ?? {
-    familyId, version: 0, chinaEnabled: false, chinaWealthEnabled: false, goldEnabled: false, globalProvider: 'off', autoSync: true,
+    familyId, version: 0, chinaEnabled: false, chinaWealthEnabled: false, bankEnabled: false,
+    goldEnabled: false, globalProvider: 'off', autoSync: true,
     credentials: {}, lastSyncAt: null,
   };
 }
@@ -60,27 +62,47 @@ export function reserveRequest(client: DatabaseClient, provider: MarketProviderI
   });
 }
 
+// Local quotas apply to the provider as a whole. A remote pause only applies
+// to the upstream that rejected the request. For banks, exchange is its ID.
+function pauseKey(provider: MarketProviderId, exchange: string) {
+  return provider === 'banks' ? `banks:${exchange}` : provider;
+}
+
 export class MarketPreferences {
   readonly vault: MarketCredentials;
-  private readonly pauses = new Map<MarketProviderId, number>();
+  private readonly pauses = new Map<string, number>();
 
-  constructor(private readonly client: DatabaseClient, readonly customUrl?: string, readonly chinaWealthAvailable = false) {
+  constructor(
+    private readonly client: DatabaseClient,
+    readonly customUrl?: string,
+    readonly chinaWealthAvailable = false,
+    readonly cmbAvailable = false,
+  ) {
     this.vault = new MarketCredentials(client.databasePath, customUrl);
     // Restore interrupted sync pauses from the existing v1.6 status records.
     const blocked = client.db.select().from(marketStatus).where(eq(marketStatus.error, 'restricted')).all();
     for (const row of blocked) {
-      const provider = MARKET_PROVIDERS.find(id => row.instrument.startsWith(`["${id}",`));
-      if (provider) this.pause(provider, new Date(row.lastAttemptAt));
+      // Use the identity at the time of the failed request. Its holding may
+      // have switched banks since then, and legacy rows may be incomplete.
+      let identity: unknown;
+      try { identity = JSON.parse(row.instrument); } catch { continue; }
+      if (!Array.isArray(identity)) continue;
+      const [source, , rawExchange]: unknown[] = identity;
+      const provider = MARKET_PROVIDERS.find(id => id === source);
+      const exchange = typeof rawExchange === 'string' ? rawExchange : '';
+      if (!provider || (provider === 'banks' && !exchange)) continue;
+      this.pause(provider, exchange, new Date(row.lastAttemptAt));
     }
   }
 
-  pause(provider: MarketProviderId, now: Date) {
+  pause(provider: MarketProviderId, exchange: string, now: Date) {
+    const key = pauseKey(provider, exchange);
     const until = now.getTime() + 60 * 60_000;
-    if (until > (this.pauses.get(provider) ?? 0)) this.pauses.set(provider, until);
+    if (until > (this.pauses.get(key) ?? 0)) this.pauses.set(key, until);
   }
 
-  pausedUntil(provider: MarketProviderId, now: Date) {
-    const until = this.pauses.get(provider);
+  pausedUntil(provider: MarketProviderId, exchange: string, now: Date) {
+    const until = this.pauses.get(pauseKey(provider, exchange));
     return until && until > now.getTime() ? new Date(until).toISOString() : undefined;
   }
 
@@ -88,7 +110,10 @@ export class MarketPreferences {
   // is removed. Preserve the preference but keep every lookup offline.
   active(familyId: string) {
     const config = readConfig(this.client.db, familyId);
-    return { ...config, chinaWealthEnabled: this.chinaWealthAvailable && config.chinaWealthEnabled };
+    return {
+      ...config, chinaWealthEnabled: this.chinaWealthAvailable && config.chinaWealthEnabled,
+      cmbAvailable: this.cmbAvailable,
+    };
   }
 
   get(family: FamilyRow, now: Date): MarketSettings {
@@ -97,6 +122,8 @@ export class MarketPreferences {
     return {
       version, chinaEnabled, autoSync, globalProvider, lastSyncAt,
       chinaWealthEnabled: config.chinaWealthEnabled,
+      bankEnabled: config.bankEnabled,
+      cmbAvailable: this.cmbAvailable,
       goldEnabled: config.goldEnabled,
       chinaWealthAvailable: this.chinaWealthAvailable,
       customAvailable: !!this.customUrl,
@@ -115,9 +142,10 @@ export class MarketPreferences {
     return (holding: HoldingRow, summary: HoldingComputedSummary, events: HoldingEventRow[]): HoldingMarketStatus => {
       const { provider, mode } = eligibility(config, holding, family, summary);
       const row = statuses.get(holding.id);
-      const state = row && mode === 'ready' && provider && row.instrument === instrument(provider, holdingQuoteIdentity(provider, holding), family)
+      const identity = provider && mode === 'ready' ? holdingQuoteIdentity(provider, holding) : null;
+      const state = row && provider && identity && row.instrument === instrument(provider, identity, family)
         ? row : null;
-      const pausedUntil = provider && mode === 'ready' ? this.pausedUntil(provider, now) : undefined;
+      const pausedUntil = provider && identity ? this.pausedUntil(provider, identity.exchange, now) : undefined;
       return {
         provider, mode, autoSync: mode === 'ready' && config.autoSync,
         lastAttemptAt: state?.lastAttemptAt ?? null, lastSuccessAt: state?.lastSuccessAt ?? null,
@@ -139,12 +167,13 @@ export class MarketPreferences {
       const current = readConfig(db, family.id);
       if (version !== current.version) throw new ConflictError();
       const chinaWealthEnabled = input.chinaWealthEnabled ?? current.chinaWealthEnabled;
+      const bankEnabled = input.bankEnabled ?? current.bankEnabled;
       const goldEnabled = input.goldEnabled ?? current.goldEnabled;
       if (input.chinaWealthEnabled && !this.chinaWealthAvailable) throw new ValidationError('unavailable');
       if (globalProvider === 'yahoo' && current.globalProvider !== 'yahoo' && !input.yahooAuthorized) {
         throw new ValidationError('authorization_required');
       }
-      if (((chinaEnabled || chinaWealthEnabled) && family.currency !== 'CNY') ||
+      if (((chinaEnabled || chinaWealthEnabled || bankEnabled) && family.currency !== 'CNY') ||
           (globalProvider === 'alpha' && family.currency !== 'USD')) {
         throw new ValidationError('currency');
       }
@@ -160,7 +189,8 @@ export class MarketPreferences {
         throw new ValidationError('invalid_key');
       }
       const record = {
-        ...current, version: version + 1, chinaEnabled, chinaWealthEnabled, goldEnabled, globalProvider, autoSync, credentials,
+        ...current, version: version + 1, chinaEnabled, chinaWealthEnabled, bankEnabled, goldEnabled,
+        globalProvider, autoSync, credentials,
       };
       db.insert(marketSettings).values(record)
         .onConflictDoUpdate({ target: marketSettings.familyId, set: record }).run();
@@ -175,8 +205,9 @@ export class MarketPreferences {
 
 // Keep the ledger record on the server. Only these public instrument fields
 // are needed to resolve a provider's identifier.
-export function holdingQuoteIdentity(provider: MarketProviderId, { type, symbol, exchange, chinaWealthRegCode, currency }: HoldingRow) {
-  return { ...quoteIdentity(provider, { type, symbol, exchange, chinaWealthRegCode }), currency };
+export function holdingQuoteIdentity(provider: MarketProviderId, holding: HoldingRow) {
+  const { type, symbol, exchange, chinaWealthRegCode, bankProvider, salesCode, currency } = holding;
+  return { ...quoteIdentity(provider, { type, symbol, exchange, chinaWealthRegCode, bankProvider, salesCode }), currency };
 }
 
 export function instrument(provider: MarketProviderId, holding: Pick<HoldingRow, 'symbol' | 'exchange'> & { currency?: HoldingRow['currency'] }, family: FamilyRow) {

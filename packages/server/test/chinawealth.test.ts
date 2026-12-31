@@ -27,7 +27,7 @@ const apps: FastifyInstance[] = [];
 async function fixture(currency: 'CNY' | 'USD' = 'CNY', fx?: typeof fetch) {
   const app = await createTestApp({
     now: () => new Date('2026-05-08T12:30:00.000Z'),
-    env: { MARKET_CHINAWEALTH_SIGN_KEY: key },
+    env: { MARKET_CHINAWEALTH_SIGN_KEY: key, MARKET_CMB_AUTH_SN: '' },
     marketFetch: fx ?? (async () => { throw new Error('No external requests in tests'); }),
   });
   apps.push(app);
@@ -103,7 +103,8 @@ describe('ChinaWealth registration and share classes', () => {
     expect(saved.json()).toMatchObject({ chinaWealthEnabled: true, autoSync: false });
     expect(saved.body).not.toContain(key);
     expect((await member.get('/api/market/capabilities')).json()).toEqual({
-      chinaEnabled: false, chinaWealthEnabled: true, goldEnabled: false, globalProvider: 'off', autoSync: false,
+      chinaEnabled: false, chinaWealthEnabled: true, bankEnabled: false, cmbAvailable: false,
+      goldEnabled: false, globalProvider: 'off', autoSync: false,
     });
     expect((await admin.post(probe, { provider: 'chinawealth', apiKey: 'not-allowed' })).statusCode).toBe(400);
     expect(fetchMarketQuotes).not.toHaveBeenCalled();

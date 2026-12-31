@@ -20,6 +20,7 @@ const saved: MarketSettings = {
     twelve: quota, alpha: quota, custom: quota, yahoo: quota,
     eastmoney: { used: 1, perMinute: 10, limit: 500 },
     chinawealth: { used: 3, perMinute: 4, limit: 500 },
+    banks: { used: 4, perMinute: 8, limit: 500 },
     xaus: { used: 2, perMinute: 4, limit: 500 },
   },
 };
@@ -30,6 +31,7 @@ async function renderChina(state: Partial<MarketSettings>, supported = true) {
     results: {
       eastmoney: { ok: true, symbol: '000001', unitPrice: '1.0234', currency: 'CNY' },
       chinawealth: { ok: true, symbol: 'Z7001626000529', subShareCode: '133064A', unitPrice: '1.0123', currency: 'CNY' },
+      banks: { ok: true, symbol: '23GS8689', unitPrice: '1.1348', currency: 'USD' },
     },
   });
   app.use(createRouter({
@@ -93,7 +95,7 @@ describe('administrator market settings', () => {
   it.each(['en', 'zh-CN'] as const)('explains server setup and keeps unconfigured ChinaWealth off in %s', async (language) => {
     setLocale(language);
     const { html, switches } = await renderChina({ chinaEnabled: true });
-    expect(switches).toHaveLength(2);
+    expect(switches).toHaveLength(3);
     expect(switches[0]).toContain('aria-checked="true"');
     expect(switches[1]).toContain('aria-checked="false"');
     expect(switches[1]).toContain('aria-disabled="true"');
@@ -103,6 +105,35 @@ describe('administrator market settings', () => {
     expect(html).toContain('MARKET_CHINAWEALTH_SIGN_KEY');
     expect(html).not.toContain('Z7001626000529');
     expect(html.match(/<button /g)).toHaveLength(1);
+  });
+
+  it.each(['en', 'zh-CN'] as const)('allows ICBC independently of ChinaWealth and CMB setup in %s', async (language) => {
+    setLocale(language);
+    const off = await renderChina({});
+    expect(off.switches[2]).toContain('aria-disabled="false"');
+    expect(off.switches[2]).toContain('aria-checked="false"');
+    expect(off.html).toContain(t('market.provider.banks'));
+    expect(off.html).toContain(t('market.banksHint'));
+    expect(off.html).toContain('MARKET_CMB_AUTH_SN');
+    expect(off.html).not.toContain(t('market.testIcbc'));
+
+    const on = await renderChina({ bankEnabled: true });
+    expect(on.switches[2]).toContain('aria-checked="true"');
+    expect(on.switches[1]).toContain('aria-checked="false"');
+    expect(on.html).toContain(t('market.testIcbc'));
+    expect(on.html).toContain('4/500');
+    expect(on.html).toContain('23GS8689');
+    expect(on.html).toContain('1.1348 USD');
+    expect(on.html).not.toContain('Z7001626000529');
+    expect(on.html.match(/<button /g)).toHaveLength(1);
+    const both = await renderChina({
+      bankEnabled: true, cmbAvailable: true, chinaWealthEnabled: true, chinaWealthAvailable: true,
+    });
+    expect(both.html).not.toContain('MARKET_CMB_AUTH_SN');
+    expect(both.html.match(/<button /g)).toHaveLength(2);
+    const sync = await renderSync({ globalProvider: 'off', bankEnabled: true });
+    expect(sync).toContain('aria-checked="true"');
+    expect(sync).not.toMatch(/<button\b[^>]*\sdisabled\b/);
   });
 
   it.each(['en', 'zh-CN'] as const)('keeps ChinaWealth opt-in, quotas and test results independent in %s', async (language) => {
@@ -201,6 +232,10 @@ describe('administrator market settings', () => {
     });
     expect(settingsChange({ ...saved, chinaWealthEnabled: true }, { autoSync: false }))
       .not.toHaveProperty('chinaWealthEnabled');
+    expect(settingsChange({ ...saved, cmbAvailable: true }, { bankEnabled: true })).toEqual({
+      version: 4, globalProvider: 'twelve', autoSync: true, chinaEnabled: false, bankEnabled: true,
+    });
+    expect(settingsChange({ ...saved, bankEnabled: true }, { autoSync: false })).not.toHaveProperty('bankEnabled');
     expect(settingsChange(saved, { goldEnabled: true })).toEqual({
       version: 4, globalProvider: 'twelve', autoSync: true, chinaEnabled: false, goldEnabled: true,
     });
@@ -213,6 +248,7 @@ describe('administrator market settings', () => {
     expect(globalChange(saved, 'off', 'unsaved', false)).not.toHaveProperty('keys');
     expect(testInput('eastmoney', 'unsaved', false)).toEqual({ provider: 'eastmoney' });
     expect(testInput('chinawealth', 'unsaved', true)).toEqual({ provider: 'chinawealth' });
+    expect(testInput('banks', 'unsaved', true)).toEqual({ provider: 'banks' });
     expect(testInput('xaus', 'unsaved', true)).toEqual({ provider: 'xaus' });
     expect(testInput('alpha', '', false)).toEqual({ provider: 'alpha' });
     expect(testInput('custom', ' separate ', false)).toEqual({ provider: 'custom', apiKey: 'separate' });

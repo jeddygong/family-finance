@@ -55,9 +55,9 @@ export function quoteToValuation(request: QuoteRequest, quote: MarketQuote | nul
 
 /** Fixed start of the daily refresh window in the household time zone. */
 export const MARKET_SYNC_TIME = '21:00';
-export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'xaus', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
+export const MARKET_PROVIDERS = ['eastmoney', 'chinawealth', 'banks', 'xaus', 'yahoo', 'twelve', 'alpha', 'custom'] as const;
 export type MarketProviderId = (typeof MARKET_PROVIDERS)[number];
-export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth' | 'xaus'> | 'off';
+export type GlobalProvider = Exclude<MarketProviderId, 'eastmoney' | 'chinawealth' | 'banks' | 'xaus'> | 'off';
 export type MarketFailure = 'unavailable' | 'invalid_key' | 'quota' | 'restricted' | 'no_data' | 'currency'
   | 'invalid_symbol' | 'invalid_data' | 'stale' | 'conflict' | 'fx_unavailable';
 
@@ -71,6 +71,53 @@ export type FundPreview =
 export type ChinaWealthPreview =
   | { ok: true; prodRegCode: string; name: string; subShareCodes: string[] }
   | { ok: false; error: MarketFailure | 'disabled' };
+export const BANK_PROVIDERS = ['icbc', 'cmb'] as const;
+export type BankProvider = (typeof BANK_PROVIDERS)[number];
+/** Bank-published fields only. The holding's display name and accounting price are independent. */
+export interface BankProductSnapshot {
+  ok: true;
+  bank: BankProvider;
+  salesCode: string;
+  name: string;
+  currency: 'CNY' | 'USD';
+  prodRegCode?: string;
+  issuer?: string;
+  risk?: string;
+  style?: string;
+  subShareCodes: string[];
+  subShareCode?: string;
+  unitPrice?: string;
+  date?: string;
+}
+export type BankPreview =
+  | (BankProductSnapshot & { shareLookupFailed?: boolean; usdCnyRate?: string; previewId?: string })
+  | { ok: false; error: MarketFailure | 'disabled' };
+
+/** Only merge observations from the same product. The caller checks institution identity. */
+export function mergeBankProduct(
+  previous: BankProductSnapshot | null | undefined,
+  preview: Extract<BankPreview, { ok: true }>,
+): BankProductSnapshot {
+  const { bank, salesCode, name, currency, prodRegCode } = preview;
+  const old = previous?.bank === bank && previous.salesCode === salesCode && previous.currency === currency &&
+    !(previous.prodRegCode && prodRegCode && previous.prodRegCode !== prodRegCode) ? previous : undefined;
+  const subShareCodes = preview.shareLookupFailed || !preview.subShareCodes.length
+    ? [...new Set([...(old?.subShareCodes ?? []), ...preview.subShareCodes])]
+    : [...preview.subShareCodes];
+  const selected = preview.subShareCode ?? old?.subShareCode;
+  const nav = preview.date && preview.unitPrice && (!old?.date || preview.date >= old.date) ? preview : old;
+  // Do not persist a temporary preview ID, request errors, or the conversion rate.
+  return {
+    ok: true, bank, salesCode, name, currency,
+    prodRegCode: prodRegCode ?? old?.prodRegCode,
+    issuer: preview.issuer ?? old?.issuer,
+    style: preview.style ?? old?.style,
+    risk: preview.risk ?? old?.risk,
+    subShareCodes, subShareCode: selected && subShareCodes.includes(selected) ? selected : undefined,
+    ...(nav?.unitPrice && nav.date && { date: nav.date, unitPrice: nav.unitPrice }),
+  };
+}
+
 export type MarketKeyProvider = 'twelve' | 'alpha' | 'custom';
 export interface MarketQuota {
   used: number;
@@ -80,7 +127,9 @@ export interface MarketQuota {
 export interface MarketSettings {
   chinaEnabled: boolean;
   chinaWealthEnabled?: boolean;
+  bankEnabled?: boolean;
   chinaWealthAvailable?: boolean;
+  cmbAvailable?: boolean;
   goldEnabled?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;
@@ -91,13 +140,14 @@ export interface MarketSettings {
   version: number;
 }
 // Public subset for authenticated members. Credentials and quotas stay admin-only.
-export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'chinaWealthEnabled' | 'goldEnabled' | 'globalProvider' | 'autoSync'>;
+export type MarketCapabilities = Pick<MarketSettings, 'chinaEnabled' | 'chinaWealthEnabled' | 'bankEnabled' | 'cmbAvailable' | 'goldEnabled' | 'globalProvider' | 'autoSync'>;
 
 export interface MarketSettingsInput {
   yahooAuthorized?: boolean;
   version: number;
   chinaEnabled: boolean;
   chinaWealthEnabled?: boolean;
+  bankEnabled?: boolean;
   goldEnabled?: boolean;
   globalProvider: GlobalProvider;
   autoSync: boolean;

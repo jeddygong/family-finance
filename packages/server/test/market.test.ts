@@ -40,7 +40,7 @@ async function fixture(databasePath = ':memory:', customUrl = endpoint) {
   };
   const app = await createTestApp({
     now: () => clock.now,
-    env: { MARKET_CUSTOM_URL: customUrl, DATABASE_PATH: databasePath, MARKET_CHINAWEALTH_SIGN_KEY: '' },
+    env: { MARKET_CUSTOM_URL: customUrl, DATABASE_PATH: databasePath, MARKET_CHINAWEALTH_SIGN_KEY: '', MARKET_CMB_AUTH_SN: '' },
     marketFetch: async (input, init) => {
       const url = new URL(input.toString());
       calls.push({ url, headers: new Headers(init?.headers) });
@@ -73,6 +73,41 @@ afterEach(async () => {
 });
 
 describe('market connections', () => {
+  it('keeps direct bank quotes independent of ChinaWealth, private keys and older client saves', async () => {
+    const { app, admin, member, calls } = await household();
+    const disabled = (await admin.get(settings)).json();
+    expect(disabled).toMatchObject({ bankEnabled: false, cmbAvailable: false, quotas: { banks: { used: 0 } } });
+    const input = { ...china, chinaEnabled: false, bankEnabled: true };
+    expect((await member.post(probe, { provider: 'banks' })).statusCode).toBe(403);
+    expect((await admin.post(probe, { provider: 'banks' })).statusCode).toBe(400);
+    expect((await save(member, input)).statusCode).toBe(403);
+    expect((await save(admin, { ...input, globalProvider: 'banks' })).statusCode).toBe(400);
+    expect((await save(admin, { ...input, cmbAvailable: true })).statusCode).toBe(400);
+    expect((await save(admin, input)).json()).toMatchObject({ bankEnabled: true, chinaWealthEnabled: false });
+    expect((await admin.post(probe, { provider: 'banks', apiKey: 'not-allowed' })).statusCode).toBe(400);
+    expect((await save(admin, { ...china, version: 1 })).json()).toMatchObject({ bankEnabled: true, chinaEnabled: true });
+    expect((await member.get(capabilities)).json()).toMatchObject({ bankEnabled: true, cmbAvailable: false });
+    expect(reserveRequest(app.dbClient, 'banks', app.now())).toBe(true);
+    expect((await admin.get(settings)).json().quotas).toMatchObject({ banks: { used: 1 }, chinawealth: { used: 0 } });
+    expect((await save(admin, { ...china, bankEnabled: false, version: 2 })).json()).toMatchObject({
+      bankEnabled: false, chinaEnabled: true,
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps CMB configuration server-side and rejects bank access for non-CNY households', async () => {
+    const secret = 'test-only-bank-setting';
+    const app = await createTestApp({ env: { MARKET_CMB_AUTH_SN: secret } });
+    apps.push(app);
+    const { admin, member } = await setupLedger(app, { currency: 'USD' });
+    for (const res of [await admin.get(settings), await member.get(capabilities)]) {
+      expect(res.json()).toMatchObject({ bankEnabled: false, cmbAvailable: true });
+      expect(res.body).not.toContain(secret);
+    }
+    expect((await save(admin, { ...china, chinaEnabled: false, bankEnabled: true })).statusCode).toBe(400);
+    expect((await member.get(capabilities)).json().bankEnabled).toBe(false);
+  });
+
   it('rejects ChinaWealth probes and configuration when the server has no signing key', async () => {
     const { admin, calls } = await household();
     const before = (await save(admin, china)).json();
@@ -175,14 +210,17 @@ describe('market connections', () => {
     const { app, admin, member, calls } = await household();
     expect((await createSessionClient(app).get(capabilities)).statusCode).toBe(401);
     expect((await member.get(capabilities)).json()).toEqual({
-      chinaEnabled: false, chinaWealthEnabled: false, goldEnabled: false, globalProvider: 'off', autoSync: true,
+      chinaEnabled: false, chinaWealthEnabled: false, bankEnabled: false, cmbAvailable: false,
+      goldEnabled: false, globalProvider: 'off', autoSync: true,
     });
     const selection = { chinaEnabled: true, globalProvider: 'custom', autoSync: false };
     expect((await save(admin, { ...selection, version: 0, keys: { custom: 'test-only' } })).statusCode).toBe(200);
     for (const client of [admin, member]) {
       const response = await client.get(capabilities);
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ ...selection, chinaWealthEnabled: false, goldEnabled: false });
+      expect(response.json()).toEqual({
+        ...selection, chinaWealthEnabled: false, bankEnabled: false, cmbAvailable: false, goldEnabled: false,
+      });
       expect(response.headers['cache-control']).toBe('no-store');
     }
     expect((await member.get(settings)).statusCode).toBe(403);
@@ -250,7 +288,7 @@ describe('market connections', () => {
   it('allows the mainland and gold sources 500 requests each per rolling 24 hours independently', async () => {
     const { app, admin, clock } = await household();
     const now = clock.now.getTime();
-    const sources = ['chinawealth', 'eastmoney', 'xaus'] as const;
+    const sources = ['chinawealth', 'banks', 'eastmoney', 'xaus'] as const;
     for (const provider of sources) {
       app.dbClient.db.insert(marketRequests).values(Array.from({ length: 499 }, (_, i) => ({
         provider, requestedAt: now - (i + 1) * 120_000,
@@ -260,6 +298,7 @@ describe('market connections', () => {
     }
     expect((await admin.get(settings)).json().quotas).toMatchObject({
       chinawealth: { used: 500, limit: 500, perMinute: 4 },
+      banks: { used: 500, limit: 500, perMinute: 8 },
       eastmoney: { used: 500, limit: 500, perMinute: 10 },
       xaus: { used: 500, limit: 500, perMinute: 4 },
     });

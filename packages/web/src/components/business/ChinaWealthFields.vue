@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, toRef } from 'vue';
-import { isBankSalesCode } from '@family-finance/shared';
 import { useI18n } from '../../i18n';
 import { useBankSales } from '../../views/holdings/useBankSales';
 import NavPreviewPanel from './NavPreviewPanel.vue';
@@ -16,11 +15,6 @@ const {
 } = useBankSales(toRef(props, 'institutionId'), salesCode, registration, symbol, toRef(props, 'enabled'), toRef(props, 'currency'));
 const { valid, result, product, selected, loading, unchanged, pending: linkPending } = link;
 const showRegistration = computed(() => props.enabled || !!registration.value);
-const canMoveCode = computed(() => !registration.value && !salesCode.value && isBankSalesCode(symbol.value.trim().toUpperCase()));
-function moveCode() {
-  salesCode.value = symbol.value.trim().toUpperCase();
-  symbol.value = '';
-}
 const panel = ref<InstanceType<typeof NavPreviewPanel>>();
 const error = computed(() => {
   if (registration.value && !valid.value) return t('wealth.invalidCode');
@@ -39,19 +33,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="wealth-fields" :class="{ 'manual-fields': !showRegistration }">
-    <el-form-item :label="t('bankSales.label')" :error="invalid ? t('bankSales.invalid') : ''">
-      <el-input
-        :model-value="salesCode"
-        clearable
-        class="mono"
-        :placeholder="t('bankSales.placeholder')"
-        @update:model-value="salesCode = $event.trim().toUpperCase()"
-      />
-      <el-button v-if="canMoveCode" class="move-code" link type="primary" @click="moveCode">
-        {{ t('bankSales.move') }}
-      </el-button>
-    </el-form-item>
+  <div class="wealth-fields">
     <div v-if="enabled && !invalid" class="field-hint sales-feedback" role="status">
       <span v-if="state === 'idle'">{{ t('bankSales.hint') }}</span>
       <span v-else-if="state === 'loading'">{{ t('bankSales.loading') }}</span>
@@ -147,14 +129,12 @@ defineExpose({
 .match strong { color: var(--color-ink); font-size: 13px; }
 .confirm-link { height: auto; margin: 0 0 1rem; white-space: normal; }
 .confirm-link :deep(.el-checkbox__label) { white-space: normal; line-height: 1.5; }
-.move-code { white-space: normal; margin-top: 0.25rem; }
 .form-grid { row-gap: 0; grid-template-columns: minmax(0, 1fr); }
 .lookup-row { width: 100%; display: flex; gap: 0.4rem; }
 .lookup-row .el-input { min-width: 0; }
 .wealth-fields :deep(.el-form-item__error) { position: static; }
 .link-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: -0.45rem 0 1rem; }
 @media (min-width: 768px) {
-  .manual-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0.9rem; }
   .form-grid-2 { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 }
 </style>

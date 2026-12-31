@@ -1,0 +1,1 @@
+ALTER TABLE `holdings` ADD `bank_product` text;

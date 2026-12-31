@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppDialog from '../../components/common/AppDialog.vue';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
 import {
@@ -26,6 +26,7 @@ import { isDemo } from '../../demo-mode';
 import DailyGainDialog from './DailyGainDialog.vue';
 import HoldingTrend from './HoldingTrend.vue';
 import HoldingDailyGain from './HoldingDailyGain.vue';
+import HoldingBankProduct from './HoldingBankProduct.vue';
 import { gainBasisLabel } from './gainBasis';
 import MarketSummary from './MarketSummary.vue';
 import MarketAction from './MarketAction.vue';
@@ -33,6 +34,7 @@ import { useMarketSync } from './useMarketSync';
 import { marketPresentation } from './marketDisplay';
 import { useHoldingRefresh } from './useHoldingRefresh';
 import { accountReversals } from './investmentForm';
+import { instrumentCodes } from './instrumentForm';
 import {
   deleteHolding,
   deleteHoldingEvent,
@@ -162,6 +164,14 @@ const infoForm = reactive({
 
 const switchingToUsd = computed(() => infoForm.type === 'usd_wealth' && !isForeign.value && currencyCode.value !== 'USD');
 const editCurrency = computed(() => switchingToUsd.value ? 'USD' : holdingCurrency.value);
+// Preserve a household nickname, but follow a new code when the previous bank
+// product's name was already in use.
+let lastBankName = '';
+watch(() => instrument.value?.wealthName, name => {
+  if (!name || !infoModalOpen.value || !instrument.value?.directBank) return;
+  if (!infoForm.name.trim() || infoForm.name === lastBankName) infoForm.name = name;
+  lastBankName = name;
+});
 const buyInitialEvent = computed(() => events.value.find((event) => event.type === 'buy_initial') ?? null);
 const anchorValuationEvent = computed(() =>
   events.value.find((event) => event.type === 'valuation' && event.quantity != null) ?? null,
@@ -358,6 +368,7 @@ async function handleDeleteEvent(item: EnrichedHoldingEvent) {
 async function openEditInfoModal() {
   if (!holding.value) return;
   await Promise.all([dict.loadInstitutions(), dict.loadMembers()]);
+  lastBankName = '';
   infoForm.name = holding.value.name;
   infoForm.salesCode = holding.value.salesCode ?? '';
   infoForm.symbol = holding.value.symbol;
@@ -403,11 +414,12 @@ async function openEditInfoModal() {
 
 async function handleSaveInfo() {
   if (!holding.value || instrument.value?.pending || infoSubmitting.value) return;
-  if (!validInstrumentField(infoForm.symbol)) {
+  const codes = instrumentCodes(infoForm, instrument.value?.bankProvider, instrument.value?.bankPreviewId);
+  if (!validInstrumentField(codes.symbol)) {
     infoError.value = MESSAGES.invalidSymbol;
     return;
   }
-  if (!validInstrumentField(infoForm.exchange)) {
+  if (!validInstrumentField(codes.exchange)) {
     infoError.value = MESSAGES.invalidExchange;
     return;
   }
@@ -483,12 +495,9 @@ async function handleSaveInfo() {
     await updateHolding(holding.value.id, {
       version: holding.value.version,
       name: infoForm.name.trim(),
-      salesCode: isWealthType(infoForm.type) ? infoForm.salesCode.trim().toUpperCase() : undefined,
+      ...codes,
       rememberBankMapping: isWealthType(infoForm.type) ? instrument.value?.rememberBankMapping ?? false : undefined,
       currency: switchingToUsd.value ? 'USD' : undefined,
-      symbol: infoForm.symbol.trim(),
-      exchange: infoForm.exchange.trim(),
-      chinaWealthRegCode: infoForm.chinaWealthRegCode,
       institutionId: infoForm.institutionId,
       type: infoForm.type,
       ownerUserId: infoForm.ownerUserId,
@@ -595,12 +604,13 @@ onMounted(() => {
           </div>
           <div v-if="isWealthType(holding.type)" class="row-wrap bank-codes field-hint">
             <span v-if="holding.salesCode">{{ t('bankSales.code') }} <b class="mono">{{ holding.salesCode }}</b></span>
-            <span v-if="holding.chinaWealthRegCode">
-              {{ t('bankSales.registration') }} <b class="mono">{{ holding.chinaWealthRegCode }}</b>
+            <span v-if="holding.chinaWealthRegCode || holding.bankProduct?.prodRegCode">
+              {{ t('bankSales.registration') }} <b class="mono">{{ holding.chinaWealthRegCode || holding.bankProduct?.prodRegCode }}</b>
             </span>
             <span v-if="holding.symbol">
               {{ t(holding.chinaWealthRegCode ? 'wealth.share' : 'bankSales.product') }} <b class="mono">{{ holding.symbol }}</b>
             </span>
+            <HoldingBankProduct v-if="holding.bankProduct" :key="holding.id" :product="holding.bankProduct" :holding-name="holding.name" />
           </div>
         </div>
       </div>
@@ -942,12 +952,8 @@ onMounted(() => {
         </div>
 
         <el-form label-position="top" @submit.prevent="handleSaveInfo">
-          <el-form-item :label="t('holdingCreate.nameLabel')" required>
-            <el-input v-model="infoForm.name" :maxlength="MAX_HOLDING_NAME_LENGTH" />
-          </el-form-item>
-
           <div class="form-grid form-grid-2">
-            <el-form-item :label="t(isWealthType(infoForm.type) ? 'mapping.bank' : 'holdingCreate.instLabel')" required>
+            <el-form-item :label="t('holdingCreate.instLabel')" required>
               <el-select v-model="infoForm.institutionId" style="width: 100%">
                 <el-option
                   v-for="inst in dict.institutions"
@@ -984,9 +990,14 @@ onMounted(() => {
             :institution-id="infoForm.institutionId"
             :type="infoForm.type"
             :currency="editCurrency"
+            :existing="holding ?? undefined"
             :has-units="hasProjectedUnits"
             :settled="summary?.status === 'settled'"
           />
+          <el-form-item :label="t('holdingCreate.nameLabel')" required>
+            <el-input v-model="infoForm.name" :maxlength="MAX_HOLDING_NAME_LENGTH" />
+          </el-form-item>
+
           <el-button
             v-if="instrument?.wealthName && instrument.wealthName !== infoForm.name"
             link
@@ -994,7 +1005,7 @@ onMounted(() => {
             class="use-wealth-name"
             @click="infoForm.name = instrument.wealthName"
           >
-            {{ t('wealth.useName') }}
+            {{ t(instrument.directBank ? 'bankForm.useName' : 'wealth.useName') }}
           </el-button>
 
           <div class="form-grid form-grid-2">

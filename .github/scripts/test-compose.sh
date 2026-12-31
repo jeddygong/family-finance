@@ -59,9 +59,10 @@ const get = async path => (await fetch(base + path, { headers: { cookie: headers
 const market = await get('/market/settings');
 assert.equal(market.chinaEnabled, false);
 assert.equal(market.chinaWealthEnabled, false);
+assert.equal(market.bankEnabled, false);
 assert.equal(market.goldEnabled, false);
 assert.equal(market.globalProvider, 'off');
-assert.deepEqual(Object.keys(market.quotas).sort(), ['alpha', 'chinawealth', 'custom', 'eastmoney', 'twelve', 'xaus', 'yahoo']);
+assert.deepEqual(Object.keys(market.quotas).sort(), ['alpha', 'banks', 'chinawealth', 'custom', 'eastmoney', 'twelve', 'xaus', 'yahoo']);
 const sync = await post('/market/sync', {});
 assert.equal(sync.status, 200);
 assert.deepEqual(await sync.json(), { items: [] });

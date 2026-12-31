@@ -11,6 +11,7 @@ export interface ProviderInput {
   timezone?: string;
   apiKey?: string;
   chinaWealthSignKey?: string;
+  cmbAuthSn?: string;
   customUrl?: string;
   fetcher?: typeof fetch;
   signal?: AbortSignal;

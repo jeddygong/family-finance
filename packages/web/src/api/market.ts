@@ -1,4 +1,5 @@
 import type {
+  BankPreview,
   ChinaWealthPreview,
   FundPreview,
   MarketCapabilities,
@@ -28,6 +29,10 @@ export function testMarketProvider(input: MarketTestInput): Promise<MarketTestRe
 
 export function previewFund(symbol: string, exchange: string): Promise<FundPreview> {
   return apiRequest('/api/market/fund-preview', { method: 'POST', body: { symbol, exchange } });
+}
+
+export function previewBankProduct(institutionId: string, salesCode: string, signal: AbortSignal): Promise<BankPreview> {
+  return apiRequest('/api/market/bank-preview', { method: 'POST', body: { institutionId, salesCode }, signal });
 }
 
 export function previewChinaWealth(prodRegCode: string, currency?: 'CNY' | 'USD'): Promise<ChinaWealthPreview> {

@@ -196,6 +196,8 @@ export function updateHoldingWithOptimisticLock(
     exchange: string;
     chinaWealthRegCode: string;
     salesCode: string;
+    bankProvider: HoldingRow['bankProvider'];
+    bankProduct: HoldingRow['bankProduct'];
     ownerUserId: string;
     defaultAccountId: string | null;
     firstBoughtOn: string;
@@ -216,6 +218,8 @@ export function updateHoldingWithOptimisticLock(
       exchange: options.exchange,
       chinaWealthRegCode: options.chinaWealthRegCode,
       salesCode: options.salesCode,
+      bankProvider: options.bankProvider,
+      bankProduct: options.bankProduct,
       ownerUserId: options.ownerUserId,
       defaultAccountId: options.defaultAccountId,
       firstBoughtOn: options.firstBoughtOn,

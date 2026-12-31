@@ -32,6 +32,7 @@ export class ApiError extends Error {
 
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  signal?: AbortSignal;
   body?: unknown;
   headers?: Record<string, string>;
   suppressUnauthorizedHandler?: boolean;
@@ -92,6 +93,7 @@ export async function apiRequest<TResponse>(
   try {
     response = await fetch(path, {
       method,
+      signal: options.signal,
       credentials: 'include',
       headers: requestHeaders,
       body: serializedBody,

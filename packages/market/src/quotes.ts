@@ -3,6 +3,7 @@ import {
   type HoldingInstrument, type MarketProviderId, type MarketQuota, type MarketQuote, type QuoteRequest,
 } from '@family-finance/shared';
 import { check, ProviderError, type ProviderInput, type QuoteObservation } from './provider';
+import { banks } from './providers/banks';
 import { alpha } from './providers/alpha';
 import { chinaWealth } from './providers/chinawealth';
 import { custom } from './providers/custom';
@@ -20,6 +21,10 @@ interface Provider {
 // Local limits cover probes and failures. The server accounts for each request.
 const providers: Record<MarketProviderId, Provider> = {
   eastmoney: { fetch: eastmoney, limits: { limit: 500, perMinute: 10 }, sample: { symbol: '000001', currency: 'CNY' } },
+  banks: {
+    fetch: banks, limits: { limit: 500, perMinute: 8 },
+    sample: { symbol: '23GS8689', exchange: 'icbc', currency: 'USD' },
+  },
   chinawealth: {
     fetch: chinaWealth, limits: { limit: 500, perMinute: 4 },
     sample: { symbol: 'Z7001626000529', exchange: '133064A', currency: 'CNY' },
@@ -41,6 +46,7 @@ export function sampleQuoteRequest(provider: MarketProviderId, currency: Currenc
 }
 
 export function quoteIdentity(provider: MarketProviderId, instrument: HoldingInstrument) {
+  if (provider === 'banks') return { symbol: instrument.salesCode ?? '', exchange: instrument.bankProvider ?? '' };
   if (provider === 'xaus') return { ...GOLD_SPOT };
   const { symbol, exchange } = instrument;
   // The provider's two-part identity includes the share class in every cache key.
@@ -63,7 +69,7 @@ export async function fetchMarketQuotes(input: ProviderInput): Promise<MarketQuo
     check(/^[A-Za-z0-9^][A-Za-z0-9._^/-]{0,31}$/.test(symbol), 'invalid_symbol');
     const listed = exchange === 'XSHG' || exchange === 'XSHE';
     const fund = input.provider === 'eastmoney' && (!listed || !!mainlandListing({ type: 'etf', symbol, exchange }));
-    const usePublicationDates = input.provider === 'chinawealth' || fund;
+    const usePublicationDates = input.provider === 'chinawealth' || input.provider === 'banks' || fund;
     const limit = usePublicationDates ? 30 : 5;
     const rows = await providers[input.provider].fetch(input, limit);
     const byDate = new Map<string, QuoteObservation>();

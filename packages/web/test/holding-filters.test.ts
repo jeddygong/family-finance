@@ -20,6 +20,20 @@ const rows = [
   { ...base, id: 'd', summary: { ...base.summary, status: 'settled' as const } },
 ];
 describe('portfolio list', () => {
+  it('finds a renamed bank holding by its saved fields without matching other share classes', () => {
+    const bank = {
+      ...base, type: 'bank_wealth' as const, name: 'Custom alias', symbol: '', salesCode: 'SALES123',
+      bankProduct: {
+        ok: true as const, bank: 'icbc' as const, name: 'Official title', salesCode: 'SALES123',
+        currency: 'CNY' as const, issuer: 'Issuer', prodRegCode: 'REG123',
+        subShareCode: 'CLASS1', subShareCodes: ['CLASS1', 'CLASS2'],
+      },
+    };
+    for (const search of ['alias', 'official', 'reg123', 'Issuer', 'class1']) {
+      expect(filterPositions([base, bank], { ...filters, search })).toEqual([bank]);
+    }
+    expect(filterPositions([bank], { ...filters, search: 'class2' })).toEqual([]);
+  });
   it('matches bank sales, registration and share codes independently alongside filters', () => {
     const bank = {
       ...base, type: 'bank_wealth' as const, name: '理财', salesCode: 'GY040220',

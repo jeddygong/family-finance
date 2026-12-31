@@ -35,7 +35,7 @@ const { t } = useI18n();
         <div class="row-wrap">
           <label :for="'market-' + provider">{{ t(`market.provider.${provider}`) }}</label>
           <el-tag v-if="provider === 'eastmoney'" size="small">{{ t('market.noKey') }}</el-tag>
-          <el-tag v-else-if="supported && !saved.chinaWealthAvailable" type="info" size="small">
+          <el-tag v-else-if="provider === 'chinawealth' && supported && !saved.chinaWealthAvailable" type="info" size="small">
             {{ t('market.needsSetup') }}
           </el-tag>
         </div>
@@ -53,14 +53,19 @@ const { t } = useI18n();
           {{ t('market.chinaHint') }}
           <a href="https://about.eastmoney.com/home/protocol" target="_blank" rel="noopener noreferrer">{{ t('market.chinaTerms') }} ↗</a>
         </span>
-        <template v-else>
+        <template v-else-if="provider === 'chinawealth'">
           <span class="field-hint">{{ t('market.chinaWealthHint') }}</span>
           <div><RouterLink class="field-hint" to="/holdings/bank-mappings">{{ t('mapping.manage') }} →</RouterLink></div>
           <span v-if="!saved.chinaWealthAvailable" class="field-hint">{{ t('market.chinaWealthMissing') }}</span>
         </template>
+        <template v-else>
+          <span class="field-hint">{{ t('market.banksHint') }}</span>
+          <span v-if="!saved.cmbAvailable" class="field-hint">{{ t('market.cmbMissing') }}</span>
+        </template>
         <MarketConnection
           v-if="hasChinaSource(saved, provider)"
           :quota="saved.quotas[provider]"
+          :test-label="provider === 'banks' ? t('market.testIcbc') : undefined"
           :disabled="busy"
           :testing="testing === provider"
           :result="results[provider]"
@@ -77,5 +82,6 @@ h3 { margin: 0; min-height: 32px; font-size: 14px; }
 a { white-space: nowrap; }
 .el-switch { flex-shrink: 0; }
 .source { overflow-wrap: anywhere; }
+.source > .row-between > .row-wrap { min-width: 0; }
 .source + .source { border-top: 1px solid var(--color-divider); padding-top: 0.65rem; }
 </style>

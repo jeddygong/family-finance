@@ -2,6 +2,22 @@
 
 [All releases](https://github.com/jeddygong/family-finance/releases)
 
+## v1.8.0 — 2026-12-31
+
+### Bank product lookups and saved product details
+
+- CNY households can look up CNY and USD wealth products by selecting ICBC or China Merchants Bank and entering the bank's sales code. Administrators can enable bank lookups independently of ChinaWealth. ICBC requires no key. CMB requires private server configuration through `MARKET_CMB_AUTH_SN`. Only enable these unofficial sources with permission.
+- Save the bank's product name, registration code, issuer, currency, risk level, investment style, share codes and dated unit NAV with the holding. The fields available vary by product. If ChinaWealth is enabled, it can supply the share list for a valid registration code.
+- Open **Product details** from the holdings list or holding page, even with quotes turned off. Search by bank product name, registration code, issuer or selected share code. Both desktop and mobile support English and Simplified Chinese.
+- Manual and daily sync update the published NAV for linked holdings with recorded units. A corrected NAV survives edits from an older form. Manual valuations and custom holding names are preserved.
+- CMB and ICBC share a local request budget. A remote rate limit pauses only the affected bank. If a lookup fails, saved details remain available.
+
+**Upgrade** — Back up and verify the database first. Startup adds a bank lookup switch and optional bank links and product details. The switch defaults to off. Existing holdings retain their codes, valuations and transaction history. To add details to an older holding, edit it, check its sales code with the bank and save. Keep your existing data volume and key files.
+
+**Installation** — The single-container Compose file uses `ghcr.io/jeddygong/family-finance:1.8.0` on Linux AMD64 and ARM64. For offline installation, download the archive for your architecture and verify it against `SHA256SUMS`.
+
+[English guide](https://github.com/jeddygong/family-finance/blob/v1.8.0/README.md) · [中文指南](https://github.com/jeddygong/family-finance/blob/v1.8.0/README.zh-CN.md)
+
 ## v1.7.2 — 2026-12-31
 
 ### Historical prices and daily returns

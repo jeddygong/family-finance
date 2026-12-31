@@ -3,11 +3,14 @@ import { computed } from 'vue';
 import { isWealthType } from '@family-finance/shared';
 import type { EnrichedHolding } from '../../api/holdings';
 import { useI18n } from '../../i18n';
+import HoldingBankProduct from './HoldingBankProduct.vue';
 
 const props = defineProps<{
-  holding: Pick<EnrichedHolding, 'type' | 'symbol' | 'exchange' | 'salesCode' | 'chinaWealthRegCode'>;
+  holding: Pick<EnrichedHolding, 'type' | 'symbol' | 'exchange' | 'salesCode' | 'chinaWealthRegCode' | 'bankProduct'>
+    & { name?: string };
 }>();
 const { t } = useI18n();
+const product = computed(() => isWealthType(props.holding.type) ? props.holding.bankProduct : null);
 const codes = computed(() => {
   const { type, symbol, exchange, salesCode, chinaWealthRegCode } = props.holding;
   if (!isWealthType(type)) {
@@ -21,7 +24,8 @@ const codes = computed(() => {
     // Legacy holdings may only have a product or share class code.
     rows.push({ label: t(chinaWealthRegCode ? 'wealth.share' : 'bankSales.product'), value: symbol });
   }
-  if (chinaWealthRegCode) rows.push({ label: t('bankSales.registration'), value: chinaWealthRegCode });
+  const registration = chinaWealthRegCode || product.value?.prodRegCode;
+  if (registration) rows.push({ label: t('bankSales.registration'), value: registration });
   return rows;
 });
 </script>
@@ -34,6 +38,7 @@ const codes = computed(() => {
     </div>
   </dl>
   <span v-else class="no-code">—</span>
+  <HoldingBankProduct v-if="product" :product="product" :holding-name="holding.name" />
 </template>
 
 <style scoped>

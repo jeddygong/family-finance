@@ -128,6 +128,7 @@ const navProvider = computed(() => {
   const { type, market, chinaWealthRegCode } = latestHolding.value;
   if (isDemo || props.editing || !startTracking.value || market?.mode !== 'missing_units') return;
   if (type === 'fund' && market.provider === 'eastmoney') return 'eastmoney';
+  if (isWealthType(type) && market.provider === 'banks' && latestHolding.value.bankProvider && latestHolding.value.salesCode) return 'banks';
   if (isWealthType(type) && market.provider === 'chinawealth' && chinaWealthRegCode) return 'chinawealth';
 });
 const needsQuantity = computed(() => {
@@ -342,7 +343,9 @@ async function save() {
           <NavPreviewPanel
             ref="panel"
             :provider="navProvider"
-            :symbol="latestHolding.symbol"
+            :symbol="navProvider === 'banks' ? latestHolding.salesCode ?? '' : latestHolding.symbol"
+            :bank="latestHolding.bankProvider"
+            :institution-id="latestHolding.institutionId"
             :exchange="latestHolding.exchange"
             :registration="latestHolding.chinaWealthRegCode"
             :currency="holdingCurrency === 'USD' ? 'USD' : 'CNY'"

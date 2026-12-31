@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Info } from 'lucide-vue-next';
 import {
   MESSAGES,
+  bankForInstitution,
   isWealthType,
   marketRoute,
   supportsChinaWealth,
@@ -15,12 +16,14 @@ import {
 } from '@family-finance/shared';
 import { fetchMarketCapabilities } from '../../api/market';
 import { isDemo } from '../../demo-mode';
-import ChinaWealthFields from './ChinaWealthFields.vue';
+import BankWealthFields from './BankWealthFields.vue';
+import type { SavedBankLink } from '../../views/holdings/useBankProduct';
+import { useDictionaryStore } from '../../stores/dictionary';
 import NavPreviewPanel from './NavPreviewPanel.vue';
 import { useI18n } from '../../i18n';
 import { localizeMessage } from '../../i18n/domain';
 import { useMoney } from '../../i18n/money';
-import { instrumentHint } from '../../views/holdings/instrumentForm';
+import { instrumentCodes, instrumentHint } from '../../views/holdings/instrumentForm';
 import ExchangePicker from './ExchangePicker.vue';
 
 const props = defineProps<{
@@ -30,13 +33,16 @@ const props = defineProps<{
   hasUnits: boolean;
   settled?: boolean;
   lookupFund?: boolean;
+  existing?: SavedBankLink;
 }>();
+const emit = defineEmits<{ currency: [value: 'CNY' | 'USD'] }>();
 const salesCode = defineModel<string>('salesCode', { required: true });
 const symbol = defineModel<string>('symbol', { required: true });
 const exchange = defineModel<string>('exchange', { required: true });
 const registration = defineModel<string>('registration', { required: true });
 const { t } = useI18n();
 const { currencyCode } = useMoney();
+const dictionary = useDictionaryStore();
 const effectiveCurrency = computed<CurrencyCode>(() => props.currency ?? currencyCode.value);
 const isForeign = computed(() => effectiveCurrency.value !== currencyCode.value);
 const source = ref<MarketCapabilities | null>();
@@ -74,7 +80,13 @@ watch([bank, effectiveCurrency], ([eligible, currency], [, previous]) => {
   }
 });
 const wealthEnabled = computed(() => !!(bank.value && !isDemo && !props.settled && source.value?.chinaWealthEnabled));
-const wealth = ref<InstanceType<typeof ChinaWealthFields>>();
+const bankEnabled = computed(() => !!(currencyCode.value === 'CNY' && source.value?.bankEnabled && !isDemo));
+const distributor = computed(() => bankEnabled.value ? bankForInstitution(
+  dictionary.institutions.find(inst => inst.id === props.institutionId)?.name ?? '',
+) : undefined);
+const available = computed(() => !!distributor.value && !props.settled &&
+  (distributor.value !== 'cmb' || source.value?.cmbAvailable !== false));
+const wealth = ref<InstanceType<typeof BankWealthFields>>();
 
 onMounted(async () => {
   try {
@@ -86,9 +98,10 @@ onMounted(async () => {
 const error = computed(() => validInstrumentField(exchange.value) ? '' : localizeMessage(MESSAGES.invalidExchange));
 const instrument = computed(() => ({
   type: props.type,
-  symbol: symbol.value.trim(),
-  exchange: exchange.value.trim(),
-  chinaWealthRegCode: registration.value,
+  ...instrumentCodes({
+    type: props.type, salesCode: salesCode.value, symbol: symbol.value, exchange: exchange.value,
+    chinaWealthRegCode: registration.value,
+  }, wealth.value?.provider),
   currency: effectiveCurrency.value,
 }));
 const panel = ref<InstanceType<typeof NavPreviewPanel>>();
@@ -98,7 +111,7 @@ const lookup = computed(() => canPreview.value && source.value &&
   marketRoute(source.value, instrument.value, currencyCode.value).provider === 'eastmoney');
 const hint = computed(() => {
   if (props.settled || source.value === undefined || error.value) return null;
-  if (bank.value && (!wealthEnabled.value || wealth.value?.pending)) return null;
+  if (bank.value && (wealth.value?.pending || (wealth.value?.direct && !wealth.value?.provider))) return null;
   if (canPreview.value && /^\d{0,5}$/.test(instrument.value.symbol) && !instrument.value.exchange) {
     return { text: t('quotes.lookupHint'), suggestUnits: false };
   }
@@ -107,24 +120,33 @@ const hint = computed(() => {
 const suggestUnits = computed(() => hint.value?.suggestUnits ?? false);
 defineExpose({
   suggestUnits, canPreview, wealthEnabled,
+  directBank: computed(() => !!wealth.value?.direct),
+  bankProvider: computed(() => wealth.value?.provider ?? null),
+  bankPreviewId: computed(() => wealth.value?.previewId),
   rememberBankMapping: computed(() => wealth.value?.rememberBankMapping ?? false),
   wealthName: computed(() => wealth.value?.name),
   quote: computed(() => bank.value ? wealth.value?.quote :
     lookup.value && panel.value?.quote?.symbol === instrument.value.symbol ? panel.value?.quote : undefined),
-  pending: computed(() => !!wealth.value?.pending || (!!lookup.value && !!panel.value?.pending)),
+  pending: computed(() => (isWealthType(props.type) && source.value === undefined) ||
+    !!wealth.value?.pending || (!!lookup.value && !!panel.value?.pending)),
 });
 </script>
 
 <template>
-  <ChinaWealthFields
+  <BankWealthFields
     v-if="isWealthType(type)"
     ref="wealth"
     v-model:sales-code="salesCode"
     v-model:symbol="symbol"
     v-model:registration="registration"
     :institution-id="institutionId"
-    :currency="effectiveCurrency === 'USD' ? 'USD' : 'CNY'"
-    :enabled="wealthEnabled"
+    :currency="effectiveCurrency"
+    :wealth-enabled="wealthEnabled"
+    :bank-enabled="bankEnabled"
+    :bank="distributor"
+    :available="available"
+    :existing="existing"
+    @currency="emit('currency', $event)"
   />
   <div v-else class="form-grid instrument-fields" :class="{ 'form-grid-2': showExchange }">
     <el-form-item :label="t(builtIn ? 'position.symbol' : 'position.productCode')">

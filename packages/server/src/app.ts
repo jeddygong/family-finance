@@ -49,6 +49,9 @@ export const PINO_REDACT_PATHS = [
   '*.openingCents',
   '*.balanceCents',
   '*.apiKey',
+  'MARKET_CMB_AUTH_SN', '*.MARKET_CMB_AUTH_SN', 'cmbAuthSn', '*.cmbAuthSn',
+  'MARKET_CHINAWEALTH_SIGN_KEY', '*.MARKET_CHINAWEALTH_SIGN_KEY', 'chinaWealthSignKey', '*.chinaWealthSignKey',
+  'signature', '*.signature',
   '*.keys',
   '*.credentials',
   'req.body.keys',
@@ -147,7 +150,7 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Fas
     });
   }
 
-  const market = new MarketSync(dbClient, getNow, env.MARKET_CUSTOM_URL, options.marketFetch, env.MARKET_CHINAWEALTH_SIGN_KEY);
+  const market = new MarketSync(dbClient, getNow, env.MARKET_CUSTOM_URL, options.marketFetch, env.MARKET_CHINAWEALTH_SIGN_KEY, env.MARKET_CMB_AUTH_SN);
   app.decorate('market', market);
   app.addHook('onListen', async () => {
     market.start(() => app.log.warn('Scheduled market refresh failed'));

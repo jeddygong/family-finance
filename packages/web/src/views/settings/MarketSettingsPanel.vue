@@ -20,8 +20,8 @@ import GoldMarketSettings from './GoldMarketSettings.vue';
 import MarketConnection from './MarketConnection.vue';
 import MarketSyncSettings from './MarketSyncSettings.vue';
 import {
-  canToggleChinaSource, chinaSources, globalChange, hasChinaSource, hasMarketSource, keyProvider, removeKey, settingsChange, testInput,
-  type ChinaToggle,
+  canToggleChinaSource, chinaSources, globalChange, hasChinaSource, hasMarketSource, isChinaProvider, isChinaToggle,
+  keyProvider, removeKey, settingsChange, testInput, type ChinaToggle,
 } from './marketSettings';
 
 type Toggle = 'autoSync' | 'goldEnabled' | ChinaToggle;
@@ -126,7 +126,7 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
       provider.value = saved.value.globalProvider;
       resetInput();
     }
-    if (action === 'chinaEnabled' || action === 'chinaWealthEnabled') delete results.value[chinaSources[action]];
+    if (isChinaToggle(action)) delete results.value[chinaSources[action]];
     if (action === 'goldEnabled') delete results.value.xaus;
     ui.showToast(t('market.saved'), 'success');
   } catch (error) {
@@ -138,8 +138,7 @@ async function save(action: NonNullable<typeof saving.value>, data: MarketSettin
 
 function toggle(field: Toggle) {
   if (!saved.value) return;
-  if ((field === 'chinaEnabled' || field === 'chinaWealthEnabled') &&
-      !canToggleChinaSource(saved.value, field, chinaSupported.value)) return;
+  if (isChinaToggle(field) && !canToggleChinaSource(saved.value, field, chinaSupported.value)) return;
   void save(field, settingsChange(saved.value, { [field]: !saved.value[field] }));
 }
 
@@ -182,7 +181,7 @@ function syncNow() {
 async function test(target: MarketProviderId) {
   if (busy.value || !saved.value) return;
   if (target === 'xaus' && !saved.value.goldEnabled) return;
-  if (target === 'eastmoney' || target === 'chinawealth') {
+  if (isChinaProvider(target)) {
     if (!chinaSupported.value || !hasChinaSource(saved.value, target)) return;
   }
   delete results.value[target];

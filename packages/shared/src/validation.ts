@@ -25,7 +25,7 @@ import {
   type CurrencyCode,
 } from './constants';
 import { isIsoDate, isValidTimeZone, minRecordDate } from './date';
-import { isChinaWealthLink } from './instruments';
+import { isBankLink, isChinaWealthLink } from './instruments';
 import { currencyFractionDigits, normalizeAmountText, toCents } from './money';
 import { decimalUnits, unitValueCents } from './valuation';
 import { resolveHoldingCurrency, validateSettlement } from './usd';
@@ -223,7 +223,7 @@ export function validateHoldingDraft(
   const price = draft.initialUnitPrice?.trim();
   if (draft.initialValuationOn !== undefined) {
     const date = draft.initialValuationOn;
-    const hasNav = (!isForeign && draft.type === 'fund') || isChinaWealthLink(draft, baseCurrency);
+    const hasNav = (!isForeign && draft.type === 'fund') || isChinaWealthLink(draft, baseCurrency) || isBankLink(draft, baseCurrency);
     const message = !price || !hasNav || !isIsoDate(date) ? MESSAGES.valuationConflict
       : date < draft.firstBoughtOn ? MESSAGES.holdingEventDateBeforeInitial
       : date > context.today ? MESSAGES.holdingEventDateFuture : '';

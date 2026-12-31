@@ -7,6 +7,7 @@ defineProps<{
   quota: MarketQuota;
   disabled: boolean;
   testing: boolean;
+  testLabel?: string;
   perGram?: boolean;
   result?: MarketTestResult;
 }>();
@@ -19,7 +20,7 @@ const { t } = useI18n();
     <div class="row-wrap">
       <el-button plain :disabled="disabled" :loading="testing" @click="$emit('test')">
         <PlugZap v-if="!testing" :size="15" style="margin-right: 5px" />
-        {{ t('market.test') }}
+        {{ testLabel || t('market.test') }}
       </el-button>
       <span class="field-hint" :class="{ exhausted: quota.used >= quota.limit }">
         {{ t('market.quota', { used: quota.used, limit: quota.limit, perMinute: quota.perMinute }) }}

@@ -7,22 +7,32 @@ import type {
   MarketTestInput,
 } from '@family-finance/shared';
 
-export const chinaSources = { chinaEnabled: 'eastmoney', chinaWealthEnabled: 'chinawealth' } as const;
+export const chinaSources = { chinaEnabled: 'eastmoney', chinaWealthEnabled: 'chinawealth', bankEnabled: 'banks' } as const;
 export type ChinaToggle = keyof typeof chinaSources;
 export type ChinaProvider = (typeof chinaSources)[ChinaToggle];
 
+export function isChinaToggle(field: string): field is ChinaToggle {
+  return Object.hasOwn(chinaSources, field);
+}
+
+export function isChinaProvider(provider: MarketProviderId): provider is ChinaProvider {
+  return Object.values(chinaSources).some(value => value === provider);
+}
+
 export function canToggleChinaSource(saved: MarketSettings, field: ChinaToggle, supported: boolean) {
   // A saved source can still be switched off after its server configuration is removed.
-  return !!saved[field] || (supported && (field === 'chinaEnabled' || !!saved.chinaWealthAvailable));
+  return !!saved[field] || (supported && (field !== 'chinaWealthEnabled' || !!saved.chinaWealthAvailable));
 }
 
 export function hasChinaSource(saved: MarketSettings, provider: ChinaProvider) {
-  return provider === 'eastmoney' ? saved.chinaEnabled : !!(saved.chinaWealthAvailable && saved.chinaWealthEnabled);
+  if (provider === 'banks') return !!saved.bankEnabled;
+  if (provider === 'chinawealth') return !!(saved.chinaWealthAvailable && saved.chinaWealthEnabled);
+  return saved.chinaEnabled;
 }
 
 export function hasMarketSource(saved: MarketSettings) {
   return !!saved.goldEnabled || saved.globalProvider !== 'off' ||
-    hasChinaSource(saved, 'eastmoney') || hasChinaSource(saved, 'chinawealth');
+    Object.values(chinaSources).some(provider => hasChinaSource(saved, provider));
 }
 
 export function keyProvider(provider: MarketProviderId | 'off'): MarketKeyProvider | null {

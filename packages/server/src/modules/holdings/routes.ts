@@ -132,7 +132,9 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/holdings', { preHandler: requireAuthPreHandler }, async (request, reply) => {
     const auth = requireAuth(request);
-    const created = holdingsService.createHolding(app.dbClient, auth, request.body, app.now(), app.market.settings);
+    const created = holdingsService.createHolding(
+      app.dbClient, auth, request.body, app.now(), app.market.settings, app.market.quotes.bankPreviews,
+    );
     return reply.status(created.statusCode).send(created.body);
   });
 
@@ -147,6 +149,7 @@ export async function holdingsRoutes(app: FastifyInstance): Promise<void> {
         request.params.id,
         request.body,
         app.now(),
+        app.market.quotes.bankPreviews,
       );
     },
   );

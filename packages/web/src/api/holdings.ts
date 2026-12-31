@@ -1,6 +1,8 @@
 import type {
   BankMapping,
   BankMappingFile,
+  BankProductSnapshot,
+  BankProvider,
   CurrencyCode,
   DailyGainInput,
   HoldingComputedSummary,
@@ -40,6 +42,8 @@ export interface InstitutionItem extends InstitutionRecord {
 
 export interface EnrichedHolding {
   salesCode?: string;
+  bankProvider?: BankProvider | null;
+  bankProduct?: BankProductSnapshot | null;
   defaultAccountId?: string | null;
   defaultAccountName?: string | null;
   defaultAccountArchived?: boolean;
@@ -205,6 +209,8 @@ export function fetchHoldingDetail(id: string): Promise<HoldingDetailResponse> {
 
 export function createHolding(payload: HoldingFundingDraft & {
   salesCode?: string;
+  bankProvider?: BankProvider | null;
+  bankPreviewId?: string;
   rememberBankMapping?: boolean;
   currency?: CurrencyCode;
   initialAmountCurrency?: CurrencyCode;
@@ -242,6 +248,8 @@ export function updateHolding(
   id: string,
   payload: {
     salesCode?: string;
+    bankProvider?: BankProvider | null;
+    bankPreviewId?: string;
     rememberBankMapping?: boolean;
     version: number;
     defaultAccountId?: string | null;
